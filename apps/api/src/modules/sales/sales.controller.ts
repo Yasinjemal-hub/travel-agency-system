@@ -100,6 +100,6 @@ export class SalesController {
     @Param('segmentId', ParseUUIDPipe) segmentId: string,
     @Body('departAt') departAt: string,
   ) {
-    return this.salesService.updateDepartureTime(saleId, segmentId, departAt);
+    return this.salesService.updateDepartureTime(id, segmentId, departAt);
   }
 }
