@@ -9,7 +9,7 @@ import {
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
+import { ApiTags, ApiOperation, ApiBearerAuth, ApiBody } from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
@@ -44,6 +44,7 @@ export class AuthController {
 
     return {
       accessToken: result.accessToken,
+      refreshToken: result.refreshToken,
       user: result.user,
     };
   }
@@ -53,8 +54,19 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Logout and invalidate refresh token (SEC-02)' })
-  async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    const refreshToken = req.cookies?.refreshToken;
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: { refreshToken: { type: 'string' } },
+    },
+    required: false,
+  })
+  async logout(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Body('refreshToken') bodyRefreshToken?: string,
+  ) {
+    const refreshToken = (req as any).cookies?.refreshToken || bodyRefreshToken;
     if (refreshToken) {
       await this.authService.logout(refreshToken);
     }
@@ -65,10 +77,26 @@ export class AuthController {
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Refresh access token (SEC-02)' })
-  async refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    const refreshToken = req.cookies?.refreshToken;
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: { refreshToken: { type: 'string' } },
+    },
+    required: false,
+  })
+  async refresh(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Body('refreshToken') bodyRefreshToken?: string,
+  ) {
+    const refreshToken = (req as any).cookies?.refreshToken || bodyRefreshToken;
     if (!refreshToken) {
-      return res.status(401).json({ error: { code: 'NO_REFRESH_TOKEN', message: 'No refresh token' } });
+      return res.status(HttpStatus.UNAUTHORIZED).json({
+        error: {
+          code: 'NO_REFRESH_TOKEN',
+          message: 'Refresh token must be provided via cookie or request body',
+        },
+      });
     }
 
     const tokens = await this.authService.refresh(refreshToken);
@@ -81,7 +109,10 @@ export class AuthController {
       path: '/api/v1/auth',
     });
 
-    return { accessToken: tokens.accessToken };
+    return {
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+    };
   }
 
   @Post('change-password')
@@ -103,4 +134,3 @@ export class AuthController {
     return this.authService.getProfile(userId);
   }
 }
-

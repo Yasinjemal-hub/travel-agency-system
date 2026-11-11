@@ -25,11 +25,14 @@ export class AuthService {
    * - Lockout for 15 min after 5 failed logins
    */
   async login(dto: LoginDto, ipAddress: string) {
+    const normalizedEmail = dto.email.toLowerCase().trim();
+
     const user = await this.prisma.user.findUnique({
-      where: { email: dto.email },
+      where: { email: normalizedEmail },
     });
 
     if (!user || !user.isActive) {
+      await this.createAuditLog(null, 'LOGIN_FAILED', 'user', null, ipAddress);
       throw new UnauthorizedException('Invalid email or password');
     }
 
@@ -46,11 +49,12 @@ export class AuthService {
     const isPasswordValid = await bcrypt.compare(dto.password, user.passwordHash);
 
     if (!isPasswordValid) {
-      // Increment failed attempts
-      const attempts = user.failedLoginAttempts + 1;
+      // If previous lockout expired, reset counter to 1, else increment
+      const isLockoutExpired = user.lockedUntil && user.lockedUntil <= new Date();
+      const attempts = isLockoutExpired ? 1 : user.failedLoginAttempts + 1;
       const updateData: any = { failedLoginAttempts: attempts };
 
-      // Lock after 5 failed attempts (SEC-01)
+      // Lock after 5 failed attempts for 15 minutes (SEC-01)
       if (attempts >= 5) {
         updateData.lockedUntil = new Date(Date.now() + 15 * 60 * 1000);
         updateData.failedLoginAttempts = 0;
@@ -120,6 +124,7 @@ export class AuthService {
    * Logout: invalidate refresh token (SEC-02)
    */
   async logout(refreshToken: string) {
+    if (!refreshToken) return;
     await this.prisma.refreshToken.deleteMany({
       where: { token: refreshToken },
     });
@@ -131,7 +136,7 @@ export class AuthService {
    */
   async changePassword(userId: string, dto: ChangePasswordDto) {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    if (!user) throw new UnauthorizedException();
+    if (!user) throw new UnauthorizedException('User not found');
 
     const isCurrentValid = await bcrypt.compare(dto.currentPassword, user.passwordHash);
     if (!isCurrentValid) {
@@ -146,6 +151,8 @@ export class AuthService {
         mustChangePassword: false,
       },
     });
+
+    await this.createAuditLog(userId, 'PASSWORD_CHANGE', 'user', userId, '');
 
     return { message: 'Password changed successfully' };
   }
@@ -166,7 +173,7 @@ export class AuthService {
         createdAt: true,
       },
     });
-    if (!user) throw new UnauthorizedException();
+    if (!user) throw new UnauthorizedException('User not found');
     return user;
   }
 
@@ -195,9 +202,12 @@ export class AuthService {
     return { accessToken, refreshToken: refreshTokenValue };
   }
 
-  private parseExpiry(expiry: string): number {
+  private parseExpiry(expiry: any): number {
+    if (!expiry || typeof expiry !== 'string') {
+      return 8 * 60 * 60 * 1000; // default 8 hours
+    }
     const match = expiry.match(/^(\d+)(h|m|d)$/);
-    if (!match) return 8 * 60 * 60 * 1000; // default 8h
+    if (!match) return 8 * 60 * 60 * 1000;
     const value = parseInt(match[1]);
     switch (match[2]) {
       case 'm': return value * 60 * 1000;
@@ -211,12 +221,16 @@ export class AuthService {
     userId: string | null,
     action: string,
     entityType: string,
-    entityId: string,
+    entityId: string | null,
     ipAddress: string,
   ) {
-    await this.prisma.auditLog.create({
-      data: { userId, action, entityType, entityId, ipAddress },
-    });
+    try {
+      await this.prisma.auditLog.create({
+        data: { userId, action, entityType, entityId, ipAddress },
+      });
+    } catch (err) {
+      // Don't let an audit log failure crash the caller
+      console.warn('AuditLog record failed:', err);
+    }
   }
 }
-
