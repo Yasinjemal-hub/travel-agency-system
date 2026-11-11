@@ -504,3 +504,4 @@ model AuditLog {
 // ─── Reference number sequences (raw SQL in migrations) ───
 // INQ-YYYY-nnnnn, SAL-YYYY-nnnnn, SUP-YYYY-nnnnn
 // Generated via PostgreSQL sequences per year
+
