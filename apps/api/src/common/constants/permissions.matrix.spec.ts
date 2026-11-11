@@ -113,3 +113,4 @@ describe('Table 3.8a – Permission Matrix Test (USR-04, SEC-03)', () => {
     });
   });
 });
+

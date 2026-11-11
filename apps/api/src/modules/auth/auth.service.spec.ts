@@ -138,3 +138,4 @@ describe('AuthService (SEC-01, SEC-02, USR-02)', () => {
     ).rejects.toThrow(ForbiddenException);
   });
 });
+

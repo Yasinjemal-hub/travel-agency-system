@@ -6,7 +6,7 @@ import { Public } from '../../common/decorators/public.decorator';
 @ApiTags('Health')
 @Controller('health')
 export class HealthController {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService) { }
 
   @Get()
   @Public()
