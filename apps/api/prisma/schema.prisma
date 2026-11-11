@@ -1,0 +1,506 @@
+// ─── Travel Agency CMS — Prisma Schema ───
+// Based on SRS §4 Data Requirements: 17+ core tables
+// All tables: id (UUID), created_at, updated_at, created_by
+// Money: Decimal(12,2) with 3-letter currency code
+// Timestamps: UTC (timestamptz)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── USR: Users and Access (§3.8) ───
+
+enum UserRole {
+  ADMIN
+  MANAGER
+  SALES_AGENT
+  SUPPORT_AGENT
+  FINANCE_OFFICER
+}
+
+model User {
+  id                  String    @id @default(uuid()) @db.Uuid
+  name                String    @db.VarChar(255)
+  email               String    @unique @db.VarChar(255)
+  passwordHash        String    @map("password_hash")
+  role                UserRole
+  isActive            Boolean   @default(true) @map("is_active")
+  mustChangePassword  Boolean   @default(true) @map("must_change_password")
+  lastLoginAt         DateTime? @map("last_login_at") @db.Timestamptz
+  failedLoginAttempts Int       @default(0) @map("failed_login_attempts")
+  lockedUntil         DateTime? @map("locked_until") @db.Timestamptz
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  // Relations
+  assignedInquiries   Inquiry[]      @relation("AssignedAgent")
+  createdInquiries    Inquiry[]      @relation("InquiryCreator")
+  sales               Sale[]         @relation("SalesAgent")
+  assignedCases       SupportCase[]  @relation("AssignedSupport")
+  escalatedCases      SupportCase[]  @relation("EscalatedTo")
+  receivedPayments    Payment[]      @relation("ReceivedBy")
+  refreshTokens       RefreshToken[]
+  auditLogs           AuditLog[]
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid()) @db.Uuid
+  token     String   @unique
+  userId    String   @map("user_id") @db.Uuid
+  expiresAt DateTime @map("expires_at") @db.Timestamptz
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@map("refresh_tokens")
+}
+
+// ─── CUS: Customer Management (§3.1) ───
+
+model Customer {
+  id              String    @id @default(uuid()) @db.Uuid
+  fullName        String    @map("full_name") @db.VarChar(255)
+  phone           String    @unique @db.VarChar(20)  // E.164 format
+  email           String?   @db.VarChar(255)
+  gender          String?   @db.VarChar(10)
+  dateOfBirth     DateTime? @map("date_of_birth") @db.Date
+  nationality     String?   @db.VarChar(100)
+  passportNo      String?   @map("passport_no") @db.VarChar(50)
+  passportExpiry  DateTime? @map("passport_expiry") @db.Date
+  address         String?   @db.Text
+  notes           String?   @db.Text
+  isActive        Boolean   @default(true) @map("is_active")
+  createdBy       String?   @map("created_by") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  // Relations
+  telegramChats   TelegramChat[]
+  inquiries       Inquiry[]
+  sales           Sale[]
+  supportCases    SupportCase[]
+  notifications   Notification[]
+
+  @@index([phone])
+  @@index([fullName(ops: raw("gin_trgm_ops"))], type: Gin, map: "idx_customers_name_trgm")
+  @@map("customers")
+}
+
+// ─── TG: Telegram Chats (§3.4) ───
+
+model TelegramChat {
+  id                String    @id @default(uuid()) @db.Uuid
+  chatId            BigInt    @unique @map("chat_id")
+  username          String?   @db.VarChar(255)
+  firstName         String?   @map("first_name") @db.VarChar(255)
+  status            String    @default("active") @db.VarChar(20) // active, blocked, opted_out
+  linkCode          String?   @unique @map("link_code") @db.VarChar(100)
+  linkCodeExpiresAt DateTime? @map("link_code_expires_at") @db.Timestamptz
+  linkedAt          DateTime? @map("linked_at") @db.Timestamptz
+  customerId        String?   @map("customer_id") @db.Uuid
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  customer Customer? @relation(fields: [customerId], references: [id])
+
+  @@map("telegram_chats")
+}
+
+model IncomingMessage {
+  id         String   @id @default(uuid()) @db.Uuid
+  chatId     BigInt   @map("chat_id")
+  customerId String?  @map("customer_id") @db.Uuid
+  text       String   @db.Text
+  readBy     String?  @map("read_by") @db.Uuid
+  receivedAt DateTime @default(now()) @map("received_at") @db.Timestamptz
+
+  @@map("incoming_messages")
+}
+
+// ─── Airports Lookup ───
+
+model Airport {
+  id          String @id @default(uuid()) @db.Uuid
+  iataCode    String @unique @map("iata_code") @db.VarChar(3)
+  city        String @db.VarChar(255)
+  airportName String @map("airport_name") @db.VarChar(255)
+  country     String @db.VarChar(255)
+
+  @@map("airports")
+}
+
+// ─── INQ: Inquiries (§3.2) ───
+
+enum TripType {
+  ONE_WAY
+  RETURN
+  MULTI_CITY
+}
+
+enum InquiryStatus {
+  NEW
+  ASSIGNED
+  IN_PROGRESS
+  PRICE_CONFIRMED
+  RESPONSE_SENT
+  CONVERTED_TO_SALE
+  CLOSED
+  CANCELLED
+}
+
+enum TravelClass {
+  ECONOMY
+  PREMIUM_ECONOMY
+  BUSINESS
+  FIRST
+}
+
+model Inquiry {
+  id               String        @id @default(uuid()) @db.Uuid
+  reference        String        @unique @db.VarChar(20) // INQ-YYYY-nnnnn
+  customerId       String        @map("customer_id") @db.Uuid
+  tripType         TripType      @map("trip_type")
+  origin           String        @db.VarChar(3)  // IATA code
+  destination      String        @db.VarChar(3)  // IATA code
+  travelDate       DateTime      @map("travel_date") @db.Date
+  returnDate       DateTime?     @map("return_date") @db.Date
+  adults           Int           @default(1)
+  children         Int           @default(0)
+  infants          Int           @default(0)
+  preferredAirline String?       @map("preferred_airline") @db.VarChar(100)
+  travelClass      TravelClass   @default(ECONOMY) @map("travel_class")
+  channel          String        @db.VarChar(50)  // walk-in, phone, telegram
+  status           InquiryStatus @default(NEW)
+  assignedTo       String?       @map("assigned_to") @db.Uuid
+  respondedAt      DateTime?     @map("responded_at") @db.Timestamptz
+  notes            String?       @db.Text
+  createdBy        String?       @map("created_by") @db.Uuid
+  createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime      @updatedAt @map("updated_at") @db.Timestamptz
+
+  // Relations
+  customer    Customer        @relation(fields: [customerId], references: [id])
+  agent       User?           @relation("AssignedAgent", fields: [assignedTo], references: [id])
+  creator     User?           @relation("InquiryCreator", fields: [createdBy], references: [id])
+  options     InquiryOption[]
+  sale        Sale?
+
+  @@index([status, assignedTo])
+  @@map("inquiries")
+}
+
+model InquiryOption {
+  id            String    @id @default(uuid()) @db.Uuid
+  inquiryId     String    @map("inquiry_id") @db.Uuid
+  airline       String    @db.VarChar(100)
+  flightNumbers String    @map("flight_numbers") @db.VarChar(255)
+  departAt      DateTime  @map("depart_at") @db.Timestamptz
+  arriveAt      DateTime  @map("arrive_at") @db.Timestamptz
+  stops         Int       @default(0)
+  travelClass   String    @map("class") @db.VarChar(50)
+  fareAdult     Decimal   @map("fare_adult") @db.Decimal(12, 2)
+  fareChild     Decimal   @default(0) @map("fare_child") @db.Decimal(12, 2)
+  fareInfant    Decimal   @default(0) @map("fare_infant") @db.Decimal(12, 2)
+  totalPrice    Decimal   @map("total_price") @db.Decimal(12, 2)
+  currency      String    @default("ETB") @db.VarChar(3)
+  baggage       String?   @db.VarChar(255)
+  conditions    String?   @db.Text  // fare conditions, refund/change rules
+  expiresAt     DateTime? @map("expires_at") @db.Timestamptz
+  selected      Boolean   @default(false)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  inquiry Inquiry @relation(fields: [inquiryId], references: [id], onDelete: Cascade)
+
+  @@map("inquiry_options")
+}
+
+// ─── SAL: Sales and Payments (§3.3) ───
+
+enum TicketStatus {
+  RESERVED
+  PAYMENT_PENDING
+  PAID
+  TICKET_ISSUED
+  TRAVEL_COMPLETED
+  CANCELLED
+  REFUNDED
+}
+
+model Sale {
+  id           String       @id @default(uuid()) @db.Uuid
+  reference    String       @unique @db.VarChar(20)  // SAL-YYYY-nnnnn
+  customerId   String       @map("customer_id") @db.Uuid
+  inquiryId    String?      @unique @map("inquiry_id") @db.Uuid
+  pnr          String?      @db.VarChar(20)
+  ticketStatus TicketStatus @default(RESERVED) @map("ticket_status")
+  amountDue    Decimal      @map("amount_due") @db.Decimal(12, 2)
+  serviceFee   Decimal      @default(0) @map("service_fee") @db.Decimal(12, 2)
+  currency     String       @default("ETB") @db.VarChar(3)
+  issuedAt     DateTime?    @map("issued_at") @db.Timestamptz
+  salesAgentId String?      @map("sales_agent_id") @db.Uuid
+  createdBy    String?      @map("created_by") @db.Uuid
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime     @updatedAt @map("updated_at") @db.Timestamptz
+
+  // Relations
+  customer    Customer      @relation(fields: [customerId], references: [id])
+  inquiry     Inquiry?      @relation(fields: [inquiryId], references: [id])
+  salesAgent  User?         @relation("SalesAgent", fields: [salesAgentId], references: [id])
+  segments    SaleSegment[]
+  passengers  Passenger[]
+  payments    Payment[]
+  attachments Attachment[]
+
+  @@map("sales")
+}
+
+model SaleSegment {
+  id          String   @id @default(uuid()) @db.Uuid
+  saleId      String   @map("sale_id") @db.Uuid
+  sequence    Int
+  airline     String   @db.VarChar(100)
+  flightNo    String   @map("flight_no") @db.VarChar(20)
+  origin      String   @db.VarChar(3)
+  destination String   @db.VarChar(3)
+  departAt    DateTime @map("depart_at") @db.Timestamptz
+  arriveAt    DateTime @map("arrive_at") @db.Timestamptz
+  travelClass String   @map("class") @db.VarChar(50)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  sale Sale @relation(fields: [saleId], references: [id], onDelete: Cascade)
+
+  @@index([departAt])
+  @@map("sale_segments")
+}
+
+model Passenger {
+  id            String  @id @default(uuid()) @db.Uuid
+  saleId        String  @map("sale_id") @db.Uuid
+  fullName      String  @map("full_name") @db.VarChar(255)
+  passengerType String  @map("passenger_type") @db.VarChar(10) // adult, child, infant
+  passportNo    String? @map("passport_no") @db.VarChar(50)
+  ticketNumber  String? @map("ticket_number") @db.VarChar(13)
+  customerId    String? @map("customer_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  sale Sale @relation(fields: [saleId], references: [id], onDelete: Cascade)
+
+  @@map("passengers")
+}
+
+model Payment {
+  id          String   @id @default(uuid()) @db.Uuid
+  saleId      String   @map("sale_id") @db.Uuid
+  amount      Decimal  @db.Decimal(12, 2)  // negative for refunds
+  currency    String   @default("ETB") @db.VarChar(3)
+  method      String   @db.VarChar(50) // cash, bank_transfer, mobile_money, other
+  channel     String?  @db.VarChar(100) // bank name or channel
+  referenceNo String?  @map("reference_no") @db.VarChar(100)
+  paidAt      DateTime @map("paid_at") @db.Timestamptz
+  receivedBy  String?  @map("received_by") @db.Uuid
+  note        String?  @db.Text
+  isRefund    Boolean  @default(false) @map("is_refund")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  sale     Sale  @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  receiver User? @relation("ReceivedBy", fields: [receivedBy], references: [id])
+
+  @@map("payments")
+}
+
+model Attachment {
+  id          String   @id @default(uuid()) @db.Uuid
+  fileName    String   @map("file_name") @db.VarChar(255)
+  mimeType    String   @map("mime_type") @db.VarChar(100)
+  sizeBytes   Int      @map("size_bytes")
+  storagePath String   @map("storage_path") @db.VarChar(500)
+  ownerType   String   @map("owner_type") @db.VarChar(50) // sale, support_case, payment
+  ownerId     String   @map("owner_id") @db.Uuid
+  saleId      String?  @map("sale_id") @db.Uuid
+  createdBy   String?  @map("created_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  sale Sale? @relation(fields: [saleId], references: [id])
+
+  @@map("attachments")
+}
+
+// ─── SUP: Support Cases (§3.5) ───
+
+enum CasePriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+enum CaseStatus {
+  NEW
+  ASSIGNED
+  IN_PROGRESS
+  WAITING_FOR_CUSTOMER
+  RESOLVED
+  CLOSED
+}
+
+model SupportCategory {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String   @unique @db.VarChar(255)
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  cases SupportCase[]
+
+  @@map("support_categories")
+}
+
+model SupportCase {
+  id              String       @id @default(uuid()) @db.Uuid
+  reference       String       @unique @db.VarChar(20) // SUP-YYYY-nnnnn
+  customerId      String       @map("customer_id") @db.Uuid
+  saleId          String?      @map("sale_id") @db.Uuid
+  categoryId      String       @map("category_id") @db.Uuid
+  priority        CasePriority @default(NORMAL)
+  subject         String       @db.VarChar(500)
+  description     String       @db.Text
+  channel         String       @db.VarChar(50)
+  status          CaseStatus   @default(NEW)
+  assignedTo      String?      @map("assigned_to") @db.Uuid
+  escalatedTo     String?      @map("escalated_to") @db.Uuid
+  firstResponseAt DateTime?    @map("first_response_at") @db.Timestamptz
+  resolvedAt      DateTime?    @map("resolved_at") @db.Timestamptz
+  resolution      String?      @db.Text
+  createdBy       String?      @map("created_by") @db.Uuid
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime     @updatedAt @map("updated_at") @db.Timestamptz
+
+  customer   Customer        @relation(fields: [customerId], references: [id])
+  category   SupportCategory @relation(fields: [categoryId], references: [id])
+  assignee   User?           @relation("AssignedSupport", fields: [assignedTo], references: [id])
+  escalatee  User?           @relation("EscalatedTo", fields: [escalatedTo], references: [id])
+  comments   CaseComment[]
+
+  @@map("support_cases")
+}
+
+model CaseComment {
+  id                String   @id @default(uuid()) @db.Uuid
+  caseId            String   @map("case_id") @db.Uuid
+  body              String   @db.Text
+  isInternal        Boolean  @default(false) @map("is_internal")
+  sentViaTelegram   Boolean  @default(false) @map("sent_via_telegram")
+  createdBy         String?  @map("created_by") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  supportCase SupportCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+
+  @@map("case_comments")
+}
+
+// ─── TPL: Templates (§3.6) ───
+
+enum NotificationType {
+  PRICE_RESPONSE
+  THANK_YOU
+  PRE_DEPARTURE_REMINDER
+  SUPPORT_RESPONSE
+  BROADCAST
+}
+
+model MessageTemplate {
+  id        String           @id @default(uuid()) @db.Uuid
+  type      NotificationType
+  name      String           @db.VarChar(255)
+  body      String           @db.Text
+  isActive  Boolean          @default(true) @map("is_active")
+  parseMode String           @default("HTML") @map("parse_mode") @db.VarChar(20)
+  createdBy String?          @map("created_by") @db.Uuid
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime         @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@map("message_templates")
+}
+
+// ─── TG: Notifications (§3.4) ───
+
+enum NotificationStatus {
+  QUEUED
+  SENDING
+  SENT
+  FAILED
+  CANCELLED
+  SKIPPED
+}
+
+model Notification {
+  id                String             @id @default(uuid()) @db.Uuid
+  type              NotificationType
+  customerId        String?            @map("customer_id") @db.Uuid
+  chatId            BigInt?            @map("chat_id")
+  templateId        String?            @map("template_id") @db.Uuid
+  body              String             @db.Text
+  status            NotificationStatus @default(QUEUED)
+  scheduledFor      DateTime?          @map("scheduled_for") @db.Timestamptz
+  sentAt            DateTime?          @map("sent_at") @db.Timestamptz
+  attempts          Int                @default(0)
+  error             String?            @db.Text
+  telegramMessageId BigInt?            @map("telegram_message_id")
+  relatedType       String?            @map("related_type") @db.VarChar(50)
+  relatedId         String?            @map("related_id") @db.Uuid
+  broadcastId       String?            @map("broadcast_id") @db.Uuid
+  idempotencyKey    String?            @unique @map("idempotency_key") @db.VarChar(255)
+  createdBy         String?            @map("created_by") @db.Uuid
+  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime           @updatedAt @map("updated_at") @db.Timestamptz
+
+  customer Customer? @relation(fields: [customerId], references: [id])
+
+  @@index([status, scheduledFor])
+  @@map("notifications")
+}
+
+// ─── Settings (singleton key/value) ───
+
+model Setting {
+  id    String @id @default(uuid()) @db.Uuid
+  key   String @unique @db.VarChar(255)
+  value String @db.Text  // JSON value
+
+  @@map("settings")
+}
+
+// ─── SEC: Audit Log (§SEC-05) ───
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String?  @map("user_id") @db.Uuid
+  action     String   @db.VarChar(50) // CREATE, UPDATE, DELETE, LOGIN, etc.
+  entityType String   @map("entity_type") @db.VarChar(50)
+  entityId   String?  @map("entity_id") @db.Uuid
+  before     String?  @db.Text  // JSON
+  after      String?  @db.Text  // JSON
+  ipAddress  String?  @map("ip_address") @db.VarChar(45)
+  createdAt  DateTime @default(now()) @map("at") @db.Timestamptz
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([entityType, entityId])
+  @@index([userId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// ─── Reference number sequences (raw SQL in migrations) ───
+// INQ-YYYY-nnnnn, SAL-YYYY-nnnnn, SUP-YYYY-nnnnn
+// Generated via PostgreSQL sequences per year
