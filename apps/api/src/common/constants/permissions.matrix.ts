@@ -93,3 +93,4 @@ export function hasPermission(
   if (!permissions) return false;
   return permissions.includes(action);
 }
+

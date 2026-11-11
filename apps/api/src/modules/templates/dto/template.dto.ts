@@ -63,3 +63,4 @@ export class PreviewTemplateDto {
   @IsOptional()
   sampleData?: Record<string, string>;
 }
+

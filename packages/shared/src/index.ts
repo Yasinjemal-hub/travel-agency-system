@@ -83,3 +83,4 @@ export interface ApiErrorResponse {
     fields?: Record<string, any>;
   };
 }
+

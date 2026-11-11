@@ -8,3 +8,4 @@ import { InquiriesController, AirportsController } from './inquiries.controller'
   exports: [InquiriesService],
 })
 export class InquiriesModule {}
+

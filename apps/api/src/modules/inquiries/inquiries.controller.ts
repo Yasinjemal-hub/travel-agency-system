@@ -139,3 +139,4 @@ export class AirportsController {
     return this.inquiriesService.searchAirports(q);
   }
 }
+

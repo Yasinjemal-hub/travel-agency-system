@@ -69,3 +69,4 @@ export class UsersController {
     return this.usersService.resetPassword(id, dto);
   }
 }
+

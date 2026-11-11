@@ -9,3 +9,4 @@ export interface RequiredPermission {
 export const PERMISSION_CHECK_KEY = 'required_permission';
 export const RequirePermission = (area: ResourceArea, action: PermissionAction) =>
   SetMetadata(PERMISSION_CHECK_KEY, { area, action });
+

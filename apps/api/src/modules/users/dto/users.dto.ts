@@ -59,3 +59,4 @@ export class ResetPasswordDto {
   @MinLength(8, { message: 'Temporary password must be at least 8 characters' })
   temporaryPassword!: string;
 }
+

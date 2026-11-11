@@ -65,3 +65,4 @@ export class ExecuteBroadcastDto extends PreviewBroadcastDto {
   @IsBoolean()
   confirmed!: boolean;
 }
+
