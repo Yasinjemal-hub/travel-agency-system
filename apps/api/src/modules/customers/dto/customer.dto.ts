@@ -1,0 +1,177 @@
+import {
+  IsEmail,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Matches,
+  IsDateString,
+  IsBoolean,
+  IsUUID,
+} from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
+
+/**
+ * Normalizes phone number to E.164 format (+251...)
+ */
+export function normalizePhone(phone: string): string {
+  if (!phone) return phone;
+  let cleaned = phone.replace(/[\s\-\(\)]/g, '');
+  if (cleaned.startsWith('09') || cleaned.startsWith('07')) {
+    cleaned = '+251' + cleaned.substring(1);
+  } else if (cleaned.startsWith('9') || cleaned.startsWith('7')) {
+    cleaned = '+251' + cleaned;
+  } else if (!cleaned.startsWith('+')) {
+    cleaned = '+' + cleaned;
+  }
+  return cleaned;
+}
+
+export class CreateCustomerDto {
+  @ApiProperty({ example: 'Abebe Bikila' })
+  @IsString()
+  @IsNotEmpty({ message: 'Full name is required (CUS-01)' })
+  fullName!: string;
+
+  @ApiProperty({ example: '+251911223344' })
+  @IsString()
+  @IsNotEmpty({ message: 'Phone number is required (CUS-01)' })
+  @Matches(/^\+[1-9]\d{7,14}$/, {
+    message: 'Phone number must be valid in E.164 format (e.g. +251911223344) (CUS-02)',
+  })
+  @Transform(({ value }) => normalizePhone(value))
+  phone!: string;
+
+  @ApiPropertyOptional({ example: 'abebe@example.com' })
+  @IsOptional()
+  @IsEmail({}, { message: 'Invalid email address' })
+  email?: string;
+
+  @ApiPropertyOptional({ example: 'Male' })
+  @IsOptional()
+  @IsString()
+  gender?: string;
+
+  @ApiPropertyOptional({ example: '1990-05-15' })
+  @IsOptional()
+  @IsDateString()
+  dateOfBirth?: string;
+
+  @ApiPropertyOptional({ example: 'Ethiopian' })
+  @IsOptional()
+  @IsString()
+  nationality?: string;
+
+  @ApiPropertyOptional({ example: 'EP1234567' })
+  @IsOptional()
+  @IsString()
+  passportNo?: string;
+
+  @ApiPropertyOptional({ example: '2030-05-15' })
+  @IsOptional()
+  @IsDateString()
+  passportExpiry?: string;
+
+  @ApiPropertyOptional({ example: 'Bole Sub-City, Addis Ababa' })
+  @IsOptional()
+  @IsString()
+  address?: string;
+
+  @ApiPropertyOptional({ example: 'Frequent traveler to Dubai' })
+  @IsOptional()
+  @IsString()
+  notes?: string;
+}
+
+export class UpdateCustomerDto {
+  @ApiPropertyOptional({ example: 'Abebe Bikila' })
+  @IsOptional()
+  @IsString()
+  fullName?: string;
+
+  @ApiPropertyOptional({ example: '+251911223344' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\+[1-9]\d{7,14}$/, { message: 'Phone must be in E.164 format' })
+  @Transform(({ value }) => normalizePhone(value))
+  phone?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsEmail()
+  email?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  gender?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsDateString()
+  dateOfBirth?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  nationality?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  passportNo?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsDateString()
+  passportExpiry?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  address?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  notes?: string;
+
+  @ApiPropertyOptional({ example: true })
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+}
+
+export class MergeCustomersDto {
+  @ApiProperty({ description: 'Customer ID to keep (target)' })
+  @IsUUID()
+  @IsNotEmpty()
+  targetId!: string;
+
+  @ApiProperty({ description: 'Customer ID to merge and remove (source)' })
+  @IsUUID()
+  @IsNotEmpty()
+  sourceId!: string;
+}
+
+export class CustomerFilterDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  hasTelegram?: string; // 'true' | 'false'
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  hasUpcomingTravel?: string; // 'true' | 'false'
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsDateString()
+  createdFrom?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsDateString()
+  createdTo?: string;
+}
