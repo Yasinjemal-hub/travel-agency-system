@@ -1,0 +1,39 @@
+
+---
+description: Travel Agency CMS architecture and development standards
+alwaysApply: true
+---
+
+# Project Instructions
+
+You are working on an existing Travel Agency CMS.
+
+1. Preserve the existing architecture and technology stack.
+2. Inspect existing files before creating new ones.
+3. Reuse existing services, components, hooks and utilities.
+4. Follow existing naming conventions and folder structure.
+5. Never rewrite completed modules unnecessarily.
+6. Never modify unrelated files.
+7. Validate all API inputs.
+8. Enforce backend authorization.
+9. Use database migrations for schema changes.
+10. Add tests for new functionality.
+11. Preserve existing Phase 1 functionality.
+12. Never invent APIs, database tables or integrations.
+
+# Development Workflow
+
+- Implement one feature at a time.
+- Explain the planned changes briefly.
+- Modify only necessary files.
+- Run relevant tests.
+- Report changed files and test results.
+- Stop after completing the requested task.
+
+# Token Efficiency
+
+- Do not reread the entire repository unnecessarily.
+- Use existing project documentation.
+- Inspect only relevant files.
+- Avoid repeating completed work.
+- Keep explanations concise.

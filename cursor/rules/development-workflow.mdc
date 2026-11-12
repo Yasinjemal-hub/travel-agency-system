@@ -1,0 +1,21 @@
+
+---
+description: Rules for incremental feature implementation
+alwaysApply: false
+---
+
+For every requested feature:
+
+1. Identify the exact requirement IDs.
+2. Inspect only relevant implementation files.
+3. Identify dependencies.
+4. Make the smallest necessary changes.
+5. Avoid unrelated refactoring.
+6. Run targeted tests.
+7. Report:
+   - Implemented functionality
+   - Files changed
+   - Tests passed or failed
+   - Remaining issues
+
+Do not proceed to the next feature without approval.
