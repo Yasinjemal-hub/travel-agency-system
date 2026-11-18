@@ -10,6 +10,7 @@ import {
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
+import { PaginationQueryDto } from '../../../common/dto/pagination-query.dto';
 
 /**
  * Normalizes phone number to E.164 format (+251...)
@@ -154,7 +155,8 @@ export class MergeCustomersDto {
   sourceId!: string;
 }
 
-export class CustomerFilterDto {
+/** Single query DTO: pagination + filters (global pipe forbids unknown props). */
+export class CustomerFilterDto extends PaginationQueryDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()

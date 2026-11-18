@@ -3,9 +3,9 @@ import {
   ConflictException,
   NotFoundException,
   BadRequestException,
-  ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { AuditContext } from '../../common/decorators/audit-context.decorator';
 import {
   CreateCustomerDto,
   UpdateCustomerDto,
@@ -17,50 +17,102 @@ import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 import { Prisma, UserRole } from '@prisma/client';
 import { v4 as uuidv4 } from 'uuid';
 
+const TELEGRAM_SUMMARY = {
+  select: { chatId: true, username: true, status: true, linkedAt: true },
+} as const;
+
+/** chatId is a BigInt, which JSON.stringify cannot serialize. */
+function serializeChats<T extends { telegramChats?: Array<{ chatId: bigint }> }>(c: T) {
+  if (!c.telegramChats) return c;
+  return {
+    ...c,
+    telegramChats: c.telegramChats.map((t) => ({ ...t, chatId: t.chatId.toString() })),
+  };
+}
+
 @Injectable()
 export class CustomersService {
   constructor(private prisma: PrismaService) {}
 
+  private duplicatePhone(existing: { id: string; fullName: string }, phone: string) {
+    return new ConflictException({
+      code: 'DUPLICATE_PHONE',
+      message: `A customer with phone number ${phone} already exists (${existing.fullName})`,
+      fields: { existingCustomerId: existing.id, existingCustomer: existing },
+    });
+  }
+
+  private async audit(
+    tx: Prisma.TransactionClient,
+    ctx: AuditContext | undefined,
+    action: string,
+    entityId: string,
+    before: unknown,
+    after: unknown,
+  ) {
+    await tx.auditLog.create({
+      data: {
+        userId: ctx?.userId ?? null,
+        action,
+        entityType: 'customers',
+        entityId,
+        before: before ? JSON.stringify(before) : null,
+        after: after ? JSON.stringify(after) : null,
+        ipAddress: ctx?.ipAddress ?? null,
+      },
+    });
+  }
+
+  private isUniquePhoneViolation(err: unknown): boolean {
+    return (
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === 'P2002' &&
+      String((err.meta as any)?.target ?? '').includes('phone')
+    );
+  }
+
   /**
-   * CUS-01 & CUS-02: Create customer with E.164 phone check
+   * CUS-01 & CUS-02: Create customer with E.164 phone check.
+   * Customer row and audit entry are written in one transaction.
    */
-  async create(dto: CreateCustomerDto, userId?: string) {
+  async create(dto: CreateCustomerDto, audit?: AuditContext) {
     const phone = normalizePhone(dto.phone);
 
-    // CUS-02: Prevent duplicate customers by phone number
-    const existing = await this.prisma.customer.findUnique({
-      where: { phone },
-    });
+    try {
+      const created = await this.prisma.$transaction(async (tx) => {
+        // CUS-02: Prevent duplicate customers by phone number
+        const existing = await tx.customer.findUnique({ where: { phone } });
+        if (existing) throw this.duplicatePhone(existing, phone);
 
-    if (existing) {
-      throw new ConflictException({
-        code: 'DUPLICATE_PHONE',
-        message: `A customer with phone number ${phone} already exists (${existing.fullName})`,
-        fields: { existingCustomerId: existing.id, existingCustomer: existing },
+        const customer = await tx.customer.create({
+          data: {
+            fullName: dto.fullName,
+            phone,
+            email: dto.email,
+            gender: dto.gender,
+            dateOfBirth: dto.dateOfBirth ? new Date(dto.dateOfBirth) : null,
+            nationality: dto.nationality,
+            passportNo: dto.passportNo,
+            passportExpiry: dto.passportExpiry ? new Date(dto.passportExpiry) : null,
+            address: dto.address,
+            notes: dto.notes,
+            createdBy: audit?.userId ?? undefined,
+            isActive: true,
+          },
+          include: { telegramChats: TELEGRAM_SUMMARY },
+        });
+        await this.audit(tx, audit, 'CREATE', customer.id, null, customer);
+        return customer;
       });
+      return serializeChats(created);
+    } catch (err) {
+      // Concurrent request won the race on the unique index
+      if (this.isUniquePhoneViolation(err)) {
+        const existing = await this.prisma.customer.findUnique({ where: { phone } });
+        if (existing) throw this.duplicatePhone(existing, phone);
+      }
+      throw err;
     }
-
-    return this.prisma.customer.create({
-      data: {
-        fullName: dto.fullName,
-        phone,
-        email: dto.email,
-        gender: dto.gender,
-        dateOfBirth: dto.dateOfBirth ? new Date(dto.dateOfBirth) : null,
-        nationality: dto.nationality,
-        passportNo: dto.passportNo,
-        passportExpiry: dto.passportExpiry ? new Date(dto.passportExpiry) : null,
-        address: dto.address,
-        notes: dto.notes,
-        createdBy: userId,
-        isActive: true,
-      },
-      include: {
-        telegramChats: {
-          select: { chatId: true, username: true, status: true, linkedAt: true },
-        },
-      },
-    });
   }
 
   /**
@@ -125,9 +177,7 @@ export class CustomersService {
         take: pageSize,
         orderBy: { createdAt: 'desc' },
         include: {
-          telegramChats: {
-            select: { chatId: true, username: true, status: true, linkedAt: true },
-          },
+          telegramChats: TELEGRAM_SUMMARY,
           _count: {
             select: {
               inquiries: true,
@@ -140,7 +190,7 @@ export class CustomersService {
       this.prisma.customer.count({ where }),
     ]);
 
-    return { data, total, page, pageSize };
+    return { data: data.map(serializeChats), total, page, pageSize };
   }
 
   /**
@@ -194,77 +244,85 @@ export class CustomersService {
       : { isLinked: false };
 
     return {
-      ...customer,
+      ...serializeChats(customer),
       telegramStatus,
     };
   }
 
   /**
-   * CUS-01: Update customer profile
+   * CUS-01: Update customer profile (row + audit entry in one transaction)
    */
-  async update(id: string, dto: UpdateCustomerDto) {
-    await this.findOne(id);
+  async update(id: string, dto: UpdateCustomerDto, audit?: AuditContext) {
+    const phone = dto.phone ? normalizePhone(dto.phone) : undefined;
 
-    if (dto.phone) {
-      const phone = normalizePhone(dto.phone);
-      const conflict = await this.prisma.customer.findFirst({
-        where: { phone, NOT: { id } },
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const before = await tx.customer.findUnique({ where: { id } });
+        if (!before) throw new NotFoundException(`Customer with ID ${id} not found`);
+
+        if (phone) {
+          const conflict = await tx.customer.findFirst({
+            where: { phone, NOT: { id } },
+          });
+          if (conflict) throw this.duplicatePhone(conflict, phone);
+        }
+
+        const after = await tx.customer.update({
+          where: { id },
+          data: {
+            ...(dto.fullName && { fullName: dto.fullName }),
+            ...(phone && { phone }),
+            ...(dto.email !== undefined && { email: dto.email }),
+            ...(dto.gender !== undefined && { gender: dto.gender }),
+            ...(dto.dateOfBirth && { dateOfBirth: new Date(dto.dateOfBirth) }),
+            ...(dto.nationality !== undefined && { nationality: dto.nationality }),
+            ...(dto.passportNo !== undefined && { passportNo: dto.passportNo }),
+            ...(dto.passportExpiry && { passportExpiry: new Date(dto.passportExpiry) }),
+            ...(dto.address !== undefined && { address: dto.address }),
+            ...(dto.notes !== undefined && { notes: dto.notes }),
+            ...(dto.isActive !== undefined && { isActive: dto.isActive }),
+          },
+        });
+        await this.audit(tx, audit, 'UPDATE', id, before, after);
+        return after;
       });
-      if (conflict) {
-        throw new ConflictException(`Phone number ${phone} is already used by another customer`);
+    } catch (err) {
+      if (phone && this.isUniquePhoneViolation(err)) {
+        const existing = await this.prisma.customer.findUnique({ where: { phone } });
+        if (existing) throw this.duplicatePhone(existing, phone);
       }
-      dto.phone = phone;
+      throw err;
     }
-
-    return this.prisma.customer.update({
-      where: { id },
-      data: {
-        ...(dto.fullName && { fullName: dto.fullName }),
-        ...(dto.phone && { phone: dto.phone }),
-        ...(dto.email !== undefined && { email: dto.email }),
-        ...(dto.gender !== undefined && { gender: dto.gender }),
-        ...(dto.dateOfBirth && { dateOfBirth: new Date(dto.dateOfBirth) }),
-        ...(dto.nationality !== undefined && { nationality: dto.nationality }),
-        ...(dto.passportNo !== undefined && { passportNo: dto.passportNo }),
-        ...(dto.passportExpiry && { passportExpiry: new Date(dto.passportExpiry) }),
-        ...(dto.address !== undefined && { address: dto.address }),
-        ...(dto.notes !== undefined && { notes: dto.notes }),
-        ...(dto.isActive !== undefined && { isActive: dto.isActive }),
-      },
-    });
   }
 
   /**
-   * CUS-06: Deactivate or hard delete
+   * CUS-06: Deactivate (soft delete) or hard delete.
+   * Hard delete only for ADMIN and only when the customer has no sales.
    */
-  async remove(id: string, userRole: UserRole) {
-    const customer = await this.findOne(id);
+  async remove(id: string, userRole: UserRole, audit?: AuditContext) {
+    return this.prisma.$transaction(async (tx) => {
+      const customer = await tx.customer.findUnique({ where: { id } });
+      if (!customer) throw new NotFoundException(`Customer with ID ${id} not found`);
 
-    const salesCount = await this.prisma.sale.count({ where: { customerId: id } });
+      const salesCount = await tx.sale.count({ where: { customerId: id } });
 
-    if (salesCount > 0) {
-      // Cannot hard delete when sales exist -> Soft delete / deactivate (CUS-06)
-      return this.prisma.customer.update({
-        where: { id },
-        data: { isActive: false },
-      });
-    }
+      if (salesCount > 0 || userRole !== UserRole.ADMIN) {
+        const deactivated = await tx.customer.update({
+          where: { id },
+          data: { isActive: false },
+        });
+        await this.audit(tx, audit, 'DEACTIVATE', id, customer, deactivated);
+        return deactivated;
+      }
 
-    // Hard delete only by Administrator when no sales exist (CUS-06)
-    if (userRole !== UserRole.ADMIN) {
-      // Soft-deactivate if not admin
-      return this.prisma.customer.update({
-        where: { id },
-        data: { isActive: false },
-      });
-    }
-
-    // Hard delete by Admin
-    await this.prisma.telegramChat.deleteMany({ where: { customerId: id } });
-    await this.prisma.inquiry.deleteMany({ where: { customerId: id } });
-    await this.prisma.supportCase.deleteMany({ where: { customerId: id } });
-    await this.prisma.notification.deleteMany({ where: { customerId: id } });
-    return this.prisma.customer.delete({ where: { id } });
+      await tx.telegramChat.deleteMany({ where: { customerId: id } });
+      await tx.inquiry.deleteMany({ where: { customerId: id } });
+      await tx.supportCase.deleteMany({ where: { customerId: id } });
+      await tx.notification.deleteMany({ where: { customerId: id } });
+      const deleted = await tx.customer.delete({ where: { id } });
+      await this.audit(tx, audit, 'DELETE', id, customer, null);
+      return deleted;
+    });
   }
 
   /**

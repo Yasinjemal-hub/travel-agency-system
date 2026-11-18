@@ -27,10 +27,11 @@ export class HttpExceptionFilter implements ExceptionFilter {
         code = this.statusCodeToErrorCode(status);
       } else if (typeof res === 'object' && res !== null) {
         message = res.message || exception.message;
-        code = res.error || this.statusCodeToErrorCode(status);
+        code = res.code || this.statusCodeToErrorCode(status);
         if (Array.isArray(res.message)) {
           message = res.message.join(', ');
           fields = { validationErrors: res.message };
+          if (!res.code && status === 400) code = 'VALIDATION_ERROR';
         } else if (res.fields) {
           fields = res.fields;
         }

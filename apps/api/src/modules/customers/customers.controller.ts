@@ -18,7 +18,8 @@ import {
   MergeCustomersDto,
   CustomerFilterDto,
 } from './dto/customer.dto';
-import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
+import { SkipAutoAudit } from '../../common/decorators/skip-audit.decorator';
+import { AuditCtx, AuditContext } from '../../common/decorators/audit-context.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
@@ -35,21 +36,16 @@ export class CustomersController {
   @Get()
   @RequirePermission('CUSTOMERS', 'READ')
   @ApiOperation({ summary: 'List and search customers (CUS-03)' })
-  findAll(
-    @Query() query: PaginationQueryDto,
-    @Query() filters: CustomerFilterDto,
-  ) {
-    return this.customersService.findAll({ ...query, ...filters });
+  findAll(@Query() query: CustomerFilterDto) {
+    return this.customersService.findAll(query);
   }
 
   @Post()
+  @SkipAutoAudit()
   @RequirePermission('CUSTOMERS', 'CREATE')
   @ApiOperation({ summary: 'Create new customer profile (CUS-01, CUS-02)' })
-  create(
-    @Body() dto: CreateCustomerDto,
-    @CurrentUser('id') userId: string,
-  ) {
-    return this.customersService.create(dto, userId);
+  create(@Body() dto: CreateCustomerDto, @AuditCtx() audit: AuditContext) {
+    return this.customersService.create(dto, audit);
   }
 
   @Get(':id')
@@ -60,23 +56,27 @@ export class CustomersController {
   }
 
   @Patch(':id')
+  @SkipAutoAudit()
   @RequirePermission('CUSTOMERS', 'UPDATE')
   @ApiOperation({ summary: 'Update customer profile or deactivate (CUS-01, CUS-06)' })
   update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateCustomerDto,
+    @AuditCtx() audit: AuditContext,
   ) {
-    return this.customersService.update(id, dto);
+    return this.customersService.update(id, dto, audit);
   }
 
   @Delete(':id')
+  @SkipAutoAudit()
   @RequirePermission('CUSTOMERS', 'DELETE')
   @ApiOperation({ summary: 'Deactivate or hard delete customer (CUS-06)' })
   remove(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser('role') role: UserRole,
+    @AuditCtx() audit: AuditContext,
   ) {
-    return this.customersService.remove(id, role);
+    return this.customersService.remove(id, role, audit);
   }
 
   @Get(':id/timeline')

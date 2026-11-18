@@ -4,15 +4,25 @@ import {
   ExecutionContext,
   CallHandler,
 } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
 import { Observable } from 'rxjs';
 import { tap } from 'rxjs/operators';
 import { PrismaService } from '../../prisma/prisma.service';
+import { SKIP_AUDIT_KEY } from '../decorators/skip-audit.decorator';
 
 @Injectable()
 export class AuditInterceptor implements NestInterceptor {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private reflector: Reflector,
+  ) {}
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
+    // Routes whose service writes its own transactional audit entry
+    if (this.reflector.get<boolean>(SKIP_AUDIT_KEY, context.getHandler())) {
+      return next.handle();
+    }
+
     const request = context.switchToHttp().getRequest();
     const { method, url, body, ip, user } = request;
 
