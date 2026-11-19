@@ -14,7 +14,8 @@
     "db:deploy": "npx prisma migrate deploy",
     "db:seed": "npx prisma db seed",
     "db:studio": "npx prisma studio",
-    "db:generate": "npx prisma generate"
+    "db:generate": "npx prisma generate",
+    "db:encrypt-passports": "ts-node prisma/encrypt-legacy-passports.ts"
   },
   "dependencies": {
     "@nestjs/common": "^10.4.0",

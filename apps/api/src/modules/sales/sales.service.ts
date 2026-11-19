@@ -319,7 +319,7 @@ export class SalesService {
         action: l.action,
         at: l.createdAt,
         user: l.user,
-        changes: changedFields(l.before, l.after),
+        changes: changedFields(l.before, l.after).filter((f) => f !== 'version'),
         before: parseJson(l.before),
         after: parseJson(l.after),
       })),
