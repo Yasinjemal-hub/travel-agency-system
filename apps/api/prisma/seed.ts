@@ -27,17 +27,17 @@ async function main() {
 
   // 2. Seed Common Airports (INQ-02: ADD / Addis Ababa Bole)
   const airports = [
-    { iataCode: 'ADD', city: 'Addis Ababa', airportName: 'Bole International Airport', country: 'Ethiopia' },
-    { iataCode: 'DXB', city: 'Dubai', airportName: 'Dubai International Airport', country: 'United Arab Emirates' },
-    { iataCode: 'IST', city: 'Istanbul', airportName: 'Istanbul Airport', country: 'Turkey' },
-    { iataCode: 'JED', city: 'Jeddah', airportName: 'King Abdulaziz International Airport', country: 'Saudi Arabia' },
-    { iataCode: 'NBO', city: 'Nairobi', airportName: 'Jomo Kenyatta International Airport', country: 'Kenya' },
-    { iataCode: 'LHR', city: 'London', airportName: 'Heathrow Airport', country: 'United Kingdom' },
-    { iataCode: 'IAD', city: 'Washington D.C.', airportName: 'Washington Dulles International Airport', country: 'United States' },
-    { iataCode: 'FRA', city: 'Frankfurt', airportName: 'Frankfurt Airport', country: 'Germany' },
-    { iataCode: 'BJR', city: 'Bahir Dar', airportName: 'Bahir Dar Ginbot 20 Airport', country: 'Ethiopia' },
-    { iataCode: 'GDQ', city: 'Gondar', airportName: 'Atse Tewodros Airport', country: 'Ethiopia' },
-    { iataCode: 'DIR', city: 'Dire Dawa', airportName: 'Aba Tenna Dejazmach Yilma International Airport', country: 'Ethiopia' },
+    { iataCode: 'ADD', city: 'Addis Ababa', name: 'Bole International Airport', country: 'Ethiopia' },
+    { iataCode: 'DXB', city: 'Dubai', name: 'Dubai International Airport', country: 'United Arab Emirates' },
+    { iataCode: 'IST', city: 'Istanbul', name: 'Istanbul Airport', country: 'Turkey' },
+    { iataCode: 'JED', city: 'Jeddah', name: 'King Abdulaziz International Airport', country: 'Saudi Arabia' },
+    { iataCode: 'NBO', city: 'Nairobi', name: 'Jomo Kenyatta International Airport', country: 'Kenya' },
+    { iataCode: 'LHR', city: 'London', name: 'Heathrow Airport', country: 'United Kingdom' },
+    { iataCode: 'IAD', city: 'Washington D.C.', name: 'Washington Dulles International Airport', country: 'United States' },
+    { iataCode: 'FRA', city: 'Frankfurt', name: 'Frankfurt Airport', country: 'Germany' },
+    { iataCode: 'BJR', city: 'Bahir Dar', name: 'Bahir Dar Ginbot 20 Airport', country: 'Ethiopia' },
+    { iataCode: 'GDQ', city: 'Gondar', name: 'Atse Tewodros Airport', country: 'Ethiopia' },
+    { iataCode: 'DIR', city: 'Dire Dawa', name: 'Aba Tenna Dejazmach Yilma International Airport', country: 'Ethiopia' },
   ];
 
   for (const ap of airports) {

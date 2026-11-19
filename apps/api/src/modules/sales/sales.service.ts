@@ -5,7 +5,7 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
-import { InquiryStatus, Prisma, TicketStatus, UserRole } from '@prisma/client';
+import { InquiryStatus, PaymentStatus, Prisma, TicketStatus, UserRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ReferenceService } from '../../common/references/reference.service';
 import { hasPermission } from '../../common/constants/permissions.matrix';
@@ -550,7 +550,7 @@ export class SalesService {
             fields: { status },
           });
         }
-        const payments = await tx.payment.count({ where: { saleId: id } });
+        const payments = await tx.payment.count({ where: { saleId: id, status: { notIn: [PaymentStatus.FAILED, PaymentStatus.CANCELLED] } } });
         if (payments > 0) {
           throw new ConflictException({ code: 'SALE_HAS_PAYMENTS', message: 'Price and currency are locked once payments are recorded' });
         }
@@ -575,7 +575,11 @@ export class SalesService {
         if (dto.segments) {
           const next = validateSegments(dto.segments);
           const same = JSON.stringify(next) === JSON.stringify(before.segments);
-          if (!same) data.segments = { deleteMany: {}, create: next } as any;
+          if (!same) {
+            // registered passengers (passport validity, type vs age) must still fit the new dates
+            await this.passengers.assertFitsTrip(tx, id, next);
+            data.segments = { deleteMany: {}, create: next } as any;
+          }
         }
       }
 
@@ -623,7 +627,11 @@ export class SalesService {
       const evidence = EVIDENCE_REQUIRED[dto.status];
       if (evidence) throw bad(evidence.code, evidence.message);
 
-      const payments = await tx.payment.findMany({ where: { saleId: id }, select: { isRefund: true } });
+      // Only money that really moved counts: a PENDING / FAILED / CANCELLED row is neither a payment nor a refund.
+      const payments = await tx.payment.findMany({
+        where: { saleId: id, status: { in: [PaymentStatus.CONFIRMED, PaymentStatus.REFUNDED] } },
+        select: { isRefund: true },
+      });
       validateTicketTransition(
         before.ticketStatus,
         dto.status,

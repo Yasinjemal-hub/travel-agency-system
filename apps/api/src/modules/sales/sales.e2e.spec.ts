@@ -14,6 +14,7 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { HttpExceptionFilter } from '../../common/filters/http-exception.filter';
 import { AuditInterceptor } from '../../common/interceptors/audit.interceptor';
 import { eatToday } from '../../common/utils/eat-date';
+import { purgePayments } from '../payments/testing/payment-test-utils';
 
 /**
  * Sales Management end to end, against a REAL PostgreSQL: real controllers, DTO validation pipe,
@@ -136,8 +137,26 @@ d('Sales Management API (real PostgreSQL)', () => {
     return rows[0]?.last_value ?? 0;
   };
 
-  const addPayment = (saleId: string, amount: number, isRefund = false) =>
-    prisma.payment.create({ data: { saleId, amount, method: 'cash', paidAt: new Date(), isRefund, receivedBy: users.admin.id } });
+  /** Ledger rows inserted directly (Payment Management has its own HTTP suite): money that really moved. */
+  const addPayment = async (saleId: string, amount: number, isRefund = false) => {
+    const original = isRefund ? await prisma.payment.findFirstOrThrow({ where: { saleId, isRefund: false } }) : null;
+    return prisma.payment.create({
+      data: {
+        paymentReference: `PAY-T-${randomUUID().slice(0, 12)}`,
+        saleId,
+        amount,
+        method: 'CASH',
+        status: 'CONFIRMED',
+        paidAt: new Date(),
+        confirmedAt: new Date(),
+        confirmedBy: users.admin.id,
+        receivedBy: users.admin.id,
+        isRefund,
+        refundOfId: original?.id ?? null,
+        statusReason: isRefund ? 'test refund' : null,
+      },
+    });
+  };
 
   beforeAll(async () => {
     if (!/bench|tmp/i.test(new URL(url!).pathname)) throw new Error('Refusing: database name must contain "bench" or "tmp"');
@@ -202,7 +221,7 @@ d('Sales Management API (real PostgreSQL)', () => {
     const entityIds = [...inquiries, ...saleRows].map((r) => r.id);
     await prisma.auditLog.deleteMany({ where: { OR: [{ entityId: { in: entityIds } }, { userId: { in: userIds } }] } });
     await prisma.notification.deleteMany({ where: { customerId: { in: customerIds } } });
-    await prisma.payment.deleteMany({ where: { saleId: { in: saleRows.map((s) => s.id) } } }); // FK is RESTRICT
+    await purgePayments(prisma, saleRows.map((s) => s.id)); // append-only ledger, FK is RESTRICT
     await prisma.sale.deleteMany({ where: { customerId: { in: customerIds } } }); // segments + passengers cascade
     await prisma.inquiry.deleteMany({ where: { customerId: { in: customerIds } } });
     await prisma.customer.deleteMany({ where: { id: { in: customerIds } } });

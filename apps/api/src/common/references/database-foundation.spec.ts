@@ -86,7 +86,7 @@ d('database foundation (real PostgreSQL)', () => {
           // A failed statement aborts the transaction; nothing else can run, so just roll back.
         }
         throw new Rollback();
-      })
+      }, { timeout: 30_000 }) // many sequential statements on a busy machine: do not hit Prisma's 5 s default
       .catch((e) => {
         if (!(e instanceof Rollback)) throw e;
       });
@@ -114,9 +114,14 @@ d('database foundation (real PostgreSQL)', () => {
     return `INSERT INTO passengers (id, sale_id, full_name, passenger_type, ticket_number, ${cols.join(', ')}, updated_at)
       VALUES (gen_random_uuid(),'00000000-0000-4000-8000-000000000021','P',${type},${ticket}, ${cols.map((c) => v[c]).join(', ')}, now())`;
   };
-  const payment = (amount: string, isRefund: string, method = "'cash'", currency = "'ETB'") =>
-    `INSERT INTO payments (id, sale_id, amount, currency, method, paid_at, is_refund, updated_at)
-      VALUES (gen_random_uuid(),'00000000-0000-4000-8000-000000000021',${amount},${currency},${method}, now(), ${isRefund}, now())`;
+  // Payment Management columns: every payment has a reference and a status; a refund points at the
+  // payment it reverses (ORIGINAL below) and says why.
+  const ORIGINAL_ID = '00000000-0000-4000-8000-000000000031';
+  const payment = (amount: string, isRefund: string, method = "'CASH'", currency = "'ETB'", id = 'gen_random_uuid()') =>
+    `INSERT INTO payments (id, payment_reference, sale_id, amount, currency, method, status, paid_at, confirmed_at, is_refund, refund_of_id, status_reason, updated_at)
+      VALUES (${id.startsWith('gen') ? id : `'${id}'`}, 'PAY-T-' || substr(gen_random_uuid()::text, 1, 12),'00000000-0000-4000-8000-000000000021',${amount},${currency},${method}, 'CONFIRMED', now(), now(), ${isRefund},
+        ${isRefund === 'true' ? `'${ORIGINAL_ID}'` : 'NULL'}, ${isRefund === 'true' ? "'test refund'" : 'NULL'}, now())`;
+  const ORIGINAL = payment('100', 'false', "'CASH'", "'ETB'", ORIGINAL_ID);
 
   it('accepts valid rows for every rule (positive control)', async () => {
     const err = await attempt(async (sql) => {
@@ -126,8 +131,8 @@ d('database foundation (real PostgreSQL)', () => {
       await sql(SALE);
       await sql(segment());
       await sql(passenger("'child'", "'1234567890123'"));
-      await sql(payment('100', 'false'));
-      await sql(payment('-40', 'true', "'bank_transfer'"));
+      await sql(ORIGINAL);
+      await sql(payment('-40', 'true', "'BANK_TRANSFER'"));
     });
     expect(err).toBeNull();
   });
@@ -159,11 +164,11 @@ d('database foundation (real PostgreSQL)', () => {
     ['the same passport hash twice in one sale', 'passport_hash', [CUSTOMER, SALE,
       passenger("'adult'", 'NULL', { passport_number_enc: "'v1:k1:a:b:c'", passport_hash: "'h1'" }),
       passenger("'adult'", 'NULL', { passport_number_enc: "'v1:k1:a:b:d'", passport_hash: "'h1'" })], ''],
-    ['positive amount marked as refund', 'chk_payments_refund_sign', [CUSTOMER, SALE, payment('50', 'true')], ''],
-    ['negative amount not marked as refund', 'chk_payments_refund_sign', [CUSTOMER, SALE, payment('-50', 'false')], ''],
+    ['positive amount marked as refund', 'chk_payments_refund_sign', [CUSTOMER, SALE, ORIGINAL, payment('50', 'true')], ''],
+    ['negative amount not marked as refund', 'chk_payments_refund_sign', [CUSTOMER, SALE, ORIGINAL, payment('-50', 'false')], ''],
     ['zero payment', 'chk_payments_refund_sign', [CUSTOMER, SALE, payment('0', 'false')], ''],
     ['payment method "crypto"', 'chk_payments_method', [CUSTOMER, SALE, payment('10', 'false', "'crypto'")], ''],
-    ['payment currency "etb"', 'chk_payments_currency', [CUSTOMER, SALE, payment('10', 'false', "'cash'", "'etb'")], ''],
+    ['payment currency "etb"', 'chk_payments_currency', [CUSTOMER, SALE, payment('10', 'false', "'CASH'", "'etb'")], ''],
     ['Telegram chat with an unknown status', 'chk_telegram_chats_status', [`INSERT INTO telegram_chats (id, chat_id, status, updated_at) VALUES (gen_random_uuid(), 1, 'weird', now())`], ''],
     ['notification with negative attempts', 'chk_notifications_attempts', [`INSERT INTO notifications (id, type, body, attempts, updated_at) VALUES (gen_random_uuid(),'THANK_YOU','b',-1, now())`], ''],
   ];
@@ -181,7 +186,7 @@ d('database foundation (real PostgreSQL)', () => {
     const err = await attempt(async (sql) => {
       await sql(CUSTOMER);
       await sql(SALE);
-      await sql(payment('100', 'false'));
+      await sql(ORIGINAL);
       await sql(`DELETE FROM sales WHERE id = '00000000-0000-4000-8000-000000000021'`);
     });
     expect(err).toContain('payments_sale_id_fkey');

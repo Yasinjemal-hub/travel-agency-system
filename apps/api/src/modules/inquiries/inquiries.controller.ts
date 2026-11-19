@@ -170,17 +170,3 @@ export class InquiriesController {
     return this.inquiriesService.convertToSale(id, dto, actorOf(user, audit));
   }
 }
-
-@ApiTags('Airports')
-@Controller('airports')
-@UseGuards(JwtAuthGuard)
-@ApiBearerAuth()
-export class AirportsController {
-  constructor(private readonly inquiriesService: InquiriesService) {}
-
-  @Get()
-  @ApiOperation({ summary: 'Search airports by IATA code or city name (INQ-02)' })
-  search(@Query('q') q?: string) {
-    return this.inquiriesService.searchAirports(q);
-  }
-}

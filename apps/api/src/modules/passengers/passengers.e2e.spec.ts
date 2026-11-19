@@ -417,6 +417,21 @@ d('Passenger Management API (real PostgreSQL)', () => {
       expect([res.status, res.body?.error?.message]).toEqual([201, undefined]);
     }, 45_000);
 
+    it('moving the trip later is refused while a registered passport would no longer be valid (409, ids only)', async () => {
+      const sale = await newSale();
+      const ok = (await add(sale.id, withPassport('TRIP123456', { firstName: 'Trip', passportExpiryDate: future(100) }))).body; // fine for a trip on day 30
+      const move = (days: number) => ({
+        version: 1,
+        segments: [{ airline: 'Ethiopian Airlines', flightNo: 'ET 600', origin: 'ADD', destination: 'DXB', departAt: futureTs(days, 8), arriveAt: futureTs(days, 13), travelClass: 'Economy' }],
+      });
+      const refused = await call('PATCH', `/sales/${sale.id}`, users.agentA, move(200));
+      expect([refused.status, refused.body.error.code]).toEqual([409, 'TRIP_CHANGE_CONFLICTS_WITH_PASSENGERS']);
+      expect(refused.body.error.fields.passengers).toEqual([{ passengerId: ok.id, code: 'PASSPORT_EXPIRES_BEFORE_TRAVEL' }]);
+      expect(refused.text).not.toContain('TRIP123456');
+      expect((await call('GET', `/sales/${sale.id}`, users.agentA)).body.version).toBe(1); // nothing changed
+      expect((await call('PATCH', `/sales/${sale.id}`, users.agentA, move(60))).status).toBe(200); // still before the expiry
+    });
+
     it('a duplicate inside the initial list of POST /sales is refused too', async () => {
       const res = await call('POST', '/sales', users.agentA, saleBody({ passengers: [withPassport('INIT123456', { firstName: 'Xeno' }), withPassport('INIT123456', { firstName: 'Yared' })] }));
       expect([res.status, res.body.error.code]).toEqual([409, 'DUPLICATE_PASSENGER']);

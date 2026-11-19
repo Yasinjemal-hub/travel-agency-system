@@ -357,6 +357,36 @@ export class PassengersService {
     return err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002';
   }
 
+  /**
+   * A sale's trip dates are about to change: every registered passenger must still fit the new dates
+   * (passport valid until the last flight lands, passenger type still right for the age on the new
+   * departure day). Refuses the change, naming passenger ids and reasons only, never personal data.
+   */
+  async assertFitsTrip(tx: Tx, saleId: string, segments: Array<{ departAt: Date; arriveAt: Date }>) {
+    const trip = this.tripDates(segments);
+    const rows = await tx.passenger.findMany({
+      where: { saleId },
+      select: { id: true, passengerType: true, dateOfBirth: true, passportExpiryDate: true },
+    });
+    const problems: Array<{ passengerId: string; code: string }> = [];
+    for (const r of rows) {
+      try {
+        validatePassengerType(r.passengerType as PassengerType, ds(r.dateOfBirth), trip.firstDeparture);
+        // the number itself is irrelevant to these date rules: only its expiry is checked
+        if (r.passportExpiryDate) validatePassport({ passportNumber: 'on-file', passportExpiryDate: ds(r.passportExpiryDate) }, trip);
+      } catch (e) {
+        problems.push({ passengerId: r.id, code: (e as BadRequestException).getResponse()['code' as keyof object] as string });
+      }
+    }
+    if (problems.length) {
+      throw new ConflictException({
+        code: 'TRIP_CHANGE_CONFLICTS_WITH_PASSENGERS',
+        message: 'The new travel dates do not fit every registered passenger (passport validity or passenger type). Update the passengers first.',
+        fields: { passengers: problems },
+      });
+    }
+  }
+
   // ───────────────────────── queries ─────────────────────────
 
   async list(saleId: string, actor: PassengerActor) {

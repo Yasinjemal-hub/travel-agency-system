@@ -41,7 +41,7 @@ async function main() {
         WHERE id = ${row.id}::uuid AND passport_no IS NOT NULL`;
       done++;
     } catch (e: any) {
-      skipped.push({ id: row.id, reason: /uq_passengers_sale_passport|unique/i.test(String(e.message)) ? 'same passport already on another passenger of this sale' : 'database error' });
+      skipped.push({ id: row.id, reason: /23505|already exists|unique/i.test(String(e.message)) ? 'same passport already on another passenger of this sale' : 'database error' });
     }
   }
   console.log(`Encrypted ${done} of ${rows.length} passport number(s).`);

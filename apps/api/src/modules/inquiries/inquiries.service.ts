@@ -769,23 +769,4 @@ export class InquiriesService {
 
     return { message: 'Price options queued for Telegram delivery', preview };
   }
-
-  /**
-   * INQ-02: Airport search by code or city
-   */
-  async searchAirports(q?: string) {
-    if (!q) {
-      return this.prisma.airport.findMany({ take: 20 });
-    }
-    return this.prisma.airport.findMany({
-      where: {
-        OR: [
-          { iataCode: { contains: q, mode: 'insensitive' } },
-          { city: { contains: q, mode: 'insensitive' } },
-          { airportName: { contains: q, mode: 'insensitive' } },
-        ],
-      },
-      take: 20,
-    });
-  }
 }

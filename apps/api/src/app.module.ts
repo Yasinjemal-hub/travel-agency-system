@@ -8,6 +8,8 @@ import { UsersModule } from './modules/users/users.module';
 import { CustomersModule } from './modules/customers/customers.module';
 import { PassengersModule } from './modules/passengers/passengers.module';
 import { SalesModule } from './modules/sales/sales.module';
+import { PaymentsModule } from './modules/payments/payments.module';
+import { AirportsModule } from './modules/airports/airports.module';
 import { InquiriesModule } from './modules/inquiries/inquiries.module';
 import { AuditInterceptor } from './common/interceptors/audit.interceptor';
 
@@ -22,6 +24,8 @@ import { AuditInterceptor } from './common/interceptors/audit.interceptor';
     InquiriesModule,
     SalesModule,
     PassengersModule,
+    PaymentsModule,
+    AirportsModule,
   ],
   providers: [
     {

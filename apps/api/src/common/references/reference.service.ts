@@ -2,10 +2,10 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 
-export type ReferencePrefix = 'INQ' | 'SAL' | 'SUP';
+export type ReferencePrefix = 'INQ' | 'SAL' | 'SUP' | 'PAY';
 
 /**
- * Generates INQ/SAL/SUP-YYYY-nnnnn reference numbers (SRS section 4).
+ * Generates INQ/SAL/SUP/PAY-YYYY-nnnnn reference numbers (SRS section 4).
  *
  * The number comes from the SQL function `next_reference()`, which increments a per-(prefix, year)
  * counter row atomically. Never compute references in application code (`count() + 1` duplicates
