@@ -46,6 +46,7 @@ model User {
   receivedPayments    Payment[]      @relation("ReceivedBy")
   refreshTokens       RefreshToken[]
   auditLogs           AuditLog[]
+  createdCustomers    Customer[]     @relation("CustomerCreator")
 
   @@map("users")
 }
@@ -59,6 +60,7 @@ model RefreshToken {
 
   user User @relation(fields: [userId], references: [id])
 
+  @@index([userId], map: "idx_refresh_tokens_user")
   @@map("refresh_tokens")
 }
 
@@ -83,7 +85,10 @@ model Customer {
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 
   // Relations
+  creator         User?     @relation("CustomerCreator", fields: [createdBy], references: [id], onDelete: SetNull)
   telegramChats   TelegramChat[]
+  incomingMessages IncomingMessage[]
+  passengers      Passenger[]
   inquiries       Inquiry[]
   sales           Sale[]
   supportCases    SupportCase[]
@@ -129,6 +134,9 @@ model IncomingMessage {
   readBy     String?  @map("read_by") @db.Uuid
   receivedAt DateTime @default(now()) @map("received_at") @db.Timestamptz
 
+  customer Customer? @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId, receivedAt], map: "idx_incoming_messages_customer_received")
   @@map("incoming_messages")
 }
 
@@ -141,6 +149,8 @@ model Airport {
   airportName String @map("airport_name") @db.VarChar(255)
   country     String @db.VarChar(255)
 
+  @@index([city(ops: raw("gin_trgm_ops"))], type: Gin, map: "idx_airports_city_trgm")
+  @@index([airportName(ops: raw("gin_trgm_ops"))], type: Gin, map: "idx_airports_name_trgm")
   @@map("airports")
 }
 
@@ -201,6 +211,8 @@ model Inquiry {
   sale        Sale?
 
   @@index([status, assignedTo])
+  @@index([assignedTo, status], map: "idx_inquiries_assigned_status")
+  @@index([customerId, createdAt], map: "idx_inquiries_customer_created")
   @@map("inquiries")
 }
 
@@ -227,6 +239,7 @@ model InquiryOption {
 
   inquiry Inquiry @relation(fields: [inquiryId], references: [id], onDelete: Cascade)
 
+  @@index([inquiryId], map: "idx_inquiry_options_inquiry")
   @@map("inquiry_options")
 }
 
@@ -266,8 +279,10 @@ model Sale {
   passengers  Passenger[]
   payments    Payment[]
   attachments Attachment[]
+  supportCases SupportCase[]
 
   @@index([customerId], map: "idx_sales_customer_id")
+  @@index([salesAgentId, createdAt], map: "idx_sales_agent_created")
   @@map("sales")
 }
 
@@ -303,8 +318,10 @@ model Passenger {
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
   updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz
 
-  sale Sale @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  sale     Sale      @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  customer Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
 
+  @@index([saleId], map: "idx_passengers_sale")
   @@map("passengers")
 }
 
@@ -323,9 +340,11 @@ model Payment {
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
 
-  sale     Sale  @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  // RESTRICT: a sale that has payments can never be deleted by accident.
+  sale     Sale  @relation(fields: [saleId], references: [id], onDelete: Restrict)
   receiver User? @relation("ReceivedBy", fields: [receivedBy], references: [id])
 
+  @@index([saleId, paidAt], map: "idx_payments_sale_paid")
   @@map("payments")
 }
 
@@ -343,6 +362,8 @@ model Attachment {
 
   sale Sale? @relation(fields: [saleId], references: [id])
 
+  @@index([saleId], map: "idx_attachments_sale")
+  @@index([ownerType, ownerId], map: "idx_attachments_owner")
   @@map("attachments")
 }
 
@@ -399,8 +420,14 @@ model SupportCase {
   category   SupportCategory @relation(fields: [categoryId], references: [id])
   assignee   User?           @relation("AssignedSupport", fields: [assignedTo], references: [id])
   escalatee  User?           @relation("EscalatedTo", fields: [escalatedTo], references: [id])
+  sale       Sale?           @relation(fields: [saleId], references: [id], onDelete: SetNull)
   comments   CaseComment[]
 
+  @@index([customerId, createdAt], map: "idx_support_cases_customer_created")
+  @@index([assignedTo, status], map: "idx_support_cases_assigned_status")
+  @@index([escalatedTo], map: "idx_support_cases_escalated")
+  @@index([categoryId], map: "idx_support_cases_category")
+  @@index([saleId], map: "idx_support_cases_sale")
   @@map("support_cases")
 }
 
@@ -415,6 +442,7 @@ model CaseComment {
 
   supportCase SupportCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
 
+  @@index([caseId, createdAt], map: "idx_case_comments_case_created")
   @@map("case_comments")
 }
 
@@ -438,6 +466,8 @@ model MessageTemplate {
   createdBy String?          @map("created_by") @db.Uuid
   createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz
   updatedAt DateTime         @updatedAt @map("updated_at") @db.Timestamptz
+
+  notifications Notification[]
 
   @@map("message_templates")
 }
@@ -474,9 +504,12 @@ model Notification {
   createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz
   updatedAt         DateTime           @updatedAt @map("updated_at") @db.Timestamptz
 
-  customer Customer? @relation(fields: [customerId], references: [id])
+  customer Customer?        @relation(fields: [customerId], references: [id])
+  template MessageTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
 
   @@index([status, scheduledFor])
+  @@index([customerId, createdAt], map: "idx_notifications_customer_created")
+  @@index([templateId], map: "idx_notifications_template")
   @@map("notifications")
 }
 
@@ -511,7 +544,15 @@ model AuditLog {
   @@map("audit_logs")
 }
 
-// ─── Reference number sequences (raw SQL in migrations) ───
-// INQ-YYYY-nnnnn, SAL-YYYY-nnnnn, SUP-YYYY-nnnnn
-// Generated via PostgreSQL sequences per year
+// ─── Reference numbers: INQ-YYYY-nnnnn, SAL-YYYY-nnnnn, SUP-YYYY-nnnnn ───
+// One counter row per (prefix, year); the SQL function next_reference(prefix) increments it
+// atomically (see migration 20261119090000_database_foundation). Never compute references in app code.
+model ReferenceCounter {
+  prefix    String @db.VarChar(3)
+  year      Int
+  lastValue Int    @default(0) @map("last_value")
+
+  @@id([prefix, year])
+  @@map("reference_counters")
+}
 

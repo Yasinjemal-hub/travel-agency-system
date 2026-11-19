@@ -22,6 +22,8 @@ const AUDIT_TITLES: Record<string, string> = {
   DEACTIVATE: 'Customer deactivated',
   REACTIVATE: 'Customer reactivated',
   DELETE: 'Customer deleted',
+  LINK_CODE_ISSUED: 'Telegram link code issued',
+  TELEGRAM_UNLINKED: 'Telegram unlinked',
   MERGE: 'Customer records merged',
 };
 

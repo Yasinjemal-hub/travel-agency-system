@@ -21,7 +21,7 @@ import {
 import { hasPermission } from '../../common/constants/permissions.matrix';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 import { Prisma, UserRole } from '@prisma/client';
-import { v4 as uuidv4 } from 'uuid';
+import { randomBytes } from 'crypto';
 
 const TELEGRAM_SUMMARY = {
   select: { chatId: true, username: true, status: true, linkedAt: true },
@@ -75,12 +75,26 @@ function serializeNotification<T extends { chatId: bigint | null; telegramMessag
 export class CustomersService {
   constructor(private prisma: PrismaService) {}
 
-  private duplicatePhone(existing: { id: string; fullName: string }, phone: string) {
+  /**
+   * The 409 carries only what the caller needs to link to the existing profile (id, name, phone).
+   * It must never include the rest of the record (passport, date of birth, address, notes).
+   */
+  private duplicatePhone(existing: { id: string; fullName: string; phone?: string }, phone: string) {
     return new ConflictException({
       code: 'DUPLICATE_PHONE',
       message: `A customer with phone number ${phone} already exists (${existing.fullName})`,
-      fields: { existingCustomerId: existing.id, existingCustomer: existing },
+      fields: {
+        existingCustomerId: existing.id,
+        existingCustomer: { id: existing.id, fullName: existing.fullName, phone: existing.phone ?? phone },
+      },
     });
+  }
+
+  /** Audit snapshots hold the customer's own columns only, never joined relations, whatever the caller loaded. */
+  private snapshot(v: unknown): string | null {
+    if (!v) return null;
+    const { telegramChats: _chats, ...columns } = v as Record<string, unknown>;
+    return JSON.stringify(columns, bigintReplacer);
   }
 
   private async audit(
@@ -97,8 +111,8 @@ export class CustomersService {
         action,
         entityType: 'customers',
         entityId,
-        before: before ? JSON.stringify(before, bigintReplacer) : null,
-        after: after ? JSON.stringify(after, bigintReplacer) : null,
+        before: this.snapshot(before),
+        after: this.snapshot(after),
         ipAddress: ctx?.ipAddress ?? null,
       },
     });
@@ -351,42 +365,50 @@ export class CustomersService {
   }
 
   /**
-   * CUS-01: Update customer profile (row + audit entry in one transaction)
+   * CUS-01: Update customer profile (row + audit entry in one transaction).
+   * Only fields that actually change are written. If nothing changes there is no write and no audit
+   * entry. Returns the same shape as create / status (customer + Telegram chat summary).
    */
   async update(id: string, dto: UpdateCustomerDto, audit?: AuditContext) {
     const phone = dto.phone ? normalizePhone(dto.phone) : undefined;
 
     try {
       return await this.prisma.$transaction(async (tx) => {
-        const before = await tx.customer.findUnique({ where: { id } });
+        const before = await tx.customer.findUnique({ where: { id }, include: { telegramChats: TELEGRAM_SUMMARY } });
         if (!before) throw new NotFoundException(`Customer with ID ${id} not found`);
 
-        if (phone) {
+        if (phone && phone !== before.phone) {
           const conflict = await tx.customer.findFirst({
             where: { phone, NOT: { id } },
           });
           if (conflict) throw this.duplicatePhone(conflict, phone);
         }
 
+        const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+        const changes: Prisma.CustomerUncheckedUpdateInput = {};
+        if (dto.fullName !== undefined && dto.fullName !== before.fullName) changes.fullName = dto.fullName;
+        if (phone && phone !== before.phone) changes.phone = phone;
+        for (const k of ['email', 'gender', 'nationality', 'passportNo', 'address', 'notes'] as const) {
+          if (dto[k] !== undefined && dto[k] !== before[k]) changes[k] = dto[k];
+        }
+        if (dto.dateOfBirth && dto.dateOfBirth.slice(0, 10) !== day(before.dateOfBirth)) {
+          changes.dateOfBirth = new Date(dto.dateOfBirth);
+        }
+        if (dto.passportExpiry && dto.passportExpiry.slice(0, 10) !== day(before.passportExpiry)) {
+          changes.passportExpiry = new Date(dto.passportExpiry);
+        }
+        if (dto.isActive !== undefined && dto.isActive !== before.isActive) changes.isActive = dto.isActive;
+
+        if (Object.keys(changes).length === 0) return serializeChats(before);
+
         const after = await tx.customer.update({
           where: { id },
-          data: {
-            ...(dto.fullName && { fullName: dto.fullName }),
-            ...(phone && { phone }),
-            ...(dto.email !== undefined && { email: dto.email }),
-            ...(dto.gender !== undefined && { gender: dto.gender }),
-            ...(dto.dateOfBirth && { dateOfBirth: new Date(dto.dateOfBirth) }),
-            ...(dto.nationality !== undefined && { nationality: dto.nationality }),
-            ...(dto.passportNo !== undefined && { passportNo: dto.passportNo }),
-            ...(dto.passportExpiry && { passportExpiry: new Date(dto.passportExpiry) }),
-            ...(dto.address !== undefined && { address: dto.address }),
-            ...(dto.notes !== undefined && { notes: dto.notes }),
-            ...(dto.isActive !== undefined && { isActive: dto.isActive }),
-          },
+          data: changes,
+          include: { telegramChats: TELEGRAM_SUMMARY },
         });
-        const toggled = dto.isActive !== undefined && dto.isActive !== before.isActive;
-        await this.audit(tx, audit, toggled ? (dto.isActive ? 'REACTIVATE' : 'DEACTIVATE') : 'UPDATE', id, before, after);
-        return after;
+        const toggled = 'isActive' in changes;
+        await this.audit(tx, audit, toggled ? (after.isActive ? 'REACTIVATE' : 'DEACTIVATE') : 'UPDATE', id, before, after);
+        return serializeChats(after);
       });
     } catch (err) {
       if (phone && this.isUniquePhoneViolation(err)) {
@@ -395,6 +417,27 @@ export class CustomersService {
       }
       throw err;
     }
+  }
+
+  /**
+   * CUS-06: activate / deactivate. History is kept. Idempotent: asking for the status the customer
+   * already has returns it unchanged and writes no audit entry. The change and its audit entry
+   * (DEACTIVATE / REACTIVATE, with before/after) share one transaction.
+   */
+  async setStatus(id: string, isActive: boolean, audit?: AuditContext) {
+    return this.prisma.$transaction(async (tx) => {
+      const before = await tx.customer.findUnique({ where: { id }, include: { telegramChats: TELEGRAM_SUMMARY } });
+      if (!before) throw new NotFoundException(`Customer with ID ${id} not found`);
+      if (before.isActive === isActive) return serializeChats(before);
+
+      const after = await tx.customer.update({
+        where: { id },
+        data: { isActive },
+        include: { telegramChats: TELEGRAM_SUMMARY },
+      });
+      await this.audit(tx, audit, isActive ? 'REACTIVATE' : 'DEACTIVATE', id, before, after);
+      return serializeChats(after);
+    });
   }
 
   /**
@@ -681,19 +724,25 @@ export class CustomersService {
   /**
    * CUS-05 & TG-02: Generate deep-link one-time code (valid 7 days)
    */
-  async generateTelegramLinkCode(id: string) {
+  async generateTelegramLinkCode(id: string, audit?: AuditContext) {
     const customer = await this.findOne(id);
-    const linkCode = uuidv4().replace(/-/g, '').substring(0, 16);
+    const linkCode = randomBytes(16).toString('hex'); // 128 random bits; valid as a Telegram /start payload
     const linkCodeExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
 
-    await this.prisma.telegramChat.create({
-      data: {
-        chatId: null, // set when the customer opens the link and presses Start (TG-02)
-        linkCode,
-        linkCodeExpiresAt,
-        customerId: customer.id,
-        status: 'pending',
-      },
+    await this.prisma.$transaction(async (tx) => {
+      // One live code per customer: issuing a new one revokes earlier unused codes.
+      await tx.telegramChat.deleteMany({ where: { customerId: customer.id, status: 'pending', chatId: null } });
+      await tx.telegramChat.create({
+        data: {
+          chatId: null, // set when the customer opens the link and presses Start (TG-02)
+          linkCode,
+          linkCodeExpiresAt,
+          customerId: customer.id,
+          status: 'pending',
+        },
+      });
+      // The code itself is a credential and is never written to the audit log.
+      await this.audit(tx, audit, 'LINK_CODE_ISSUED', customer.id, null, null);
     });
 
     const botUsername = process.env.TELEGRAM_BOT_USERNAME || 'TravelAgencyEtBot';
@@ -707,14 +756,15 @@ export class CustomersService {
   }
 
   /**
-   * Unlink Telegram chat
+   * Unlink Telegram chat(s). Audited as TELEGRAM_UNLINKED (not as a customer DELETE).
    */
-  async unlinkTelegram(id: string) {
+  async unlinkTelegram(id: string, audit?: AuditContext) {
     await this.findOne(id);
-    await this.prisma.telegramChat.deleteMany({
-      where: { customerId: id },
+    const removed = await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.telegramChat.deleteMany({ where: { customerId: id } });
+      if (count > 0) await this.audit(tx, audit, 'TELEGRAM_UNLINKED', id, null, null);
+      return count;
     });
-    return { message: 'Telegram unlinked successfully' };
+    return { message: 'Telegram unlinked successfully', removed };
   }
 }
-

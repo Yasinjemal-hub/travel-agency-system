@@ -31,12 +31,18 @@ Step 6 (CUS-06 deactivation + final QA of CUS-01..06) complete. CUS-07 (merge) N
 - Step 5: profile tabs (Overview, Inquiries, Sales, Travel History, Support, Telegram Messages, Activity Timeline); new GET /customers/:id/{timeline (cursor, role-aware audit summary), telegram-messages, travel-history}; 14 backend + 6 web tests
 - SRS audit fixes: telegram_chats.chat_id nullable (link-code endpoint crashed on 2nd code); forced password change screen (USR-02); DD/MM/YYYY + 24h EAT display and EAT day boundaries for date filters (SRS 5.1); left navigation
 - Step 6: PATCH isActive deactivate/reactivate (audited as DEACTIVATE/REACTIVATE); admin-only DELETE, 409 CUSTOMER_HAS_SALES when sales exist; isActive list filter + CustomerPicker; audit logs no longer store tokens/link codes; JWT secret fallback removed
+- Phase 3 Task 3.1 (database foundation): migration 20261119090000_database_foundation applied to dev. reference_counters + next_reference(prefix) (atomic, per-year, gap-free on rollback); 20 FK/lookup indexes; 5 new FKs incl. customers.created_by -> users; payments->sales ON DELETE RESTRICT; 20 CHECK constraints (money, IATA, 13-digit tickets, refund sign, status values); ReferenceService. Verified from an empty DB, on the 50k bench DB and dev; schema == migrations (no drift). 32 DB-level tests (opt-in via BENCH_DATABASE_URL).
+- Customer Management task: added PATCH /customers/:id/status and GET /customers/:id/history (alias of /timeline); string "false" no longer coerced to true for isActive; real-JWT auth tests (customers.auth.spec.ts).
+- Independent review of Customer Management: fixed DTO crashes/gaps (array phone -> 500, blank/over-length names, impossible dates, future DOB), 409 no longer leaks the existing customer's PII, update/create/status share one response + audit-snapshot shape, no-op updates write nothing, link-code/unlink audited as their own actions (history no longer shows bogus 'Profile created'/'Customer deleted'), 128-bit link codes with one live code per customer, phone normalisation hardened. 228 tests + 59 real-DB tests pass.
 
 ## Important decisions
 - Customer deactivation uses PATCH {isActive} (SRS has no explicit call, per architecture open item)
 Record approved architecture and database decisions here.
 
 ## Known issues
+- Customer phone E.164 CHECK not added: sample customer 'yasin' has phone 0936317286. Normalise that row first.
+- Dev .env JWT_SECRET is a placeholder-looking value; replace before any shared/production deployment.
+- Next (approval needed): Phase 3 cross-cutting hardening (ownership policy, transactional audit, error filter, server-side must-change-password, throttling), then Airports -> Inquiries.
 - Perf test (`customers.search.perf.spec.ts`) is opt-in: set BENCH_DATABASE_URL to a disposable DB whose name contains "bench" (migrations applied). Needs VACUUM after bulk loads for GIN trigram indexes.
 - ESLint has no config file in the repo.
 

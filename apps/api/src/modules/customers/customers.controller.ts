@@ -18,6 +18,7 @@ import {
   MergeCustomersDto,
   CustomerFilterDto,
   HistoryQueryDto,
+  UpdateCustomerStatusDto,
 } from './dto/customer.dto';
 import { SkipAutoAudit } from '../../common/decorators/skip-audit.decorator';
 import { AuditCtx, AuditContext } from '../../common/decorators/audit-context.decorator';
@@ -68,6 +69,18 @@ export class CustomersController {
     return this.customersService.update(id, dto, audit);
   }
 
+  @Patch(':id/status')
+  @SkipAutoAudit()
+  @RequirePermission('CUSTOMERS', 'UPDATE')
+  @ApiOperation({ summary: 'Activate or deactivate a customer; history is kept (CUS-06)' })
+  setStatus(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateCustomerStatusDto,
+    @AuditCtx() audit: AuditContext,
+  ) {
+    return this.customersService.setStatus(id, dto.isActive, audit);
+  }
+
   @Delete(':id')
   @SkipAutoAudit()
   @RequirePermission('CUSTOMERS', 'DELETE')
@@ -80,9 +93,10 @@ export class CustomersController {
     return this.customersService.remove(id, role, audit);
   }
 
-  @Get(':id/timeline')
+  // `/history` is the documented name; `/timeline` is kept because the portal already uses it.
+  @Get([':id/history', ':id/timeline'])
   @RequirePermission('CUSTOMERS', 'READ')
-  @ApiOperation({ summary: 'Customer activity timeline, newest first (CUS-04)' })
+  @ApiOperation({ summary: 'Customer history / activity timeline, newest first (CUS-04)' })
   getTimeline(
     @Param('id', ParseUUIDPipe) id: string,
     @Query() query: HistoryQueryDto,
@@ -106,17 +120,19 @@ export class CustomersController {
   }
 
   @Post(':id/telegram-link-code')
+  @SkipAutoAudit()
   @RequirePermission('CUSTOMERS', 'UPDATE')
   @ApiOperation({ summary: 'Generate Telegram 7-day deep-link code (CUS-05, TG-02)' })
-  generateTelegramLinkCode(@Param('id', ParseUUIDPipe) id: string) {
-    return this.customersService.generateTelegramLinkCode(id);
+  generateTelegramLinkCode(@Param('id', ParseUUIDPipe) id: string, @AuditCtx() audit: AuditContext) {
+    return this.customersService.generateTelegramLinkCode(id, audit);
   }
 
   @Delete(':id/telegram-link')
+  @SkipAutoAudit()
   @RequirePermission('CUSTOMERS', 'UPDATE')
   @ApiOperation({ summary: 'Unlink Telegram chat from customer' })
-  unlinkTelegram(@Param('id', ParseUUIDPipe) id: string) {
-    return this.customersService.unlinkTelegram(id);
+  unlinkTelegram(@Param('id', ParseUUIDPipe) id: string, @AuditCtx() audit: AuditContext) {
+    return this.customersService.unlinkTelegram(id, audit);
   }
 
   @Post('merge')

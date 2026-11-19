@@ -35,7 +35,10 @@ function createFakePrisma() {
       ),
       create: jest.fn(async ({ data }: any) => {
         const id = `00000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`;
-        const row = { id, createdAt: new Date(), updatedAt: new Date(), telegramChats: [], ...data };
+        const row = {
+          id, createdAt: new Date(), updatedAt: new Date(), isActive: true,
+          telegramChats: [], inquiries: [], sales: [], supportCases: [], notifications: [], ...data,
+        };
         customers.set(id, row);
         return row;
       }),
@@ -64,13 +67,18 @@ function createFakePrisma() {
       const [limit, offset] = q.values.slice(-2);
       return [...customers.keys()].slice(offset, offset + limit).map((id) => ({ id }));
     }),
-    sale: { count: jest.fn(async () => 0) },
-    telegramChat: { deleteMany: jest.fn() },
-    inquiry: { deleteMany: jest.fn() },
-    supportCase: { deleteMany: jest.fn() },
-    notification: { deleteMany: jest.fn() },
-    incomingMessage: { deleteMany: jest.fn() },
-    auditLog: { create: jest.fn(async ({ data }: any) => void audits.push(data)) },
+    sale: { count: jest.fn(async () => 0), findMany: jest.fn(async () => []) },
+    inquiry: { findMany: jest.fn(async () => []), deleteMany: jest.fn() },
+    supportCase: { findMany: jest.fn(async () => []), deleteMany: jest.fn() },
+    notification: { findMany: jest.fn(async () => []), deleteMany: jest.fn() },
+    incomingMessage: { findMany: jest.fn(async () => []), deleteMany: jest.fn() },
+    auditLog: {
+      findMany: jest.fn(async () => [
+        { id: 'a1', action: 'DEACTIVATE', before: '{"isActive":true,"phone":"+251911111111"}', after: '{"isActive":false,"phone":"+251911111111"}', createdAt: new Date(), user: { name: 'Tester' } },
+      ]),
+      create: jest.fn(async ({ data }: any) => void audits.push(data)),
+    },
+    telegramChat: { deleteMany: jest.fn(async () => ({ count: 1 })), create: jest.fn(async () => ({})) },
   };
   fake.$transaction = jest.fn(async (cb: any) => cb(fake));
   return fake;
@@ -160,7 +168,7 @@ describe('Customers API (integration)', () => {
       expect(dup.status).toBe(409);
       expect(dup.body.error.code).toBe('DUPLICATE_PHONE');
       expect(dup.body.error.fields.existingCustomerId).toBe(first.body.id);
-      expect(dup.body.error.fields.existingCustomer.fullName).toBe('Abebe Bikila');
+      expect(dup.body.error.fields.existingCustomer).toEqual({ id: first.body.id, fullName: 'Abebe Bikila', phone: '+251911223344' });
       expect(prisma.customers.size).toBe(1);
       expect(prisma.audits).toHaveLength(1); // no audit for the rejected attempt
     });
@@ -303,4 +311,213 @@ describe('Customers API (integration)', () => {
       expect(prisma.customers.get(c.id).isActive).not.toBe(false);
     });
   });
+
+  // ───────────────────────── Task 1: status, history, createdBy, validation ─────────────────────────
+  describe('PATCH /customers/:id/status', () => {
+    it('200: deactivates then reactivates, each audited with its own action', async () => {
+      const { body: c } = await create();
+      prisma.audits.length = 0;
+      const off = await call('PATCH', `/customers/${c.id}/status`, 'SALES_AGENT', { isActive: false });
+      expect(off.status).toBe(200);
+      expect(off.body.isActive).toBe(false);
+      const on = await call('PATCH', `/customers/${c.id}/status`, 'SALES_AGENT', { isActive: true });
+      expect(on.body.isActive).toBe(true);
+      expect(prisma.audits.map((a: any) => a.action)).toEqual(['DEACTIVATE', 'REACTIVATE']);
+      expect(prisma.audits.every((a: any) => a.userId === USER_ID)).toBe(true);
+    });
+
+    it('200: asking for the status the customer already has changes nothing and writes no audit entry', async () => {
+      const { body: c } = await create();
+      prisma.audits.length = 0;
+      const res = await call('PATCH', `/customers/${c.id}/status`, 'SALES_AGENT', { isActive: true });
+      expect(res.status).toBe(200);
+      expect(res.body.isActive).toBe(true);
+      expect(prisma.audits).toHaveLength(0);
+    });
+
+    it.each([
+      ['a string "false" (must NOT be coerced to true)', { isActive: 'false' }],
+      ['a string "true"', { isActive: 'true' }],
+      ['the number 0', { isActive: 0 }],
+      ['null', { isActive: null }],
+      ['a missing field', {}],
+      ['extra fields', { isActive: false, fullName: 'Hacker' }],
+    ])('400: rejects %s and leaves the customer untouched', async (_n, body) => {
+      const { body: c } = await create();
+      const res = await call('PATCH', `/customers/${c.id}/status`, 'SALES_AGENT', body);
+      expect(res.status).toBe(400);
+      expect(prisma.customers.get(c.id).isActive).toBe(true);
+    });
+
+    it('400 for an invalid id, 404 for an unknown customer', async () => {
+      expect((await call('PATCH', '/customers/not-a-uuid/status', 'ADMIN', { isActive: false })).status).toBe(400);
+      expect((await call('PATCH', '/customers/00000000-0000-4000-8000-0000000000ee/status', 'ADMIN', { isActive: false })).status).toBe(404);
+    });
+
+    it('403: FINANCE_OFFICER cannot change status; unauthenticated is rejected', async () => {
+      const { body: c } = await create();
+      expect((await call('PATCH', `/customers/${c.id}/status`, 'FINANCE_OFFICER', { isActive: false })).status).toBe(403);
+      expect((await call('PATCH', `/customers/${c.id}/status`, null, { isActive: false })).status).toBe(403);
+      expect(prisma.customers.get(c.id).isActive).toBe(true);
+    });
+
+    it('PATCH /customers/:id also refuses a string isActive instead of coercing it', async () => {
+      const { body: c } = await create();
+      const res = await call('PATCH', `/customers/${c.id}`, 'SALES_AGENT', { isActive: 'false' });
+      expect(res.status).toBe(400);
+      expect(prisma.customers.get(c.id).isActive).toBe(true);
+    });
+  });
+
+  describe('GET /customers/:id/history', () => {
+    it('200: same feed as /timeline, newest first, with profile milestones', async () => {
+      const { body: c } = await create();
+      const history = await call('GET', `/customers/${c.id}/history`, 'SALES_AGENT');
+      const timeline = await call('GET', `/customers/${c.id}/timeline`, 'SALES_AGENT');
+      expect(history.status).toBe(200);
+      expect(history.body).toEqual(timeline.body);
+      expect(history.body.items.map((i: any) => i.type)).toContain('CUSTOMER_CREATED');
+    });
+
+    it('internal audit entries are shown to ADMIN/MANAGER only, and never include old/new values', async () => {
+      const { body: c } = await create();
+      const adminView = await call('GET', `/customers/${c.id}/history`, 'ADMIN');
+      const agentView = await call('GET', `/customers/${c.id}/history`, 'SALES_AGENT');
+      const audit = adminView.body.items.find((i: any) => i.type === 'AUDIT');
+      expect(audit.data).toEqual({ id: 'a1', action: 'DEACTIVATE', actorName: 'Tester', changedFields: ['isActive'] });
+      expect(JSON.stringify(adminView.body)).not.toContain('+251911111111');
+      expect(agentView.body.items.some((i: any) => i.type === 'AUDIT')).toBe(false);
+    });
+
+    it('400 for an invalid id or paging, 404 for an unknown customer', async () => {
+      expect((await call('GET', '/customers/not-a-uuid/history', 'ADMIN')).status).toBe(400);
+      const { body: c } = await create();
+      expect((await call('GET', `/customers/${c.id}/history?limit=0`, 'ADMIN')).status).toBe(400);
+      expect((await call('GET', '/customers/00000000-0000-4000-8000-0000000000ee/history', 'ADMIN')).status).toBe(404);
+    });
+  });
+
+  describe('createdBy and response contents', () => {
+    it('createdBy comes from the authenticated user', async () => {
+      const { body } = await create();
+      expect(prisma.customers.get(body.id).createdBy).toBe(USER_ID);
+    });
+
+    it('400: a client-supplied createdBy (or isActive/id) is rejected, never trusted', async () => {
+      for (const extra of [{ createdBy: '99999999-9999-4999-8999-999999999999' }, { id: '99999999-9999-4999-8999-999999999999' }, { isActive: false }]) {
+        const res = await call('POST', '/customers', 'SALES_AGENT', { fullName: 'X', phone: '0911000009', ...extra });
+        expect(res.status).toBe(400);
+      }
+      expect(prisma.customers.size).toBe(0);
+    });
+
+    it('400: createdBy cannot be changed through PATCH either', async () => {
+      const { body: c } = await create();
+      const res = await call('PATCH', `/customers/${c.id}`, 'SALES_AGENT', { createdBy: '99999999-9999-4999-8999-999999999999' });
+      expect(res.status).toBe(400);
+      expect(prisma.customers.get(c.id).createdBy).toBe(USER_ID);
+    });
+
+    it('the profile never exposes one-time Telegram link codes', async () => {
+      const { body: c } = await create();
+      prisma.customers.get(c.id).telegramChats = [{ id: 't1', chatId: BigInt(1), username: 'u', status: 'pending', linkedAt: null, linkCode: 'SECRETCODE' }];
+      const res = await fetch(`${base}/api/v1/customers/${c.id}`, { headers: { 'x-test-role': 'FINANCE_OFFICER' } });
+      expect(res.status).toBe(200);
+      // the fake ignores `select`, so assert on what the service asked the database for instead
+      const args = prisma.customer.findUnique.mock.calls.at(-1)![0];
+      expect(JSON.stringify(args)).not.toContain('linkCode');
+    });
+  });
+
+  describe('input validation', () => {
+    it.each([
+      ['no @', 'abebe.example.com'],
+      ['no domain', 'abebe@'],
+      ['spaces', 'ab ebe@example.com'],
+    ])('400: invalid email (%s)', async (_n, email) => {
+      const res = await call('POST', '/customers', 'SALES_AGENT', { fullName: 'A', phone: '0911000010', email });
+      expect(res.status).toBe(400);
+      expect(JSON.stringify(res.body.error.fields)).toMatch(/email/i);
+    });
+
+    it.each([['letters', 'abcdefghij'], ['too short', '+25191'], ['too long', '+2519112233445566778'], ['symbols', '+251-911-22!']])(
+      '400: invalid phone (%s)',
+      async (_n, phone) => {
+        const res = await call('POST', '/customers', 'SALES_AGENT', { fullName: 'A', phone });
+        expect(res.status).toBe(400);
+      },
+    );
+
+    it('400: whitespace-only name; 201 when optional fields are omitted', async () => {
+      expect((await call('POST', '/customers', 'SALES_AGENT', { fullName: '', phone: '0911000011' })).status).toBe(400);
+      expect((await call('POST', '/customers', 'SALES_AGENT', { fullName: 'Ok', phone: '0911000012' })).status).toBe(201);
+    });
+
+    it('GET /customers: bad status filter, sort, page and date are 400 not 500', async () => {
+      for (const qs of ['isActive=maybe', 'sort=passwordHash', 'page=0', 'pageSize=101', 'createdFrom=yesterday']) {
+        expect((await call('GET', `/customers?${qs}`, 'ADMIN')).status).toBe(400);
+      }
+    });
+  });
+
+  // ───────────────────────── independent review: regressions ─────────────────────────
+  describe('review fixes (HTTP level)', () => {
+    it('409 never leaks the existing customer’s personal data', async () => {
+      const first = await create('0911223344');
+      prisma.customers.get(first.body.id).passportNo = 'EP-SECRET-1';
+      prisma.customers.get(first.body.id).address = 'Secret Street 9';
+      const dup = await create('0911223344');
+      expect(dup.status).toBe(409);
+      expect(JSON.stringify(dup.body)).not.toMatch(/EP-SECRET-1|Secret Street/);
+    });
+
+    it('PATCH returns the same shape as POST (customer + telegramChats)', async () => {
+      const { body: c } = await create();
+      const res = await call('PATCH', `/customers/${c.id}`, 'SALES_AGENT', { fullName: 'Renamed' });
+      expect(res.status).toBe(200);
+      expect(Object.keys(res.body).sort()).toEqual(Object.keys(c).sort());
+      expect(res.body.fullName).toBe('Renamed');
+    });
+
+    it('PATCH with nothing new changes nothing and is not audited', async () => {
+      const { body: c } = await create();
+      prisma.audits.length = 0;
+      const res = await call('PATCH', `/customers/${c.id}`, 'SALES_AGENT', { fullName: 'Abebe Bikila' });
+      expect(res.status).toBe(200);
+      expect((await call('PATCH', `/customers/${c.id}`, 'SALES_AGENT', {})).status).toBe(200);
+      expect(prisma.audits).toHaveLength(0);
+    });
+
+    it.each([
+      ['phone as an array', { phone: ['0911223344'] }],
+      ['a blank name', { fullName: '   ' }],
+      ['a 300-character name', { fullName: 'x'.repeat(300) }],
+      ['an impossible date of birth (2026-02-31)', { dateOfBirth: '2026-02-31' }],
+      ['a date of birth in the future', { dateOfBirth: '2999-01-01' }],
+    ])('400, not 500: %s', async (_n, extra) => {
+      const res = await call('POST', '/customers', 'SALES_AGENT', { fullName: 'Abebe', phone: '0911223345', ...extra });
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('VALIDATION_ERROR');
+      expect(prisma.customers.size).toBe(0);
+    });
+
+    it('link-code and unlink are audited as themselves, never as a customer CREATE / DELETE', async () => {
+      const { body: c } = await create();
+      prisma.audits.length = 0;
+      const code = await call('POST', `/customers/${c.id}/telegram-link-code`, 'SALES_AGENT');
+      expect(code.status).toBe(201);
+      const unlink = await call('DELETE', `/customers/${c.id}/telegram-link`, 'SALES_AGENT');
+      expect(unlink.status).toBe(200);
+      expect(prisma.audits.map((a: any) => a.action)).toEqual(['LINK_CODE_ISSUED', 'TELEGRAM_UNLINKED']);
+      expect(JSON.stringify(prisma.audits)).not.toContain(code.body.linkCode);
+      expect(prisma.customers.has(c.id)).toBe(true); // an unlink never touches the customer row
+    });
+
+    it('FINANCE_OFFICER cannot issue link codes or unlink', async () => {
+      const { body: c } = await create();
+      expect((await call('POST', `/customers/${c.id}/telegram-link-code`, 'FINANCE_OFFICER')).status).toBe(403);
+      expect((await call('DELETE', `/customers/${c.id}/telegram-link`, 'FINANCE_OFFICER')).status).toBe(403);
+    });
+  });
+
 });

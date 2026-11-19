@@ -138,7 +138,8 @@ describe('CustomersService (CUS-01, CUS-02, CUS-06)', () => {
     });
 
     it('409 with existing customer info when phone belongs to another customer', async () => {
-      prisma.customer.findUnique.mockResolvedValue({ ...existing, id: 'cust-2' });
+      // cust-2 currently has a DIFFERENT phone; the one it is being changed to belongs to cust-1
+      prisma.customer.findUnique.mockResolvedValue({ ...existing, id: 'cust-2', phone: '+251922334455' });
       prisma.customer.findFirst.mockResolvedValue(existing);
 
       const err: any = await service.update('cust-2', { phone: '0911223344' }, audit).catch((e) => e);
@@ -152,6 +153,66 @@ describe('CustomersService (CUS-01, CUS-02, CUS-06)', () => {
         where: { phone: '+251911223344', NOT: { id: 'cust-2' } },
       });
       expect(prisma.customer.update).not.toHaveBeenCalled();
+    });
+
+    it('the 409 body carries only id, name and phone of the existing customer, never the rest of the record', async () => {
+      prisma.customer.findUnique.mockResolvedValue({ ...existing, id: 'cust-2', phone: '+251922334455' });
+      prisma.customer.findFirst.mockResolvedValue({
+        ...existing, passportNo: 'EP999', dateOfBirth: new Date('1980-01-01'), address: 'Secret St', notes: 'private', email: 'x@y.z',
+      });
+      const err: any = await service.update('cust-2', { phone: '0911223344' }, audit).catch((e) => e);
+      const body = JSON.stringify(err.getResponse());
+      for (const secret of ['EP999', '1980', 'Secret St', 'private', 'x@y.z']) expect(body).not.toContain(secret);
+      expect(err.getResponse().fields.existingCustomer).toEqual({ id: 'cust-1', fullName: 'Abebe Bikila', phone: '+251911223344' });
+    });
+
+    it('create: the duplicate 409 is equally minimal', async () => {
+      prisma.customer.findUnique.mockResolvedValue({ ...existing, passportNo: 'EP999', notes: 'private' });
+      const err: any = await service.create({ fullName: 'X', phone: '0911223344' } as any, audit).catch((e) => e);
+      expect(JSON.stringify(err.getResponse())).not.toMatch(/EP999|private/);
+    });
+
+    it('returns the same shape as create/status: customer plus its Telegram chat summary', async () => {
+      prisma.customer.findUnique.mockResolvedValue({ ...existing, isActive: true, telegramChats: [{ chatId: BigInt(5), username: 'u', status: 'active', linkedAt: null }] });
+      prisma.customer.update.mockResolvedValue({ ...existing, fullName: 'New', telegramChats: [{ chatId: BigInt(5), username: 'u', status: 'active', linkedAt: null }] });
+      const res: any = await service.update('cust-1', { fullName: 'New' }, audit);
+      expect(res.telegramChats).toEqual([{ chatId: '5', username: 'u', status: 'active', linkedAt: null }]); // BigInt serialised
+      expect(prisma.customer.update.mock.calls[0][0].include).toEqual({ telegramChats: expect.anything() });
+    });
+
+    it('writes only the fields that changed', async () => {
+      prisma.customer.findUnique.mockResolvedValue({ ...existing, email: 'a@b.c', isActive: true, telegramChats: [] });
+      prisma.customer.update.mockResolvedValue({ ...existing, fullName: 'New', email: 'a@b.c', telegramChats: [] });
+      await service.update('cust-1', { fullName: 'New', email: 'a@b.c' }, audit);
+      expect(prisma.customer.update.mock.calls[0][0].data).toEqual({ fullName: 'New' });
+    });
+
+    it('can clear an optional field with null', async () => {
+      prisma.customer.findUnique.mockResolvedValue({ ...existing, email: 'a@b.c', telegramChats: [] });
+      prisma.customer.update.mockResolvedValue({ ...existing, email: null, telegramChats: [] });
+      await service.update('cust-1', { email: null } as any, audit);
+      expect(prisma.customer.update.mock.calls[0][0].data).toEqual({ email: null });
+    });
+
+    it('nothing changed: no database write and no audit entry', async () => {
+      prisma.customer.findUnique.mockResolvedValue({ ...existing, email: 'a@b.c', isActive: true, dateOfBirth: new Date('1990-05-15'), telegramChats: [] });
+      const res = await service.update(
+        'cust-1',
+        { fullName: existing.fullName, phone: existing.phone, email: 'a@b.c', dateOfBirth: '1990-05-15', isActive: true } as any,
+        audit,
+      );
+      expect(res).toMatchObject({ id: 'cust-1' });
+      expect(prisma.customer.update).not.toHaveBeenCalled();
+      expect(prisma.auditLog.create).not.toHaveBeenCalled();
+    });
+
+    it('audit snapshots hold the customer columns only, never the joined Telegram chats', async () => {
+      prisma.customer.findUnique.mockResolvedValue({ ...existing, telegramChats: [{ chatId: BigInt(5), username: 'u' }] });
+      prisma.customer.update.mockResolvedValue({ ...existing, fullName: 'New', telegramChats: [{ chatId: BigInt(5), username: 'u' }] });
+      await service.update('cust-1', { fullName: 'New' }, audit);
+      const a = prisma.auditLog.create.mock.calls[0][0].data;
+      expect(JSON.parse(a.before)).not.toHaveProperty('telegramChats');
+      expect(JSON.parse(a.after)).not.toHaveProperty('telegramChats');
     });
 
     it('updates and audits before/after', async () => {

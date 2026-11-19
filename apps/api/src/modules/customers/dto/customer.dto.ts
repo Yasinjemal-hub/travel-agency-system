@@ -4,7 +4,6 @@ import {
   IsOptional,
   IsString,
   Matches,
-  IsDateString,
   IsBoolean,
   IsUUID,
   IsIn,
@@ -12,31 +11,79 @@ import {
   IsInt,
   Min,
   Max,
+  registerDecorator,
+  ValidationOptions,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import { PaginationQueryDto } from '../../../common/dto/pagination-query.dto';
 
 /**
- * Normalizes phone number to E.164 format (+251...)
+ * Normalizes a phone number to E.164 (+251...). Ethiopian local forms are recognised by their exact
+ * length so that other countries' numbers typed without "+" are not rewritten as Ethiopian ones
+ * (971501234567 must become +971501234567, not +251971501234567).
+ *
+ *   0911223344 / 911223344 / 0711223344   -> +251911223344 / +251711223344
+ *   +251 0911 223 344, 2510911223344      -> +251911223344   (stray trunk "0" after the country code)
+ *   00251911223344                        -> +251911223344   ("00" international prefix)
+ *   251911223344, 971501234567            -> +251911223344, +971501234567
+ *
+ * Non-strings are returned untouched so validation can report them as a 400.
  */
 export function normalizePhone(phone: string): string {
-  if (!phone) return phone;
-  let cleaned = phone.replace(/[\s\-\(\)]/g, '');
-  if (cleaned.startsWith('09') || cleaned.startsWith('07')) {
-    cleaned = '+251' + cleaned.substring(1);
-  } else if (cleaned.startsWith('9') || cleaned.startsWith('7')) {
-    cleaned = '+251' + cleaned;
-  } else if (!cleaned.startsWith('+')) {
-    cleaned = '+' + cleaned;
-  }
-  return cleaned;
+  if (!phone || typeof phone !== 'string') return phone;
+  let c = phone.replace(/[\s\-().]/g, '');
+  if (/^0[79]\d{8}$/.test(c)) return '+251' + c.slice(1); // 09xxxxxxxx / 07xxxxxxxx
+  if (/^[79]\d{8}$/.test(c)) return '+251' + c; // 9xxxxxxxx / 7xxxxxxxx
+  if (/^\+?2510[79]\d{8}$/.test(c)) return '+251' + c.replace(/^\+?2510/, ''); // +251 0911...
+  if (c.startsWith('00')) c = '+' + c.slice(2);
+  if (!c.startsWith('+')) c = '+' + c;
+  return c;
+}
+
+/** Trims surrounding whitespace so "   " is not a valid name and "  a@b.c " is a valid email. */
+export const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
+
+/**
+ * True for a REAL calendar date written YYYY-MM-DD (optionally followed by a time). JavaScript would
+ * silently turn "2026-02-31" into 3 March, which would store a wrong birth date.
+ */
+export function isRealCalendarDate(v: unknown): boolean {
+  if (typeof v !== 'string') return false;
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ].*)?$/.exec(v);
+  if (!m) return false;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return false;
+  return !Number.isNaN(new Date(v).getTime());
+}
+
+/** Validates a real calendar date; `notFuture` additionally rejects dates after now (e.g. date of birth). */
+export function IsCalendarDate(opts: { notFuture?: boolean } = {}, validationOptions?: ValidationOptions) {
+  return (object: object, propertyName: string) =>
+    registerDecorator({
+      name: 'isCalendarDate',
+      target: object.constructor,
+      propertyName,
+      options: {
+        message: opts.notFuture
+          ? `${propertyName} must be a real date (YYYY-MM-DD) that is not in the future`
+          : `${propertyName} must be a real calendar date (YYYY-MM-DD)`,
+        ...validationOptions,
+      },
+      validator: {
+        validate: (value: unknown) =>
+          isRealCalendarDate(value) && (!opts.notFuture || new Date(value as string).getTime() <= Date.now()),
+      },
+    });
 }
 
 export class CreateCustomerDto {
-  @ApiProperty({ example: 'Abebe Bikila' })
+  @ApiProperty({ example: 'Abebe Bikila', maxLength: 255 })
+  @Transform(trim)
   @IsString()
   @IsNotEmpty({ message: 'Full name is required (CUS-01)' })
+  @MaxLength(255)
   fullName!: string;
 
   @ApiProperty({ example: '+251911223344' })
@@ -48,51 +95,66 @@ export class CreateCustomerDto {
   @Transform(({ value }) => normalizePhone(value))
   phone!: string;
 
-  @ApiPropertyOptional({ example: 'abebe@example.com' })
+  @ApiPropertyOptional({ example: 'abebe@example.com', maxLength: 255 })
   @IsOptional()
+  @Transform(trim)
   @IsEmail({}, { message: 'Invalid email address' })
+  @MaxLength(255)
   email?: string;
 
-  @ApiPropertyOptional({ example: 'Male' })
+  @ApiPropertyOptional({ example: 'Male', maxLength: 10 })
   @IsOptional()
+  @Transform(trim)
   @IsString()
+  @MaxLength(10)
   gender?: string;
 
   @ApiPropertyOptional({ example: '1990-05-15' })
   @IsOptional()
-  @IsDateString()
+  @IsCalendarDate({ notFuture: true })
   dateOfBirth?: string;
 
-  @ApiPropertyOptional({ example: 'Ethiopian' })
+  @ApiPropertyOptional({ example: 'Ethiopian', maxLength: 100 })
   @IsOptional()
+  @Transform(trim)
   @IsString()
+  @MaxLength(100)
   nationality?: string;
 
-  @ApiPropertyOptional({ example: 'EP1234567' })
+  @ApiPropertyOptional({ example: 'EP1234567', maxLength: 50 })
   @IsOptional()
+  @Transform(trim)
   @IsString()
+  @MaxLength(50)
   passportNo?: string;
 
   @ApiPropertyOptional({ example: '2030-05-15' })
   @IsOptional()
-  @IsDateString()
+  @IsCalendarDate()
   passportExpiry?: string;
 
-  @ApiPropertyOptional({ example: 'Bole Sub-City, Addis Ababa' })
+  @ApiPropertyOptional({ example: 'Bole Sub-City, Addis Ababa', maxLength: 1000 })
   @IsOptional()
+  @Transform(trim)
   @IsString()
+  @MaxLength(1000)
   address?: string;
 
-  @ApiPropertyOptional({ example: 'Frequent traveler to Dubai' })
+  @ApiPropertyOptional({ example: 'Frequent traveler to Dubai', maxLength: 5000 })
   @IsOptional()
+  @Transform(trim)
   @IsString()
+  @MaxLength(5000)
   notes?: string;
 }
 
 export class UpdateCustomerDto {
-  @ApiPropertyOptional({ example: 'Abebe Bikila' })
+  @ApiPropertyOptional({ example: 'Abebe Bikila', maxLength: 255 })
   @IsOptional()
+  @Transform(trim)
   @IsString()
+  @IsNotEmpty({ message: 'Full name cannot be empty' })
+  @MaxLength(255)
   fullName?: string;
 
   @ApiPropertyOptional({ example: '+251911223344' })
@@ -102,50 +164,80 @@ export class UpdateCustomerDto {
   @Transform(({ value }) => normalizePhone(value))
   phone?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ maxLength: 255, nullable: true })
   @IsOptional()
-  @IsEmail()
+  @Transform(trim)
+  @IsEmail({}, { message: 'Invalid email address' })
+  @MaxLength(255)
   email?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ maxLength: 10, nullable: true })
   @IsOptional()
+  @Transform(trim)
   @IsString()
+  @MaxLength(10)
   gender?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsDateString()
+  @IsCalendarDate({ notFuture: true })
   dateOfBirth?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ maxLength: 100, nullable: true })
   @IsOptional()
+  @Transform(trim)
   @IsString()
+  @MaxLength(100)
   nationality?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ maxLength: 50, nullable: true })
   @IsOptional()
+  @Transform(trim)
   @IsString()
+  @MaxLength(50)
   passportNo?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
-  @IsDateString()
+  @IsCalendarDate()
   passportExpiry?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ maxLength: 1000, nullable: true })
   @IsOptional()
+  @Transform(trim)
   @IsString()
+  @MaxLength(1000)
   address?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ maxLength: 5000, nullable: true })
   @IsOptional()
+  @Transform(trim)
   @IsString()
+  @MaxLength(5000)
   notes?: string;
 
   @ApiPropertyOptional({ example: true })
   @IsOptional()
+  @Transform(strictBoolean) // the string "false" must not be coerced to true
   @IsBoolean()
   isActive?: boolean;
+}
+
+/**
+ * The global pipe uses implicit type conversion, which turns the STRING "false" into boolean true
+ * (any non-empty string is truthy). A deactivate request must never become an activate request,
+ * so booleans bypass the conversion and are validated exactly as sent.
+ */
+export function strictBoolean({ obj, key }: { obj: Record<string, unknown>; key: string }) {
+  return obj[key];
+}
+
+/** Body of PATCH /customers/:id/status */
+export class UpdateCustomerStatusDto {
+  @ApiProperty({ example: false, description: 'true = reactivate, false = deactivate (history is kept)' })
+  @Transform(strictBoolean)
+  @IsBoolean({ message: 'isActive must be true or false' })
+  isActive!: boolean;
 }
 
 export class MergeCustomersDto {
@@ -205,12 +297,12 @@ export class CustomerFilterDto extends PaginationQueryDto {
 
   @ApiPropertyOptional({ description: 'Created on/after (ISO date or datetime)' })
   @IsOptional()
-  @IsDateString()
+  @IsCalendarDate()
   createdFrom?: string;
 
   @ApiPropertyOptional({ description: 'Created on/before; a date-only value includes that whole day' })
   @IsOptional()
-  @IsDateString()
+  @IsCalendarDate()
   createdTo?: string;
 }
 
@@ -227,6 +319,6 @@ export class HistoryQueryDto {
 
   @ApiPropertyOptional({ description: "Only items older than this ISO timestamp (the previous page's nextBefore)" })
   @IsOptional()
-  @IsDateString()
+  @IsCalendarDate()
   before?: string;
 }

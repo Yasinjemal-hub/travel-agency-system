@@ -49,6 +49,11 @@ describe('describeTimelineItem', () => {
     expect(describeTimelineItem(item('AUDIT', { action: 'REACTIVATE' })).title).toBe('Customer reactivated');
   });
 
+  it('titles Telegram link-code and unlink entries (never as "Profile created" / "Customer deleted")', () => {
+    expect(describeTimelineItem(item('AUDIT', { action: 'LINK_CODE_ISSUED', actorName: 'Ann', changedFields: [] })).title).toBe('Telegram link code issued');
+    expect(describeTimelineItem(item('AUDIT', { action: 'TELEGRAM_UNLINKED' })).title).toBe('Telegram unlinked');
+  });
+
   it('does not throw on unknown types or empty data', () => {
     expect(describeTimelineItem({ type: 'SOMETHING_NEW' as any, data: {}, timestamp: '' }).title).toBe('something new');
     expect(describeTimelineItem(item('AUDIT', {})).title).toBe('Profile change (unknown)');

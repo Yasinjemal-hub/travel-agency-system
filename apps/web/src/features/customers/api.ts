@@ -88,7 +88,7 @@ export const useSetCustomerActive = (id: string) => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (isActive: boolean) =>
-      apiFetch<Customer>(`/customers/${id}`, { method: 'PATCH', body: { isActive } satisfies UpdateCustomerPayload }),
+      apiFetch<Customer>(`/customers/${id}/status`, { method: 'PATCH', body: { isActive } }),
     onSuccess: () => qc.invalidateQueries({ queryKey: customerKeys.all }),
   });
 };
