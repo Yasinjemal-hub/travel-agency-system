@@ -8,23 +8,38 @@ import {
   Query,
   UseGuards,
   ParseUUIDPipe,
+  HttpCode,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
-import { InquiriesService } from './inquiries.service';
+import { InquiriesService, InquiryActor } from './inquiries.service';
 import {
   CreateInquiryDto,
+  UpdateInquiryDto,
   AssignInquiryDto,
   ChangeInquiryStatusDto,
   CreateInquiryOptionDto,
+  CreateInquiryNoteDto,
   ConvertInquiryToSaleDto,
+  InquiryListQueryDto,
 } from './dto/inquiry.dto';
-import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { InquiryStatus } from '@prisma/client';
+import { SkipAutoAudit } from '../../common/decorators/skip-audit.decorator';
+import { AuditCtx, AuditContext } from '../../common/decorators/audit-context.decorator';
 
+const actorOf = (user: { id: string; role: InquiryActor['role'] }, audit?: AuditContext): InquiryActor => ({
+  id: user.id,
+  role: user.role,
+  ipAddress: audit?.ipAddress ?? null,
+});
+
+/**
+ * Every mutating route writes its own audit entries in the same transaction as the change
+ * (they are the inquiry history), so the generic AuditInterceptor is skipped: it would copy whole
+ * response bodies, including internal notes, into audit_logs.
+ */
 @ApiTags('Inquiries')
 @Controller('inquiries')
 @UseGuards(JwtAuthGuard, PermissionsGuard)
@@ -34,95 +49,125 @@ export class InquiriesController {
 
   @Get()
   @RequirePermission('INQUIRIES', 'READ')
-  @ApiOperation({ summary: 'List inquiries with filters and overdue indicator (INQ-08)' })
-  findAll(
-    @Query() query: PaginationQueryDto,
-    @Query('status') status?: InquiryStatus,
-    @Query('assignedTo') assignedTo?: string,
-    @Query('myInquiries') myInquiries?: boolean,
-    @CurrentUser() user?: any,
-  ) {
-    return this.inquiriesService.findAll(
-      { ...query, status, assignedTo, myInquiries: Boolean(myInquiries) },
-      user,
-    );
+  @ApiOperation({ summary: 'List / search inquiries; filter by status, agent, customer, follow-up due, overdue (INQ-03, INQ-08)' })
+  findAll(@Query() query: InquiryListQueryDto, @CurrentUser() user: any) {
+    return this.inquiriesService.findAll(query, actorOf(user));
   }
 
   @Post()
+  @SkipAutoAudit()
   @RequirePermission('INQUIRIES', 'CREATE')
-  @ApiOperation({ summary: 'Register a new inquiry (INQ-01)' })
-  create(
-    @Body() dto: CreateInquiryDto,
-    @CurrentUser('id') userId: string,
-  ) {
-    return this.inquiriesService.create(dto, userId);
+  @ApiOperation({ summary: 'Register a new inquiry for an active customer (INQ-01)' })
+  create(@Body() dto: CreateInquiryDto, @CurrentUser() user: any, @AuditCtx() audit: AuditContext) {
+    return this.inquiriesService.create(dto, actorOf(user, audit));
   }
 
   @Get(':id')
   @RequirePermission('INQUIRIES', 'READ')
-  @ApiOperation({ summary: 'Get inquiry details and flight options' })
-  findOne(@Param('id', ParseUUIDPipe) id: string) {
-    return this.inquiriesService.findOne(id);
+  @ApiOperation({ summary: 'Inquiry details, options, sale link; internal notes for authorised roles' })
+  findOne(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: any) {
+    return this.inquiriesService.findOne(id, actorOf(user));
   }
 
-  @Post(':id/assign')
+  @Patch(':id')
+  @SkipAutoAudit()
   @RequirePermission('INQUIRIES', 'UPDATE')
-  @ApiOperation({ summary: 'Assign or self-assign inquiry (INQ-03)' })
+  @ApiOperation({ summary: 'Update trip details, budget or schedule a follow-up (INQ-01)' })
+  update(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateInquiryDto,
+    @CurrentUser() user: any,
+    @AuditCtx() audit: AuditContext,
+  ) {
+    return this.inquiriesService.update(id, dto, actorOf(user, audit));
+  }
+
+  @Patch(':id/assign')
+  @SkipAutoAudit()
+  @RequirePermission('INQUIRIES', 'UPDATE')
+  @ApiOperation({ summary: 'Assign, reassign or self-assign an inquiry (INQ-03)' })
   assign(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: AssignInquiryDto,
     @CurrentUser() user: any,
+    @AuditCtx() audit: AuditContext,
   ) {
-    return this.inquiriesService.assign(id, dto, user);
+    return this.inquiriesService.assign(id, dto, actorOf(user, audit));
   }
 
-  @Post(':id/status')
+  @Patch(':id/status')
+  @SkipAutoAudit()
   @RequirePermission('INQUIRIES', 'UPDATE')
-  @ApiOperation({ summary: 'Change inquiry status according to state machine (INQ-06)' })
+  @ApiOperation({ summary: 'Change inquiry status according to the state machine (INQ-06)' })
   changeStatus(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: ChangeInquiryStatusDto,
-    @CurrentUser('role') role: any,
+    @CurrentUser() user: any,
+    @AuditCtx() audit: AuditContext,
   ) {
-    return this.inquiriesService.changeStatus(id, dto, role);
+    return this.inquiriesService.changeStatus(id, dto, actorOf(user, audit));
   }
 
   @Post(':id/options')
+  @SkipAutoAudit()
   @RequirePermission('INQUIRIES', 'UPDATE')
   @ApiOperation({ summary: 'Record a flight option (INQ-04)' })
   addOption(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: CreateInquiryOptionDto,
+    @CurrentUser() user: any,
+    @AuditCtx() audit: AuditContext,
   ) {
-    return this.inquiriesService.addOption(id, dto);
+    return this.inquiriesService.addOption(id, dto, actorOf(user, audit));
+  }
+
+  @Post(':id/notes')
+  @SkipAutoAudit()
+  @RequirePermission('INQUIRIES', 'UPDATE')
+  @ApiOperation({ summary: 'Add an internal (staff-only) note' })
+  addNote(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CreateInquiryNoteDto,
+    @CurrentUser() user: any,
+    @AuditCtx() audit: AuditContext,
+  ) {
+    return this.inquiriesService.addNote(id, dto, actorOf(user, audit));
+  }
+
+  @Get(':id/history')
+  @RequirePermission('INQUIRIES', 'READ')
+  @ApiOperation({ summary: 'Inquiry history: status changes, assignments, edits, options, notes, conversion (INQ-06)' })
+  history(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: any) {
+    return this.inquiriesService.history(id, actorOf(user));
   }
 
   @Get(':id/preview-options')
   @RequirePermission('INQUIRIES', 'READ')
   @ApiOperation({ summary: 'Preview options message and check Telegram status (INQ-05, INQ-09)' })
-  previewOptions(@Param('id', ParseUUIDPipe) id: string) {
-    return this.inquiriesService.previewOptions(id);
+  previewOptions(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: any) {
+    return this.inquiriesService.previewOptions(id, actorOf(user));
   }
 
   @Post(':id/send-options')
-  @RequirePermission('INQUIRIES', 'UPDATE')
+  @SkipAutoAudit()
+  @HttpCode(200)
+  @RequirePermission('TELEGRAM_SEND', 'EXECUTE')
   @ApiOperation({ summary: 'Send flight options to customer via Telegram (INQ-05)' })
-  sendOptions(
-    @Param('id', ParseUUIDPipe) id: string,
-    @CurrentUser('id') userId: string,
-  ) {
-    return this.inquiriesService.sendOptions(id, userId);
+  sendOptions(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: any, @AuditCtx() audit: AuditContext) {
+    return this.inquiriesService.sendOptions(id, actorOf(user, audit));
   }
 
   @Post(':id/convert')
+  @SkipAutoAudit()
   @RequirePermission('INQUIRIES', 'UPDATE')
-  @ApiOperation({ summary: 'Convert inquiry to a sale (INQ-07)' })
+  @ApiOperation({ summary: 'Convert inquiry to a sale from a chosen option (INQ-07, pre-fills SAL-01)' })
   convertToSale(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: ConvertInquiryToSaleDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: any,
+    @AuditCtx() audit: AuditContext,
   ) {
-    return this.inquiriesService.convertToSale(id, dto, userId);
+    return this.inquiriesService.convertToSale(id, dto, actorOf(user, audit));
   }
 }
 
@@ -139,4 +184,3 @@ export class AirportsController {
     return this.inquiriesService.searchAirports(q);
   }
 }
-

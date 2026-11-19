@@ -6,6 +6,7 @@ import { HealthModule } from './modules/health/health.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { UsersModule } from './modules/users/users.module';
 import { CustomersModule } from './modules/customers/customers.module';
+import { InquiriesModule } from './modules/inquiries/inquiries.module';
 import { AuditInterceptor } from './common/interceptors/audit.interceptor';
 
 @Module({
@@ -16,6 +17,7 @@ import { AuditInterceptor } from './common/interceptors/audit.interceptor';
     AuthModule,
     UsersModule,
     CustomersModule,
+    InquiriesModule,
   ],
   providers: [
     {
