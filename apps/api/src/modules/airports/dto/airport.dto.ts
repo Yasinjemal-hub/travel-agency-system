@@ -3,6 +3,14 @@ import { Transform, Type } from 'class-transformer';
 import { IsBoolean, IsInt, IsNotEmpty, IsOptional, IsString, Matches, Max, MaxLength, Min, Validate, ValidatorConstraint, ValidatorConstraintInterface } from 'class-validator';
 import { cleanCode, cleanText, emptyToNull, isValidTimezone, IATA_RE, ICAO_RE, COUNTRY_CODE_RE } from '../airport-rules';
 
+// enableImplicitConversion would turn any non-empty string (even "false") into true before validation,
+// so read the RAW value and accept only real booleans or the exact strings "true" / "false".
+const strictBool = () =>
+  Transform(({ obj, key }) => {
+    const v = obj[key];
+    return v === 'true' ? true : v === 'false' ? false : v;
+  });
+
 @ValidatorConstraint({ name: 'ianaTimezone', async: false })
 class IanaTimezone implements ValidatorConstraintInterface {
   validate(v: unknown) {
@@ -47,7 +55,7 @@ export class CreateAirportDto {
   timezone?: string | null;
 
   @ApiPropertyOptional({ default: true })
-  @IsOptional() @IsBoolean()
+  @IsOptional() @strictBool() @IsBoolean()
   isActive?: boolean;
 }
 
@@ -63,10 +71,9 @@ export class UpdateAirportDto {
 }
 
 export class ChangeAirportStatusDto {
-  @ApiProperty() @IsBoolean() isActive!: boolean;
+  @ApiProperty() @strictBool() @IsBoolean() isActive!: boolean;
 }
 
-const bool = () => Transform(({ value }) => (value === 'true' ? true : value === 'false' ? false : value));
 
 export class AirportListQueryDto {
   @ApiPropertyOptional({ default: 1 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) page: number = 1;
@@ -75,7 +82,7 @@ export class AirportListQueryDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) city?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) country?: string;
   @ApiPropertyOptional() @IsOptional() @code() @Matches(COUNTRY_CODE_RE, { message: 'countryCode must be a 2-letter ISO 3166-1 code' }) countryCode?: string;
-  @ApiPropertyOptional({ description: 'Omit for all airports (admins) ' }) @IsOptional() @bool() @IsBoolean() isActive?: boolean;
+  @ApiPropertyOptional({ description: 'Omit for all airports (admins) ' }) @IsOptional() @strictBool() @IsBoolean() isActive?: boolean;
 }
 
 export class AirportSearchQueryDto {
@@ -84,6 +91,6 @@ export class AirportSearchQueryDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) name?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) city?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(100) country?: string;
-  @ApiPropertyOptional({ description: 'Include inactive airports (administrators only)', default: false }) @IsOptional() @bool() @IsBoolean() includeInactive?: boolean;
+  @ApiPropertyOptional({ description: 'Include inactive airports (administrators only)', default: false }) @IsOptional() @strictBool() @IsBoolean() includeInactive?: boolean;
   @ApiPropertyOptional({ default: 20, maximum: 50 }) @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(50) limit: number = 20;
 }

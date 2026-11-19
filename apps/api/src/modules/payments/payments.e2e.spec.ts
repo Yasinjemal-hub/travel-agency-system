@@ -261,7 +261,7 @@ d('Payment Management API (real PostgreSQL)', () => {
 
     it('refuses payments on a cancelled or refunded sale', async () => {
       for (const ticketStatus of ['CANCELLED', 'REFUNDED']) {
-        const sale = await newSale({ ticketStatus });
+        const sale = await newSale({ ticketStatus, ...(ticketStatus === 'CANCELLED' ? { cancelledAt: new Date() } : {}) });
         const r = await record(sale.id);
         expect(r.status).toBe(409);
         expect(r.body.error.code).toBe('SALE_NOT_PAYABLE');
@@ -521,7 +521,7 @@ d('Payment Management API (real PostgreSQL)', () => {
     it('a payment cannot be confirmed on a sale that has since been cancelled', async () => {
       const sale = await newSale();
       const id = (await record(sale.id, { amount: 5000 })).body.payment.id;
-      await prisma.sale.update({ where: { id: sale.id }, data: { ticketStatus: 'CANCELLED' } });
+      await prisma.sale.update({ where: { id: sale.id }, data: { ticketStatus: 'CANCELLED', cancelledAt: new Date() } });
       const r = await setStatus(id, 'CONFIRMED');
       expect(r.status).toBe(409);
       expect(r.body.error.code).toBe('SALE_NOT_PAYABLE');

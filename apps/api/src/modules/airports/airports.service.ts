@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AirportListQueryDto, AirportSearchQueryDto, CreateAirportDto, UpdateAirportDto } from './dto/airport.dto';
-import { cleanCode, normalizeSearchTerm } from './airport-rules';
+import { cleanCode, escapeLike, normalizeSearchTerm } from './airport-rules';
 
 @Injectable()
 export class AirportsService {
@@ -58,9 +58,9 @@ export class AirportsService {
     const term = normalizeSearchTerm(q.q);
     if (term) and.push(this.freeText(term));
     const city = normalizeSearchTerm(q.city);
-    if (city) and.push({ city: { contains: city, mode: 'insensitive' } });
+    if (city) and.push({ city: { contains: escapeLike(city), mode: 'insensitive' } });
     const country = normalizeSearchTerm(q.country);
-    if (country) and.push({ country: { contains: country, mode: 'insensitive' } });
+    if (country) and.push({ country: { contains: escapeLike(country), mode: 'insensitive' } });
     if (q.countryCode) and.push({ countryCode: q.countryCode });
     const where: Prisma.AirportWhereInput = { AND: and };
 
@@ -90,9 +90,9 @@ export class AirportsService {
     }
     if (free) and.push(this.freeText(free));
     if (iata) and.push({ iataCode: cleanCode(iata) as string });
-    if (name) and.push({ name: { contains: name, mode: 'insensitive' } });
-    if (city) and.push({ city: { contains: city, mode: 'insensitive' } });
-    if (country) and.push({ country: { contains: country, mode: 'insensitive' } });
+    if (name) and.push({ name: { contains: escapeLike(name), mode: 'insensitive' } });
+    if (city) and.push({ city: { contains: escapeLike(city), mode: 'insensitive' } });
+    if (country) and.push({ country: { contains: escapeLike(country), mode: 'insensitive' } });
 
     const rows = await this.prisma.airport.findMany({ where: { AND: and }, orderBy: [{ name: 'asc' }], take: 200 });
     const needle = (free ?? iata ?? name ?? '').toLowerCase();
@@ -106,16 +106,17 @@ export class AirportsService {
     return rows.sort((a, b) => rank(a) - rank(b)).slice(0, q.limit);
   }
 
-  /** Prisma parameterises `contains`, so user input is matched literally (no wildcard injection). */
+  /** Prisma does not escape LIKE wildcards in contains/startsWith, so every user term goes through escapeLike. */
   private freeText(term: string): Prisma.AirportWhereInput {
-    const code = term.toUpperCase();
+    const code = escapeLike(term.toUpperCase());
+    const like = escapeLike(term);
     return {
       OR: [
         { iataCode: { startsWith: code } },
         { icaoCode: { startsWith: code } },
-        { name: { contains: term, mode: 'insensitive' } },
-        { city: { contains: term, mode: 'insensitive' } },
-        { country: { contains: term, mode: 'insensitive' } },
+        { name: { contains: like, mode: 'insensitive' } },
+        { city: { contains: like, mode: 'insensitive' } },
+        { country: { contains: like, mode: 'insensitive' } },
       ],
     };
   }
