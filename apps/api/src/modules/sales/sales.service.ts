@@ -13,6 +13,8 @@ import { SALES_ROLES } from '../../common/constants/sales-roles';
 import { auditTime } from '../../common/utils/audit-time';
 import { eatToday } from '../../common/utils/eat-date';
 import { changedFields } from '../customers/customers.service';
+import { PassengersService, PASSENGER_SELECT } from '../passengers/passengers.service';
+import { randomUUID } from 'crypto';
 import { validateInquiryTransition } from '../inquiries/inquiry-status-machine';
 import {
   CreateSaleDto,
@@ -20,7 +22,6 @@ import {
   ChangeSaleStatusDto,
   SaleListQueryDto,
   SaleSegmentDto,
-  SalePassengerDto,
   SaleSortField,
 } from './dto/sale.dto';
 import {
@@ -58,10 +59,8 @@ const DETAIL_INCLUDE = {
   salesAgent: { select: { id: true, name: true, email: true, role: true } },
   inquiry: { select: { id: true, reference: true, status: true } },
   segments: { orderBy: { sequence: 'asc' } },
-  passengers: {
-    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-    select: { id: true, fullName: true, passengerType: true, passportNo: true, ticketNumber: true, customerId: true },
-  },
+  // Loaded with the encrypted column so PassengersService can mask it; never returned as loaded.
+  passengers: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: PASSENGER_SELECT },
 } satisfies Prisma.SaleInclude;
 
 const LIST_INCLUDE = {
@@ -117,14 +116,6 @@ export function validateSegments(segments: SaleSegmentDto[]) {
   }));
 }
 
-/** At least one adult; every infant travels on an adult's lap. */
-export function validatePassengers(passengers: SalePassengerDto[]) {
-  const adults = passengers.filter((p) => p.passengerType === 'adult').length;
-  const infants = passengers.filter((p) => p.passengerType === 'infant').length;
-  if (adults < 1) throw bad('INVALID_PASSENGERS', 'A sale needs at least one adult passenger (SAL-01)');
-  if (infants > adults) throw bad('INVALID_PASSENGERS', 'At most one infant per adult');
-}
-
 function assertSaleDate(date: string) {
   if (date.slice(0, 10) > eatToday()) throw bad('SALE_DATE_IN_FUTURE', 'Sale date cannot be in the future');
 }
@@ -140,6 +131,7 @@ export class SalesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly references: ReferenceService,
+    private readonly passengers: PassengersService,
   ) {}
 
   // ───────────────────────── access rules ─────────────────────────
@@ -151,15 +143,10 @@ export class SalesService {
     }
   }
 
-  /** Passport numbers only for roles that sell (SALES:UPDATE); support/finance see names and types. */
-  private canSeePassports(role: UserRole) {
-    return hasPermission(role, 'SALES', 'UPDATE');
-  }
-
   private async assertActiveCustomer(tx: Tx, customerId: string) {
     const customer = await tx.customer.findUnique({
       where: { id: customerId },
-      select: { id: true, fullName: true, passportNo: true, isActive: true },
+      select: { id: true, fullName: true, passportNo: true, passportExpiry: true, nationality: true, gender: true, dateOfBirth: true, isActive: true },
     });
     if (!customer) throw new NotFoundException({ code: 'CUSTOMER_NOT_FOUND', message: 'Customer not found' });
     if (!customer.isActive) {
@@ -242,10 +229,10 @@ export class SalesService {
     if (!sale) throw new NotFoundException(`Sale with ID ${id} not found`);
     this.assertCanAccess(sale, actor);
 
-    const showPassports = this.canSeePassports(actor.role);
     return {
       ...sale,
-      passengers: sale.passengers.map(({ passportNo, ...p }) => (showPassports ? { ...p, passportNo } : p)),
+      // masked, and without date of birth / passport data for roles that do not sell
+      passengers: sale.passengers.map((p) => this.passengers.present(p, actor)),
       isEditable: EDITABLE_SALE_STATUSES.includes(sale.ticketStatus),
     };
   }
@@ -337,18 +324,22 @@ export class SalesService {
     }
 
     const segments = validateSegments(dto.segments!);
-    if (dto.passengers) validatePassengers(dto.passengers);
     const totals = computeSaleTotals({ subtotal: dto.subtotal!, serviceFee: dto.serviceFee, discount: dto.discount, taxRate: dto.taxRate });
     assertDiscountReason(totals.discount, dto.discountReason);
     const saleDate = dto.saleDate?.slice(0, 10) ?? eatToday();
     assertSaleDate(saleDate);
 
-    const id = await this.prisma.$transaction(async (tx) => {
+    const newSaleId = randomUUID(); // known up front: passport hashes are scoped to it
+    const trip = this.passengers.tripDates(segments);
+
+    const { id, warnings } = await this.prisma.$transaction(async (tx) => {
       const customer = await this.assertActiveCustomer(tx, dto.customerId!);
       const salesAgentId = await this.resolveAgent(tx, dto.salesAgentId, actor);
+      const { rows, warnings } = this.initialPassengers(newSaleId, dto.passengers, customer, trip);
 
       const created = await tx.sale.create({
         data: {
+          id: newSaleId,
           reference: await this.references.next('SAL', tx),
           customerId: customer.id,
           salesAgentId,
@@ -361,32 +352,31 @@ export class SalesService {
           currency: dto.currency ?? 'ETB',
           notes: dto.notes || null,
           segments: { create: segments },
-          passengers: { create: this.passengerRows(dto.passengers, customer) },
+          passengers: { create: rows },
         },
         include: SNAPSHOT_INCLUDE,
       });
       await this.audit(tx, actor, 'sales', 'CREATE', created.id, null, { ...created, source: 'direct' });
-      return created.id;
+      return { id: created.id, warnings };
     });
 
-    return this.findOne(id, actor);
+    return this.withWarnings(await this.findOne(id, actor), warnings);
   }
 
-  /** Initial passengers: as given, or the customer as the only (adult) passenger. */
-  private passengerRows(
-    passengers: SalePassengerDto[] | undefined,
-    customer: { id: string; fullName: string; passportNo: string | null },
+  /** Initial passengers: the given list, or the customer as the only (adult) passenger. */
+  private initialPassengers(
+    saleId: string,
+    given: CreateSaleDto['passengers'],
+    customer: Awaited<ReturnType<SalesService['assertActiveCustomer']>>,
+    trip: ReturnType<PassengersService['tripDates']>,
   ) {
-    if (!passengers?.length) {
-      return [{ fullName: customer.fullName, passengerType: 'adult', passportNo: customer.passportNo, customerId: customer.id }];
-    }
-    // The lead passenger is linked to the customer profile when the names match.
-    return passengers.map((p) => ({
-      fullName: p.fullName,
-      passengerType: p.passengerType,
-      passportNo: p.passportNo ?? null,
-      customerId: p.fullName.toLowerCase() === customer.fullName.toLowerCase() ? customer.id : null,
-    }));
+    if (given?.length) return this.passengers.prepareRows(saleId, given, trip, customer);
+    return { rows: [this.passengers.defaultLeadPassenger(saleId, customer, trip)], warnings: [] as unknown[] };
+  }
+
+  /** Passport warnings (e.g. "expires within 6 months of the trip") ride along with the created sale. */
+  private withWarnings<T extends object>(sale: T, warnings: unknown[]) {
+    return warnings.length ? { ...sale, passengerWarnings: warnings } : sale;
   }
 
   /**
@@ -409,11 +399,12 @@ export class SalesService {
     if (dto.subtotal !== undefined || dto.segments !== undefined) {
       throw bad('PRICE_FROM_OPTION', 'When converting an inquiry, the price and travel details come from the chosen option');
     }
-    if (dto.passengers) validatePassengers(dto.passengers);
     const saleDate = dto.saleDate?.slice(0, 10) ?? eatToday();
     assertSaleDate(saleDate);
 
+    const newSaleId = randomUUID(); // known up front: passport hashes are scoped to it
     let saleId: string;
+    let warnings: unknown[] = [];
     try {
       saleId = await this.prisma.$transaction(async (tx) => {
         // 1. inquiry
@@ -449,10 +440,13 @@ export class SalesService {
         const totals = computeSaleTotals({ subtotal: option.totalPrice, serviceFee: dto.serviceFee, discount: dto.discount, taxRate: dto.taxRate });
         assertDiscountReason(totals.discount, dto.discountReason);
         const salesAgentId = await this.resolveAgent(tx, dto.salesAgentId, actor, inquiry.assignedTo);
+        const initial = this.initialPassengers(newSaleId, dto.passengers, customer, this.passengers.tripDates([option]));
+        warnings = initial.warnings;
 
         // 5. sale
         const sale = await tx.sale.create({
           data: {
+            id: newSaleId,
             reference: await this.references.next('SAL', tx),
             customerId: customer.id,
             inquiryId, // 7. the link
@@ -478,7 +472,7 @@ export class SalesService {
                 travelClass: option.travelClass,
               },
             },
-            passengers: { create: this.passengerRows(dto.passengers, customer) },
+            passengers: { create: initial.rows },
           },
           include: SNAPSHOT_INCLUDE,
         });
@@ -508,7 +502,7 @@ export class SalesService {
       throw err;
     }
 
-    return { sale: await this.findOne(saleId, actor) };
+    return { sale: this.withWarnings(await this.findOne(saleId, actor), warnings) };
   }
 
   private alreadyConverted(reference: string | undefined, sale: { id: string; reference: string } | null) {

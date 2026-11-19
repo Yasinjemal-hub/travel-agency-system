@@ -23,6 +23,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { TicketStatus } from '@prisma/client';
 import { PaginationQueryDto } from '../../../common/dto/pagination-query.dto';
 import { IsCalendarDate, trim } from '../../customers/dto/customer.dto';
+import { PassengerInputDto } from '../../passengers/dto/passenger.dto';
 
 const upperTrim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim().toUpperCase() : value);
 const MONEY = { maxDecimalPlaces: 2, allowNaN: false, allowInfinity: false };
@@ -31,8 +32,6 @@ const IATA = /^[A-Z]{3}$/;
 const CURRENCY = /^[A-Z]{3}$/;
 /** Airline record locator */
 const PNR = /^[A-Z0-9]{5,8}$/;
-
-export const PASSENGER_TYPES = ['adult', 'child', 'infant'] as const;
 
 /**
  * NOTE: there is deliberately no total / taxAmount / amountDue field anywhere. The server computes
@@ -76,26 +75,6 @@ export class SaleSegmentDto {
   @IsNotEmpty()
   @MaxLength(50)
   travelClass!: string;
-}
-
-/** Initial passenger list (SAL-01). Ticket numbers and later changes belong to Passenger Management. */
-export class SalePassengerDto {
-  @ApiProperty({ example: 'Abebe Bikila', description: 'Name as on passport' })
-  @Transform(trim)
-  @IsString()
-  @IsNotEmpty({ message: 'Passenger full name is required' })
-  @MaxLength(255)
-  fullName!: string;
-
-  @ApiProperty({ example: 'adult', enum: PASSENGER_TYPES })
-  @IsIn(PASSENGER_TYPES)
-  passengerType!: (typeof PASSENGER_TYPES)[number];
-
-  @ApiPropertyOptional({ example: 'EP1234567' })
-  @IsOptional()
-  @Transform(upperTrim)
-  @Matches(/^[A-Z0-9]{5,20}$/, { message: 'passportNo must be 5-20 letters or digits' })
-  passportNo?: string;
 }
 
 /** Price inputs shared by create, update and inquiry conversion. */
@@ -196,14 +175,14 @@ export class CreateSaleDto extends SalePriceFields {
   @Type(() => SaleSegmentDto)
   segments?: SaleSegmentDto[];
 
-  @ApiPropertyOptional({ type: [SalePassengerDto], description: 'Defaults to the customer as the only (adult) passenger' })
+  @ApiPropertyOptional({ type: [PassengerInputDto], description: 'Defaults to the customer as the only (adult) passenger. More can be added with POST /sales/:saleId/passengers' })
   @IsOptional()
   @IsArray()
   @ArrayMinSize(1)
   @ArrayMaxSize(99)
   @ValidateNested({ each: true })
-  @Type(() => SalePassengerDto)
-  passengers?: SalePassengerDto[];
+  @Type(() => PassengerInputDto)
+  passengers?: PassengerInputDto[];
 }
 
 /** PATCH /sales/:id. `version` must be the version you read; send null to clear notes, pnr or discount. */

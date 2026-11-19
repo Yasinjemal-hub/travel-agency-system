@@ -1,5 +1,6 @@
 import 'reflect-metadata';
-import { randomUUID } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
+import { ConfigModule } from '@nestjs/config';
 import { INestApplication, ValidationPipe, ExecutionContext } from '@nestjs/common';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
@@ -134,15 +135,24 @@ d('Inquiry Management API (real PostgreSQL)', () => {
     await mk('inactiveAgent', UserRole.SALES_AGENT, false);
 
     const phone = () => `+2519${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`;
-    activeCustomer = (await prisma.customer.create({ data: { fullName: `${TAG} Abebe Bikila`, phone: phone(), passportNo: 'EP1234567' } })).id;
+    activeCustomer = (
+      await prisma.customer.create({ data: { fullName: `${TAG} Abebe Bikila`, phone: phone(), passportNo: 'EP1234567', passportExpiry: new Date(future(3650)) } })
+    ).id;
     telegramCustomer = (await prisma.customer.create({ data: { fullName: `${TAG} Tirunesh Dibaba`, phone: phone() } })).id;
     inactiveCustomer = (await prisma.customer.create({ data: { fullName: `${TAG} Inactive`, phone: phone(), isActive: false } })).id;
     await prisma.telegramChat.create({
       data: { customerId: telegramCustomer, chatId: BigInt(Date.now()), status: 'active', linkedAt: new Date() },
     });
 
+    // Passenger data is encrypted: the app refuses to start without keys, and ConfigService prefers
+    // process.env, so pin explicit test keys rather than relying on the developer's .env.
+    process.env.PASSPORT_ENCRYPTION_KEY = randomBytes(32).toString('base64');
+    process.env.PASSPORT_INDEX_KEY = randomBytes(32).toString('base64');
+    process.env.PASSPORT_ENCRYPTION_KEY_ID = 'k1';
+    delete process.env.PASSPORT_ENCRYPTION_OLD_KEYS;
+
     const mod = await Test.createTestingModule({
-      imports: [PrismaModule, InquiriesModule],
+      imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }), PrismaModule, InquiriesModule],
       providers: [{ provide: APP_INTERCEPTOR, useClass: AuditInterceptor }],
     })
       .overrideProvider(PrismaService)
@@ -750,7 +760,12 @@ d('Inquiry Management API (real PostgreSQL)', () => {
       expect(res.body.inquiry.options.find((o: any) => o.id === opt.id).selected).toBe(true);
 
       const passengers = await prisma.passenger.findMany({ where: { saleId: sale.id } });
-      expect(passengers).toEqual([expect.objectContaining({ customerId: activeCustomer, passengerType: 'adult', passportNo: 'EP1234567' })]);
+      expect(passengers).toEqual([expect.objectContaining({ customerId: activeCustomer, passengerType: 'adult', lastName: 'Bikila', fullName: `${TAG} Abebe Bikila` })]);
+      // the profile's passport number is copied onto the passenger ENCRYPTED: no plaintext in the table
+      expect(passengers[0].passportNumberEnc).toMatch(/^v1:k1:/);
+      expect(passengers[0].passportNumberEnc).not.toContain('EP1234567');
+      expect(passengers[0].passportHash).toMatch(/^[0-9a-f]{64}$/);
+      expect(JSON.stringify(res.body)).not.toContain('EP1234567');
 
       const h = (await call('GET', `/inquiries/${inq.id}/history`, users.agentA)).body.data;
       expect(h.slice(-2).map((e: any) => e.action)).toEqual(['STATUS_CHANGE', 'CONVERTED']);

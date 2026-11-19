@@ -11,7 +11,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { SKIP_AUDIT_KEY } from '../decorators/skip-audit.decorator';
 
 // deeplink: the Telegram deep link embeds the one-time link code in its URL.
-const SENSITIVE_KEY = /token|password|secret|hash|linkcode|deeplink/i;
+const SENSITIVE_KEY = /token|password|secret|hash|linkcode|deeplink|passport/i;
 
 /** Deep copy with the value of every secret-looking key replaced, so tokens/passwords never reach audit_logs. */
 export function redactSecrets(value: unknown): unknown {

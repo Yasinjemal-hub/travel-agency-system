@@ -1,5 +1,12 @@
 import { redactSecrets } from './audit.interceptor';
 
+describe('redactSecrets (passport data)', () => {
+  it('redacts passport numbers and their encrypted / hashed forms', () => {
+    const out: any = redactSecrets({ passportNumber: 'EP1234567', passportNo: 'EP1', passportNumberEnc: 'v1:k1:a:b:c', passportHash: 'h', nested: [{ passport: 'X' }], keep: 'ok' });
+    expect(out).toEqual({ passportNumber: '[REDACTED]', passportNo: '[REDACTED]', passportNumberEnc: '[REDACTED]', passportHash: '[REDACTED]', nested: [{ passport: '[REDACTED]' }], keep: 'ok' });
+  });
+});
+
 describe('redactSecrets (audit logs must never contain credentials)', () => {
   it('redacts tokens, passwords, hashes and link codes at any depth', () => {
     const out: any = redactSecrets({

@@ -105,8 +105,12 @@ d('database foundation (real PostgreSQL)', () => {
     return `INSERT INTO sale_segments (id, sale_id, sequence, airline, flight_no, origin, destination, depart_at, arrive_at, class, updated_at)
       VALUES (gen_random_uuid(),'00000000-0000-4000-8000-000000000021',${v.seq},'ET','ET500',${v.origin},${v.destination},${v.depart},${v.arrive},'Y', now())`;
   };
-  const passenger = (type = "'adult'", ticket = 'NULL') =>
-    `INSERT INTO passengers (id, sale_id, full_name, passenger_type, ticket_number, updated_at) VALUES (gen_random_uuid(),'00000000-0000-4000-8000-000000000021','P',${type},${ticket}, now())`;
+  const passenger = (type = "'adult'", ticket = 'NULL', extra: Record<string, string> = {}) => {
+    const v: Record<string, string> = { first_name: "'P'", last_name: "'P'", ...extra };
+    const cols = Object.keys(v);
+    return `INSERT INTO passengers (id, sale_id, full_name, passenger_type, ticket_number, ${cols.join(', ')}, updated_at)
+      VALUES (gen_random_uuid(),'00000000-0000-4000-8000-000000000021','P',${type},${ticket}, ${cols.map((c) => v[c]).join(', ')}, now())`;
+  };
   const payment = (amount: string, isRefund: string, method = "'cash'", currency = "'ETB'") =>
     `INSERT INTO payments (id, sale_id, amount, currency, method, paid_at, is_refund, updated_at)
       VALUES (gen_random_uuid(),'00000000-0000-4000-8000-000000000021',${amount},${currency},${method}, now(), ${isRefund}, now())`;
@@ -140,6 +144,18 @@ d('database foundation (real PostgreSQL)', () => {
     ['passenger ticket number of 12 digits', 'chk_passengers_ticket_number', [CUSTOMER, SALE, passenger("'adult'", "'123456789012'")], ''],
     ['passenger ticket number with letters', 'chk_passengers_ticket_number', [CUSTOMER, SALE, passenger("'adult'", "'12345678901ab'")], ''],
     ['passenger of type "senior"', 'chk_passengers_type', [CUSTOMER, SALE, passenger("'senior'")], ''],
+    ['passenger with a blank first name', 'chk_passengers_names', [CUSTOMER, SALE, passenger("'adult'", 'NULL', { first_name: "'  '" })], ''],
+    ['passenger with a blank middle name', 'chk_passengers_names', [CUSTOMER, SALE, passenger("'adult'", 'NULL', { middle_name: "''" })], ''],
+    ['passenger with gender "Q"', 'chk_passengers_gender', [CUSTOMER, SALE, passenger("'adult'", 'NULL', { gender: "'Q'" })], ''],
+    ['passenger nationality "ET"', 'chk_passengers_nationality', [CUSTOMER, SALE, passenger("'adult'", 'NULL', { nationality: "'ET'" })], ''],
+    ['passenger nationality in lower case', 'chk_passengers_nationality', [CUSTOMER, SALE, passenger("'adult'", 'NULL', { nationality: "'eth'" })], ''],
+    ['passport ciphertext without its hash', 'chk_passengers_passport_pair', [CUSTOMER, SALE, passenger("'adult'", 'NULL', { passport_number_enc: "'v1:k1:a:b:c'" })], ''],
+    ['passport hash without its ciphertext', 'chk_passengers_passport_pair', [CUSTOMER, SALE, passenger("'adult'", 'NULL', { passport_hash: "'abc'" })], ''],
+    ['plaintext stored where a ciphertext belongs', 'chk_passengers_passport_cipher', [CUSTOMER, SALE, passenger("'adult'", 'NULL', { passport_number_enc: "'EP1234567'", passport_hash: "'abc'" })], ''],
+    ['passenger version 0', 'chk_passengers_version', [CUSTOMER, SALE, passenger("'adult'", 'NULL', { version: '0' })], ''],
+    ['the same passport hash twice in one sale', 'passport_hash', [CUSTOMER, SALE,
+      passenger("'adult'", 'NULL', { passport_number_enc: "'v1:k1:a:b:c'", passport_hash: "'h1'" }),
+      passenger("'adult'", 'NULL', { passport_number_enc: "'v1:k1:a:b:d'", passport_hash: "'h1'" })], ''],
     ['positive amount marked as refund', 'chk_payments_refund_sign', [CUSTOMER, SALE, payment('50', 'true')], ''],
     ['negative amount not marked as refund', 'chk_payments_refund_sign', [CUSTOMER, SALE, payment('-50', 'false')], ''],
     ['zero payment', 'chk_payments_refund_sign', [CUSTOMER, SALE, payment('0', 'false')], ''],

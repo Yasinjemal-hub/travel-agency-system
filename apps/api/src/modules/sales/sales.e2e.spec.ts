@@ -1,5 +1,6 @@
 import 'reflect-metadata';
-import { randomUUID } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
+import { ConfigModule } from '@nestjs/config';
 import { INestApplication, ValidationPipe, ExecutionContext } from '@nestjs/common';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
@@ -154,12 +155,21 @@ d('Sales Management API (real PostgreSQL)', () => {
     await mk('inactiveAgent', UserRole.SALES_AGENT, false);
 
     const phone = () => `+2519${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`;
-    customerA = (await prisma.customer.create({ data: { fullName: `${TAG} Abebe Bikila`, phone: phone(), passportNo: 'EP1234567' } })).id;
+    customerA = (
+      await prisma.customer.create({ data: { fullName: `${TAG} Abebe Bikila`, phone: phone(), passportNo: 'EP1234567', passportExpiry: new Date(future(3650)) } })
+    ).id;
     customerB = (await prisma.customer.create({ data: { fullName: `${TAG} Tirunesh Dibaba`, phone: phone() } })).id;
     inactiveCustomer = (await prisma.customer.create({ data: { fullName: `${TAG} Inactive`, phone: phone(), isActive: false } })).id;
 
+    // Passenger data is encrypted: the app refuses to start without keys, and ConfigService prefers
+    // process.env, so pin explicit test keys rather than relying on the developer's .env.
+    process.env.PASSPORT_ENCRYPTION_KEY = randomBytes(32).toString('base64');
+    process.env.PASSPORT_INDEX_KEY = randomBytes(32).toString('base64');
+    process.env.PASSPORT_ENCRYPTION_KEY_ID = 'k1';
+    delete process.env.PASSPORT_ENCRYPTION_OLD_KEYS;
+
     const mod = await Test.createTestingModule({
-      imports: [PrismaModule, InquiriesModule, SalesModule],
+      imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }), PrismaModule, InquiriesModule, SalesModule],
       providers: [{ provide: APP_INTERCEPTOR, useClass: AuditInterceptor }],
     })
       .overrideProvider(PrismaService)
@@ -220,9 +230,14 @@ d('Sales Management API (real PostgreSQL)', () => {
       });
       expect(res.body.saleDate.slice(0, 10)).toBe(eatToday());
       expect(res.body.segments).toEqual([expect.objectContaining({ sequence: 1, flightNo: 'ET 600', origin: 'ADD', destination: 'DXB' })]);
+      // the profile's passport is copied onto the passenger, encrypted, and shown masked
       expect(res.body.passengers).toEqual([
-        expect.objectContaining({ fullName: `${TAG} Abebe Bikila`, passengerType: 'adult', passportNo: 'EP1234567', customerId: customerA }),
+        expect.objectContaining({ fullName: `${TAG} Abebe Bikila`, lastName: 'Bikila', passengerType: 'adult', hasPassport: true, passportNumber: '*****4567', customerId: customerA }),
       ]);
+      expect(res.body.passengers[0]).not.toHaveProperty('passportNo');
+      expect(res.body.passengers[0]).not.toHaveProperty('passportNumberEnc');
+      expect(res.body.passengers[0]).not.toHaveProperty('passportHash');
+      expect(JSON.stringify(res.body)).not.toContain('EP1234567');
       expect(await auditActions(res.body.id)).toEqual(['CREATE']); // service entry only, interceptor skipped
     });
 
@@ -295,17 +310,28 @@ d('Sales Management API (real PostgreSQL)', () => {
       expect(res.body.currency).toBe('USD');
     });
 
-    it('explicit passengers: the one matching the customer name is linked to the profile', async () => {
+    it('explicit passengers are validated together, stored encrypted and returned masked', async () => {
       const res = await newSale({
         passengers: [
-          { fullName: `${TAG} Abebe Bikila`, passengerType: 'adult', passportNo: 'ep1234567' },
-          { fullName: 'Little Bikila', passengerType: 'child' },
+          { firstName: 'Abebe', lastName: 'Bikila', passengerType: 'adult', passportNumber: 'ep-1234567', passportExpiryDate: future(3650) },
+          { firstName: 'Little', lastName: 'Bikila', passengerType: 'child' },
         ],
       });
       expect(res.status).toBe(201);
-      const byName = Object.fromEntries(res.body.passengers.map((p: any) => [p.fullName, p]));
-      expect(byName[`${TAG} Abebe Bikila`]).toMatchObject({ customerId: customerA, passportNo: 'EP1234567' });
-      expect(byName['Little Bikila']).toMatchObject({ customerId: null, passengerType: 'child' });
+      const byName = Object.fromEntries(res.body.passengers.map((p: any) => [p.firstName, p]));
+      expect(byName.Abebe).toMatchObject({ fullName: 'Abebe Bikila', passportNumber: '*****4567', hasPassport: true });
+      expect(byName.Little).toMatchObject({ passengerType: 'child', hasPassport: false, passportNumber: null });
+      const raw = await prisma.passenger.findFirstOrThrow({ where: { saleId: res.body.id, firstName: 'Abebe' } });
+      expect(raw.passportNumberEnc).toMatch(/^v1:k1:/);
+      expect(raw.passportNumberEnc).not.toContain('EP1234567');
+    });
+
+    it('400 for an invalid initial passenger list', async () => {
+      const adult = { firstName: 'A', lastName: 'B', passengerType: 'adult' };
+      expect((await newSale({ passengers: [{ ...adult, passengerType: 'infant' }] })).body.error.code).toBe('INVALID_PASSENGERS');
+      expect((await newSale({ passengers: [adult, adult] })).body.error.code).toBe('DUPLICATE_PASSENGER');
+      expect((await newSale({ passengers: [{ ...adult, passportNumber: 'EP1234567', passportExpiryDate: '2020-01-01' }] })).body.error.code).toBe('PASSPORT_EXPIRED');
+      expect((await newSale({ passengers: [{ fullName: 'Old Style', passengerType: 'adult' }] })).status).toBe(400);
     });
   });
 
@@ -834,12 +860,14 @@ d('Sales Management API (real PostgreSQL)', () => {
     it('details include customer, agent, segments, passengers; passport numbers only for selling roles', async () => {
       for (const key of ['agentA', 'manager', 'admin']) {
         const res = await call('GET', `/sales/${sale.id}`, users[key]);
-        expect([key, res.status, res.body.passengers[0].passportNo]).toEqual([key, 200, 'EP1234567']);
+        expect([key, res.status, res.body.passengers[0].passportNumber]).toEqual([key, 200, '*****4567']);
+        expect(JSON.stringify(res.body)).not.toContain('EP1234567');
       }
       for (const key of ['support', 'finance']) {
         const res = await call('GET', `/sales/${sale.id}`, users[key]);
         expect(res.status).toBe(200);
-        expect(res.body.passengers[0]).not.toHaveProperty('passportNo');
+        for (const field of ['passportNumber', 'passportExpiryDate', 'dateOfBirth', 'gender', 'passportNo']) expect(res.body.passengers[0]).not.toHaveProperty(field);
+        expect(res.body.passengers[0].hasPassport).toBe(true);
         expect(JSON.stringify(res.body)).not.toContain('EP1234567');
         expect(res.body).toMatchObject({ customer: { id: customerA }, salesAgent: { id: users.agentA.id }, segments: [expect.anything()] });
       }

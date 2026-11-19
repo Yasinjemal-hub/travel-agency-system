@@ -334,7 +334,13 @@ export class CustomersService {
         sales: {
           take: 10,
           orderBy: { createdAt: 'desc' },
-          include: { segments: true, passengers: true, payments: true },
+          include: {
+            segments: true,
+            // Names and type only: date of birth and passport data belong to the passenger endpoints,
+            // which mask them and restrict them by role.
+            passengers: { select: { id: true, fullName: true, passengerType: true, ticketNumber: true } },
+            payments: true,
+          },
         },
         supportCases: {
           take: 10,
