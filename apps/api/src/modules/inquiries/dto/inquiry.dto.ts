@@ -360,7 +360,16 @@ export class ConvertInquiryToSaleDto {
   serviceFee?: number;
 }
 
+export const INQUIRY_SORT_FIELDS = ['createdAt', 'updatedAt', 'travelDate', 'nextFollowUpAt'] as const;
+export type InquirySortField = (typeof INQUIRY_SORT_FIELDS)[number];
+const INQUIRY_SORT_PATTERN = new RegExp(`^(${INQUIRY_SORT_FIELDS.join('|')})(:(asc|desc))?$`);
+
 export class InquiryListQueryDto extends PaginationQueryDto {
+  @ApiPropertyOptional({ example: 'nextFollowUpAt:asc', description: `One of ${INQUIRY_SORT_FIELDS.join(', ')} with :asc or :desc` })
+  @IsOptional()
+  @Matches(INQUIRY_SORT_PATTERN, { message: `sort must be one of ${INQUIRY_SORT_FIELDS.join(', ')}, optionally followed by :asc or :desc` })
+  sort?: string;
+
   @ApiPropertyOptional({ enum: InquiryStatus })
   @IsOptional()
   @IsEnum(InquiryStatus)
