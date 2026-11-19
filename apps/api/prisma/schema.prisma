@@ -111,9 +111,16 @@ model Customer {
 model TelegramChat {
   id                String    @id @default(uuid()) @db.Uuid
   chatId            BigInt?   @unique @map("chat_id") // null until the customer opens the deep link and presses Start
+  telegramUserId    BigInt?   @unique @map("telegram_user_id") // proven by the bot at verification; one Telegram account -> one chat row
   username          String?   @db.VarChar(255)
   firstName         String?   @map("first_name") @db.VarChar(255)
-  status            String    @default("active") @db.VarChar(20) // active, blocked, opted_out
+  lastName          String?   @map("last_name") @db.VarChar(255)
+  // Kept in step with isVerified / isActive by TelegramChatsService: pending (unverified), active, blocked (deactivated).
+  // Legacy values (opted_out) are still read by the customers module.
+  status            String    @default("active") @db.VarChar(20) // active, pending, blocked, opted_out
+  isVerified        Boolean   @default(false) @map("is_verified")
+  isActive          Boolean   @default(true) @map("is_active")
+  // Link tokens are stored as SHA-256 hex (64 chars). Legacy rows may still hold a raw 32-char code.
   linkCode          String?   @unique @map("link_code") @db.VarChar(100)
   linkCodeExpiresAt DateTime? @map("link_code_expires_at") @db.Timestamptz
   linkedAt          DateTime? @map("linked_at") @db.Timestamptz

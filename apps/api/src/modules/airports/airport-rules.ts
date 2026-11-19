@@ -32,4 +32,5 @@ export function normalizeSearchTerm(raw: unknown): string | null {
   return t.length ? t : null;
 }
 
-export const escapeLike = (t: string) => t.replace(/[\%_]/g, (c) => `\${c}`);
+/** Escapes LIKE wildcards (and the escape character itself) so user input matches literally. */
+export const escapeLike = (t: string) => t.replace(/[\\%_]/g, (c) => '\\' + c);

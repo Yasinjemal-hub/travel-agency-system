@@ -2,7 +2,7 @@ import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import { hasPermission } from '../../common/constants/permissions.matrix';
 import { UserRole } from '@prisma/client';
-import { cleanCode, cleanText, emptyToNull, isValidTimezone, normalizeSearchTerm } from './airport-rules';
+import { cleanCode, cleanText, emptyToNull, escapeLike, isValidTimezone, normalizeSearchTerm } from './airport-rules';
 import { CreateAirportDto, UpdateAirportDto } from './dto/airport.dto';
 
 const base = { name: '  Bole   International  Airport ', iataCode: ' add ', city: ' Addis  Ababa', country: 'Ethiopia' };
@@ -22,6 +22,12 @@ describe('airport rules', () => {
     expect(normalizeSearchTerm('Zürich')).toBe('Zurich');
     expect(normalizeSearchTerm('   ')).toBeNull();
     expect(normalizeSearchTerm(undefined)).toBeNull();
+  });
+
+  it('escapes LIKE wildcards and backslashes', () => {
+    expect(escapeLike('100%_x')).toBe('100\\%\\_x');
+    expect(escapeLike('a\\b')).toBe('a\\\\b');
+    expect(escapeLike('plain')).toBe('plain');
   });
 
   it('validates IANA time zones', () => {
