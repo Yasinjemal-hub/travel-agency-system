@@ -1,452 +1,666 @@
 import {
   Injectable,
   BadRequestException,
-  NotFoundException,
+  ConflictException,
   ForbiddenException,
+  NotFoundException,
 } from '@nestjs/common';
+import { InquiryStatus, Prisma, TicketStatus, UserRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { ReferenceService } from '../../common/references/reference.service';
+import { hasPermission } from '../../common/constants/permissions.matrix';
+import { SALES_ROLES } from '../../common/constants/sales-roles';
+import { auditTime } from '../../common/utils/audit-time';
+import { eatToday } from '../../common/utils/eat-date';
+import { changedFields } from '../customers/customers.service';
+import { validateInquiryTransition } from '../inquiries/inquiry-status-machine';
 import {
   CreateSaleDto,
-  RecordPaymentDto,
-  IssueTicketDto,
-  ChangeTicketStatusDto,
+  UpdateSaleDto,
+  ChangeSaleStatusDto,
+  SaleListQueryDto,
+  SaleSegmentDto,
+  SalePassengerDto,
+  SaleSortField,
 } from './dto/sale.dto';
-import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 import {
+  CLOSED_SALE_STATUSES,
+  EDITABLE_SALE_STATUSES,
+  EVIDENCE_REQUIRED,
+  computeSaleTotals,
   validateTicketTransition,
-  calculatePaymentStatus,
 } from './sale-status-machine';
-import { TicketStatus, UserRole, Prisma } from '@prisma/client';
 
-@Injectable()
-export class SalesService {
-  constructor(private prisma: PrismaService) {}
+/** The authenticated user acting on a sale, plus request info for the audit log. */
+export interface SalesActor {
+  id: string;
+  role: UserRole;
+  ipAddress?: string | null;
+}
 
-  private async generateReference(): Promise<string> {
-    const year = new Date().getFullYear();
-    const count = await this.prisma.sale.count();
-    const sequence = (count + 1).toString().padStart(5, '0');
-    return `SAL-${year}-${sequence}`;
-  }
+/** Inquiry conversion input: POST /sales {inquiryId, ...} and POST /inquiries/:id/convert. */
+export type ConversionInput = Omit<CreateSaleDto, 'inquiryId'> & { optionId: string };
 
-  /**
-   * SAL-01: Create sale from inquiry or directly
-   */
-  async create(dto: CreateSaleDto, userId: string) {
-    if (!dto.segments || dto.segments.length === 0) {
-      throw new BadRequestException('A sale needs at least one segment (SAL-01)');
-    }
-    if (!dto.passengers || dto.passengers.length === 0) {
-      throw new BadRequestException('A sale needs at least one passenger (SAL-01)');
-    }
+type Tx = Prisma.TransactionClient;
 
-    const customer = await this.prisma.customer.findUnique({
-      where: { id: dto.customerId },
-    });
-    if (!customer) throw new NotFoundException('Customer not found');
+const HISTORY_LIMIT = 500;
 
-    const reference = await this.generateReference();
+/** Statuses after which the PNR is part of an issued ticket and cannot change here. */
+const PNR_LOCKED: readonly TicketStatus[] = [
+  TicketStatus.TICKET_ISSUED,
+  TicketStatus.TRAVEL_COMPLETED,
+  TicketStatus.CANCELLED,
+  TicketStatus.REFUNDED,
+];
 
-    return this.prisma.sale.create({
-      data: {
-        reference,
-        customerId: dto.customerId,
-        inquiryId: dto.inquiryId || null,
-        pnr: dto.pnr || null,
-        ticketStatus: TicketStatus.RESERVED,
-        amountDue: dto.amountDue,
-        serviceFee: dto.serviceFee || 0,
-        currency: dto.currency || 'ETB',
-        salesAgentId: userId,
-        createdBy: userId,
-        segments: {
-          create: dto.segments.map((seg, idx) => ({
-            sequence: seg.sequence || idx + 1,
-            airline: seg.airline,
-            flightNo: seg.flightNo,
-            origin: seg.origin.toUpperCase(),
-            destination: seg.destination.toUpperCase(),
-            departAt: new Date(seg.departAt),
-            arriveAt: new Date(seg.arriveAt),
-            travelClass: seg.travelClass,
-          })),
-        },
-        passengers: {
-          create: dto.passengers.map((p) => ({
-            fullName: p.fullName,
-            passengerType: p.passengerType,
-            passportNo: p.passportNo || null,
-            ticketNumber: p.ticketNumber || null,
-            customerId: customer.id,
-          })),
-        },
-      },
-      include: {
-        customer: true,
-        segments: true,
-        passengers: true,
-      },
-    });
-  }
+const DETAIL_INCLUDE = {
+  customer: { select: { id: true, fullName: true, phone: true, email: true, isActive: true } },
+  salesAgent: { select: { id: true, name: true, email: true, role: true } },
+  inquiry: { select: { id: true, reference: true, status: true } },
+  segments: { orderBy: { sequence: 'asc' } },
+  passengers: {
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    select: { id: true, fullName: true, passengerType: true, passportNo: true, ticketNumber: true, customerId: true },
+  },
+} satisfies Prisma.SaleInclude;
 
-  /**
-   * SAL-03 & SAL-04: Record payment or refund
-   */
-  async recordPayment(saleId: string, dto: RecordPaymentDto, userId: string) {
-    const sale = await this.findOne(saleId);
+const LIST_INCLUDE = {
+  customer: { select: { id: true, fullName: true, phone: true } },
+  salesAgent: { select: { id: true, name: true } },
+  inquiry: { select: { id: true, reference: true } },
+  _count: { select: { segments: true, passengers: true } },
+} satisfies Prisma.SaleInclude;
 
-    // Negative amounts are refunds (SAL-04)
-    const isRefund = dto.amount < 0 || dto.isRefund;
+/** Audit snapshot: the sale's own columns plus its travel details. */
+const SNAPSHOT_INCLUDE = {
+  segments: {
+    orderBy: { sequence: 'asc' },
+    select: { sequence: true, airline: true, flightNo: true, origin: true, destination: true, departAt: true, arriveAt: true, travelClass: true },
+  },
+} satisfies Prisma.SaleInclude;
+type SaleSnapshot = Prisma.SaleGetPayload<{ include: typeof SNAPSHOT_INCLUDE }>;
 
-    const payment = await this.prisma.payment.create({
-      data: {
-        saleId,
-        amount: dto.amount,
-        currency: dto.currency || sale.currency,
-        method: dto.method,
-        channel: dto.channel,
-        referenceNo: dto.referenceNo,
-        paidAt: new Date(dto.paidAt),
-        note: dto.note,
-        isRefund,
-        receivedBy: userId,
-      },
-    });
+const bad = (code: string, message: string, fields?: Record<string, unknown>) =>
+  new BadRequestException({ code, message, ...(fields ? { fields } : {}) });
 
-    // Recalculate totals
-    const allPayments = await this.prisma.payment.findMany({ where: { saleId } });
-    const totalPaid = allPayments.reduce((sum, p) => sum + Number(p.amount), 0);
-    const amountDue = Number(sale.amountDue) + Number(sale.serviceFee);
-
-    // SAL-03: Reaching the amount due moves Payment Pending to Paid automatically
-    if (
-      totalPaid >= amountDue &&
-      (sale.ticketStatus === TicketStatus.RESERVED ||
-        sale.ticketStatus === TicketStatus.PAYMENT_PENDING)
-    ) {
-      await this.prisma.sale.update({
-        where: { id: saleId },
-        data: { ticketStatus: TicketStatus.PAID },
-      });
-    }
-
-    return payment;
-  }
-
-  /**
-   * SAL-07: Issue ticket
-   * Requires 13-digit ticket numbers for every passenger, PNR, and issuance date
-   */
-  async issueTicket(saleId: string, dto: IssueTicketDto, userId: string) {
-    const sale = await this.findOne(saleId);
-
-    if (sale.passengers.length === 0) {
-      throw new BadRequestException('Sale has no passengers registered');
-    }
-
-    // Validate 13-digit ticket numbers for every passenger (SAL-02, SAL-07)
-    for (const passenger of sale.passengers) {
-      const ticketNum = dto.passengerTickets[passenger.id];
-      if (!ticketNum || !/^\d{13}$/.test(ticketNum)) {
-        throw new BadRequestException(
-          `Passenger ${passenger.fullName} must have a valid 13-digit ticket number (SAL-02, SAL-07)`,
-        );
-      }
-    }
-
-    // Update passengers with their ticket numbers
-    for (const passenger of sale.passengers) {
-      await this.prisma.passenger.update({
-        where: { id: passenger.id },
-        data: { ticketNumber: dto.passengerTickets[passenger.id] },
-      });
-    }
-
-    const issuedAt = new Date(dto.issuedAt);
-
-    // Mark sale as TICKET_ISSUED
-    const updatedSale = await this.prisma.sale.update({
-      where: { id: saleId },
-      data: {
-        pnr: dto.pnr,
-        issuedAt,
-        ticketStatus: TicketStatus.TICKET_ISSUED,
-      },
-      include: {
-        customer: { include: { telegramChats: { where: { status: 'active' } } } },
-        segments: { orderBy: { sequence: 'asc' } },
-        passengers: true,
-      },
-    });
-
-    const activeChat = updatedSale.customer.telegramChats?.[0];
-
-    // TG-05: Queue automatic thank-you message within 1 minute
-    if (activeChat && activeChat.chatId) {
-      const firstSeg = updatedSale.segments[0];
-      const thankYouBody =
-        `Dear <b>${updatedSale.customer.fullName}</b>,\n\n` +
-        `Your ticket has been issued!\n` +
-        `• Airline: ${firstSeg?.airline || 'Flight'}\n` +
-        `• Flight: ${firstSeg?.flightNo || ''}\n` +
-        `• PNR: <b>${dto.pnr}</b>\n` +
-        `• Departure: ${firstSeg?.departAt.toISOString() || ''}\n\n` +
-        `Thank you for traveling with us!`;
-
-      await this.prisma.notification.create({
-        data: {
-          type: 'THANK_YOU',
-          customerId: updatedSale.customerId,
-          chatId: activeChat.chatId!,
-          body: thankYouBody,
-          status: 'QUEUED',
-          relatedType: 'sale',
-          relatedId: saleId,
-          idempotencyKey: `thankyou:${saleId}`,
-          createdBy: userId,
-        },
-      });
-
-      // TG-06 & SAL-07: Schedule pre-departure reminder (default 24 hours prior)
-      if (firstSeg) {
-        const departureTime = new Date(firstSeg.departAt).getTime();
-        const reminderTime = new Date(departureTime - 24 * 60 * 60 * 1000);
-
-        if (reminderTime > new Date()) {
-          const reminderBody =
-            `Reminder for <b>${updatedSale.customer.fullName}</b>:\n\n` +
-            `Your flight <b>${firstSeg.flightNo}</b> to ${firstSeg.destination} departs tomorrow at ${firstSeg.departAt.toISOString()}.\n` +
-            `PNR: <b>${dto.pnr}</b>\n\n` +
-            `Please check in 3 hours before departure.`;
-
-          await this.prisma.notification.create({
-            data: {
-              type: 'PRE_DEPARTURE_REMINDER',
-              customerId: updatedSale.customerId,
-              chatId: activeChat.chatId!,
-              body: reminderBody,
-              status: 'QUEUED',
-              scheduledFor: reminderTime,
-              relatedType: 'sale',
-              relatedId: saleId,
-              idempotencyKey: `reminder:${saleId}:24h`,
-              createdBy: userId,
-            },
-          });
-        }
-      }
-    }
-
-    return {
-      message: 'Ticket successfully issued. Thank you and reminder queued (SAL-07, TG-05, TG-06)',
-      sale: updatedSale,
-    };
-  }
-
-  /**
-   * SAL-08: Reschedule or cancel pending reminders
-   */
-  async updateDepartureTime(saleId: string, segmentId: string, newDepartAt: string) {
-    const sale = await this.findOne(saleId);
-    const newDate = new Date(newDepartAt);
-
-    await this.prisma.saleSegment.update({
-      where: { id: segmentId },
-      data: { departAt: newDate },
-    });
-
-    // Cancel pending reminders and re-schedule (SAL-08)
-    await this.prisma.notification.updateMany({
-      where: {
-        relatedId: saleId,
-        type: 'PRE_DEPARTURE_REMINDER',
-        status: 'QUEUED',
-      },
-      data: { status: 'CANCELLED' },
-    });
-
-    const activeChat = sale.customer.telegramChats?.[0];
-    if (activeChat && activeChat.chatId) {
-      const reminderTime = new Date(newDate.getTime() - 24 * 60 * 60 * 1000);
-      if (reminderTime > new Date()) {
-        await this.prisma.notification.create({
-          data: {
-            type: 'PRE_DEPARTURE_REMINDER',
-            customerId: sale.customerId,
-            chatId: activeChat.chatId!,
-            body: `Updated Reminder for ${sale.customer.fullName}: Your departure is rescheduled to ${newDate.toISOString()}. PNR: ${sale.pnr}`,
-            status: 'QUEUED',
-            scheduledFor: reminderTime,
-            relatedType: 'sale',
-            relatedId: saleId,
-            idempotencyKey: `reminder:${saleId}:${newDate.getTime()}`,
-          },
-        });
-      }
-    }
-
-    return { message: 'Departure time updated and reminder rescheduled (SAL-08)' };
-  }
-
-  /**
-   * SAL-06: Change ticket status with state machine
-   */
-  async changeStatus(saleId: string, dto: ChangeTicketStatusDto) {
-    const sale = await this.findOne(saleId);
-
-    const payments = await this.prisma.payment.findMany({ where: { saleId } });
-    const hasPayment = payments.length > 0;
-    const hasRefund = payments.some((p) => p.isRefund || Number(p.amount) < 0);
-
-    validateTicketTransition(sale.ticketStatus, dto.status, hasPayment, hasRefund);
-
-    // SAL-08: If cancelling or refunding, cancel pending reminders
-    if (dto.status === TicketStatus.CANCELLED || dto.status === TicketStatus.REFUNDED) {
-      await this.prisma.notification.updateMany({
-        where: {
-          relatedId: saleId,
-          type: 'PRE_DEPARTURE_REMINDER',
-          status: 'QUEUED',
-        },
-        data: { status: 'CANCELLED' },
-      });
-    }
-
-    return this.prisma.sale.update({
-      where: { id: saleId },
-      data: { ticketStatus: dto.status },
-    });
-  }
-
-  /**
-   * SAL-09: Automatically mark Travel Completed 1 day after last arrival
-   */
-  async runNightlyTravelCompletedJob() {
-    const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
-
-    // Find sales in TICKET_ISSUED status where all segments arrived before yesterday
-    const candidates = await this.prisma.sale.findMany({
-      where: {
-        ticketStatus: TicketStatus.TICKET_ISSUED,
-        segments: {
-          every: {
-            arriveAt: { lte: yesterday },
-          },
-        },
-      },
-    });
-
-    for (const sale of candidates) {
-      await this.prisma.sale.update({
-        where: { id: sale.id },
-        data: { ticketStatus: TicketStatus.TRAVEL_COMPLETED },
-      });
-    }
-
-    return { completedCount: candidates.length };
-  }
-
-  /**
-   * List sales with derived payment status and per-currency totals (SAL-10)
-   */
-  async findAll(
-    query: PaginationQueryDto & {
-      ticketStatus?: TicketStatus;
-      customerId?: string;
-    },
-    currentUser: any,
-  ) {
-    const { page = 1, pageSize = 25, q, ticketStatus, customerId } = query;
-    const skip = (page - 1) * pageSize;
-
-    const where: Prisma.SaleWhereInput = {};
-
-    // USR-04: Sales Agent sees own sales
-    if (currentUser.role === UserRole.SALES_AGENT) {
-      where.salesAgentId = currentUser.id;
-    }
-
-    if (ticketStatus) where.ticketStatus = ticketStatus;
-    if (customerId) where.customerId = customerId;
-
-    if (q) {
-      where.OR = [
-        { reference: { contains: q, mode: 'insensitive' } },
-        { pnr: { contains: q, mode: 'insensitive' } },
-        { customer: { fullName: { contains: q, mode: 'insensitive' } } },
-        { customer: { phone: { contains: q } } },
-      ];
-    }
-
-    const [sales, total] = await Promise.all([
-      this.prisma.sale.findMany({
-        where,
-        skip,
-        take: pageSize,
-        orderBy: { createdAt: 'desc' },
-        include: {
-          customer: { select: { id: true, fullName: true, phone: true } },
-          salesAgent: { select: { id: true, name: true } },
-          segments: true,
-          passengers: true,
-          payments: true,
-        },
-      }),
-      this.prisma.sale.count({ where }),
-    ]);
-
-    // Enhance each sale with derived payment calculation
-    const data = sales.map((sale) => {
-      const totalPaid = sale.payments.reduce((sum, p) => sum + Number(p.amount), 0);
-      const totalDue = Number(sale.amountDue) + Number(sale.serviceFee);
-      const paymentStatus = calculatePaymentStatus(totalDue, totalPaid);
-      const balance = totalDue - totalPaid;
-
-      return {
-        ...sale,
-        totalPaid,
-        totalDue,
-        balance,
-        paymentStatus,
-      };
-    });
-
-    return { data, total, page, pageSize };
-  }
-
-  async findOne(id: string) {
-    const sale = await this.prisma.sale.findUnique({
-      where: { id },
-      include: {
-        customer: {
-          include: {
-            telegramChats: { where: { status: 'active' } },
-          },
-        },
-        salesAgent: { select: { id: true, name: true, email: true } },
-        segments: { orderBy: { sequence: 'asc' } },
-        passengers: true,
-        payments: { orderBy: { paidAt: 'desc' } },
-        attachments: true,
-      },
-    });
-
-    if (!sale) {
-      throw new NotFoundException(`Sale with ID ${id} not found`);
-    }
-
-    const totalPaid = sale.payments.reduce((sum, p) => sum + Number(p.amount), 0);
-    const totalDue = Number(sale.amountDue) + Number(sale.serviceFee);
-    const paymentStatus = calculatePaymentStatus(totalDue, totalPaid);
-    const balance = totalDue - totalPaid;
-
-    return {
-      ...sale,
-      totalPaid,
-      totalDue,
-      balance,
-      paymentStatus,
-    };
+function parseJson(v: string | null): Record<string, unknown> | null {
+  if (!v) return null;
+  try {
+    return JSON.parse(v);
+  } catch {
+    return null;
   }
 }
 
+/** SAL-01 travel details: each segment is a real hop, and segments follow each other in time. */
+export function validateSegments(segments: SaleSegmentDto[]) {
+  segments.forEach((s, i) => {
+    if (s.origin === s.destination) {
+      throw bad('INVALID_SEGMENT', `Segment ${i + 1}: origin and destination must differ`);
+    }
+    if (new Date(s.arriveAt) < new Date(s.departAt)) {
+      throw bad('INVALID_SEGMENT', `Segment ${i + 1}: arrival cannot be before departure`);
+    }
+    if (i > 0 && new Date(s.departAt) < new Date(segments[i - 1].arriveAt)) {
+      throw bad('INVALID_SEGMENT', `Segment ${i + 1} departs before segment ${i} arrives; list segments in travel order`);
+    }
+  });
+  return segments.map((s, i) => ({
+    sequence: i + 1,
+    airline: s.airline,
+    flightNo: s.flightNo,
+    origin: s.origin,
+    destination: s.destination,
+    departAt: new Date(s.departAt),
+    arriveAt: new Date(s.arriveAt),
+    travelClass: s.travelClass,
+  }));
+}
+
+/** At least one adult; every infant travels on an adult's lap. */
+export function validatePassengers(passengers: SalePassengerDto[]) {
+  const adults = passengers.filter((p) => p.passengerType === 'adult').length;
+  const infants = passengers.filter((p) => p.passengerType === 'infant').length;
+  if (adults < 1) throw bad('INVALID_PASSENGERS', 'A sale needs at least one adult passenger (SAL-01)');
+  if (infants > adults) throw bad('INVALID_PASSENGERS', 'At most one infant per adult');
+}
+
+function assertSaleDate(date: string) {
+  if (date.slice(0, 10) > eatToday()) throw bad('SALE_DATE_IN_FUTURE', 'Sale date cannot be in the future');
+}
+
+function assertDiscountReason(discount: Prisma.Decimal, reason: string | null | undefined) {
+  if (discount.gt(0) && !reason) {
+    throw bad('DISCOUNT_REASON_REQUIRED', 'A discount needs a discountReason (it is kept in the audit trail)');
+  }
+}
+
+@Injectable()
+export class SalesService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly references: ReferenceService,
+  ) {}
+
+  // ───────────────────────── access rules ─────────────────────────
+
+  /** USR-04: a sales agent works with own sales only. 404, so other agents' sales are not revealed. */
+  private assertCanAccess(sale: { id: string; salesAgentId: string | null }, actor: SalesActor) {
+    if (actor.role === UserRole.SALES_AGENT && sale.salesAgentId !== actor.id) {
+      throw new NotFoundException(`Sale with ID ${sale.id} not found`);
+    }
+  }
+
+  /** Passport numbers only for roles that sell (SALES:UPDATE); support/finance see names and types. */
+  private canSeePassports(role: UserRole) {
+    return hasPermission(role, 'SALES', 'UPDATE');
+  }
+
+  private async assertActiveCustomer(tx: Tx, customerId: string) {
+    const customer = await tx.customer.findUnique({
+      where: { id: customerId },
+      select: { id: true, fullName: true, passportNo: true, isActive: true },
+    });
+    if (!customer) throw new NotFoundException({ code: 'CUSTOMER_NOT_FOUND', message: 'Customer not found' });
+    if (!customer.isActive) {
+      throw bad('CUSTOMER_INACTIVE', `Customer ${customer.fullName} is deactivated; reactivate the profile first (CUS-06)`);
+    }
+    return customer;
+  }
+
+  /** The owning agent must be an active user with a sales role. */
+  private async assertSalesUser(tx: Tx, userId: string) {
+    const user = await tx.user.findUnique({ where: { id: userId }, select: { id: true, name: true, role: true, isActive: true } });
+    if (!user) throw new NotFoundException({ code: 'AGENT_NOT_FOUND', message: 'Sales agent not found' });
+    if (!user.isActive) throw bad('AGENT_INACTIVE', `${user.name} is deactivated and cannot own sales`);
+    if (!SALES_ROLES.includes(user.role)) {
+      throw bad('AGENT_NOT_SALES', `${user.name} (${user.role}) cannot own sales; choose a sales agent or manager`, {
+        allowedRoles: SALES_ROLES,
+      });
+    }
+  }
+
+  /** Who owns a new sale: requested (Manager/Admin), else the fallback (inquiry's agent), else the actor. */
+  private async resolveAgent(tx: Tx, requested: string | undefined, actor: SalesActor, fallback?: string | null) {
+    if (requested && actor.role === UserRole.SALES_AGENT && requested !== actor.id) {
+      throw new ForbiddenException({ code: 'ASSIGN_FORBIDDEN', message: 'Sales agents can only record sales for themselves' });
+    }
+    const agentId = requested ?? fallback ?? (SALES_ROLES.includes(actor.role) ? actor.id : null);
+    if (!agentId) throw bad('SALES_AGENT_REQUIRED', 'Choose the sales agent who owns this sale (salesAgentId)');
+    await this.assertSalesUser(tx, agentId);
+    return agentId;
+  }
+
+  // ───────────────────────── transaction helpers ─────────────────────────
+
+  /** Loads the sale with a row lock: concurrent changes to one sale run one after another. */
+  private async lockSale(tx: Tx, id: string): Promise<SaleSnapshot> {
+    await tx.$queryRaw`SELECT id FROM sales WHERE id = ${id}::uuid FOR UPDATE`;
+    const sale = await tx.sale.findUnique({ where: { id }, include: SNAPSHOT_INCLUDE });
+    if (!sale) throw new NotFoundException(`Sale with ID ${id} not found`);
+    return sale;
+  }
+
+  /** Optimistic locking: a change based on an outdated read is refused, never silently applied. */
+  private assertVersion(sale: { version: number; reference: string }, version: number) {
+    if (sale.version !== version) {
+      throw new ConflictException({
+        code: 'STALE_VERSION',
+        message: `Sale ${sale.reference} was changed by someone else (now version ${sale.version}); reload and try again`,
+        fields: { currentVersion: sale.version, yourVersion: version },
+      });
+    }
+  }
+
+  private async audit(
+    tx: Tx,
+    actor: SalesActor,
+    entityType: 'sales' | 'inquiries',
+    action: string,
+    entityId: string,
+    before: unknown,
+    after: unknown,
+  ) {
+    await tx.auditLog.create({
+      data: {
+        userId: actor.id,
+        action,
+        entityType,
+        entityId,
+        before: before ? JSON.stringify(before) : null,
+        after: after ? JSON.stringify(after) : null,
+        ipAddress: actor.ipAddress ?? null,
+        createdAt: auditTime(),
+      },
+    });
+  }
+
+  // ───────────────────────── queries ─────────────────────────
+
+  async findOne(id: string, actor: SalesActor) {
+    const sale = await this.prisma.sale.findUnique({ where: { id }, include: DETAIL_INCLUDE });
+    if (!sale) throw new NotFoundException(`Sale with ID ${id} not found`);
+    this.assertCanAccess(sale, actor);
+
+    const showPassports = this.canSeePassports(actor.role);
+    return {
+      ...sale,
+      passengers: sale.passengers.map(({ passportNo, ...p }) => (showPassports ? { ...p, passportNo } : p)),
+      isEditable: EDITABLE_SALE_STATUSES.includes(sale.ticketStatus),
+    };
+  }
+
+  /** List / search / filter, with per-currency totals of everything matching (SAL-10: never mixed). */
+  async findAll(query: SaleListQueryDto, actor: SalesActor) {
+    const { page = 1, pageSize = 25 } = query;
+    const and: Prisma.SaleWhereInput[] = [];
+
+    if (actor.role === UserRole.SALES_AGENT) and.push({ salesAgentId: actor.id });
+    if (query.salesAgentId) and.push({ salesAgentId: query.salesAgentId === 'me' ? actor.id : query.salesAgentId });
+    if (query.status) and.push({ ticketStatus: query.status });
+    if (query.customerId) and.push({ customerId: query.customerId });
+    if (query.inquiryId) and.push({ inquiryId: query.inquiryId });
+    if (query.currency) and.push({ currency: query.currency });
+    if (query.saleDateFrom) and.push({ saleDate: { gte: new Date(query.saleDateFrom.slice(0, 10)) } });
+    if (query.saleDateTo) and.push({ saleDate: { lte: new Date(query.saleDateTo.slice(0, 10)) } });
+
+    const q = query.q?.trim();
+    if (q) {
+      and.push({
+        OR: [
+          { reference: { contains: q, mode: 'insensitive' } },
+          { pnr: { contains: q, mode: 'insensitive' } },
+          { customer: { fullName: { contains: q, mode: 'insensitive' } } },
+          { customer: { phone: { contains: q.replace(/[\s-]/g, '') } } },
+          { inquiry: { reference: { contains: q, mode: 'insensitive' } } },
+        ],
+      });
+    }
+
+    const where: Prisma.SaleWhereInput = and.length ? { AND: and } : {};
+    const [field, dir] = (query.sort ?? 'createdAt:desc').split(':') as [SaleSortField, 'asc' | 'desc' | undefined];
+
+    const [rows, total, sums] = await Promise.all([
+      this.prisma.sale.findMany({
+        where,
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+        orderBy: [{ [field]: dir ?? 'desc' }, { id: 'asc' }],
+        include: LIST_INCLUDE,
+      }),
+      this.prisma.sale.count({ where }),
+      this.prisma.sale.groupBy({ by: ['currency'], where, _sum: { amountDue: true }, _count: { _all: true }, orderBy: { currency: 'asc' } }),
+    ]);
+
+    return {
+      data: rows,
+      total,
+      page,
+      pageSize,
+      totalsByCurrency: sums.map((s) => ({ currency: s.currency, count: s._count._all, amountDue: s._sum.amountDue })),
+    };
+  }
+
+  /** GET /sales/:id/history: creation, edits (with before/after), reassignment, status changes. */
+  async history(id: string, actor: SalesActor) {
+    const sale = await this.prisma.sale.findUnique({ where: { id }, select: { id: true, salesAgentId: true } });
+    if (!sale) throw new NotFoundException(`Sale with ID ${id} not found`);
+    this.assertCanAccess(sale, actor);
+
+    const logs = await this.prisma.auditLog.findMany({
+      where: { entityType: 'sales', entityId: id },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      take: HISTORY_LIMIT,
+      include: { user: { select: { id: true, name: true } } },
+    });
+    return {
+      data: logs.map((l) => ({
+        id: l.id,
+        action: l.action,
+        at: l.createdAt,
+        user: l.user,
+        changes: changedFields(l.before, l.after),
+        before: parseJson(l.before),
+        after: parseJson(l.after),
+      })),
+    };
+  }
+
+  // ───────────────────────── create ─────────────────────────
+
+  /** POST /sales: a direct sale (SAL-01), or the conversion of an inquiry when inquiryId is given (INQ-07). */
+  async create(dto: CreateSaleDto, actor: SalesActor) {
+    if (dto.inquiryId) {
+      const { inquiryId, ...rest } = dto;
+      const { sale } = await this.convertInquiry(inquiryId, rest as ConversionInput, actor);
+      return sale;
+    }
+
+    const segments = validateSegments(dto.segments!);
+    if (dto.passengers) validatePassengers(dto.passengers);
+    const totals = computeSaleTotals({ subtotal: dto.subtotal!, serviceFee: dto.serviceFee, discount: dto.discount, taxRate: dto.taxRate });
+    assertDiscountReason(totals.discount, dto.discountReason);
+    const saleDate = dto.saleDate?.slice(0, 10) ?? eatToday();
+    assertSaleDate(saleDate);
+
+    const id = await this.prisma.$transaction(async (tx) => {
+      const customer = await this.assertActiveCustomer(tx, dto.customerId!);
+      const salesAgentId = await this.resolveAgent(tx, dto.salesAgentId, actor);
+
+      const created = await tx.sale.create({
+        data: {
+          reference: await this.references.next('SAL', tx),
+          customerId: customer.id,
+          salesAgentId,
+          createdBy: actor.id,
+          saleDate: new Date(saleDate),
+          ticketStatus: TicketStatus.RESERVED,
+          pnr: dto.pnr ?? null,
+          ...totals,
+          discountReason: totals.discount.gt(0) ? dto.discountReason! : null,
+          currency: dto.currency ?? 'ETB',
+          notes: dto.notes || null,
+          segments: { create: segments },
+          passengers: { create: this.passengerRows(dto.passengers, customer) },
+        },
+        include: SNAPSHOT_INCLUDE,
+      });
+      await this.audit(tx, actor, 'sales', 'CREATE', created.id, null, { ...created, source: 'direct' });
+      return created.id;
+    });
+
+    return this.findOne(id, actor);
+  }
+
+  /** Initial passengers: as given, or the customer as the only (adult) passenger. */
+  private passengerRows(
+    passengers: SalePassengerDto[] | undefined,
+    customer: { id: string; fullName: string; passportNo: string | null },
+  ) {
+    if (!passengers?.length) {
+      return [{ fullName: customer.fullName, passengerType: 'adult', passportNo: customer.passportNo, customerId: customer.id }];
+    }
+    // The lead passenger is linked to the customer profile when the names match.
+    return passengers.map((p) => ({
+      fullName: p.fullName,
+      passengerType: p.passengerType,
+      passportNo: p.passportNo ?? null,
+      customerId: p.fullName.toLowerCase() === customer.fullName.toLowerCase() ? customer.id : null,
+    }));
+  }
+
+  /**
+   * INQ-07 conversion, one Prisma transaction:
+   *  1. validate the inquiry (exists, caller may work it, status RESPONSE_SENT per Table 3.2a)
+   *  2. verify it is not already converted
+   *  3. validate the customer (exists, active, matches)
+   *  4. validate the sale details (option of this inquiry, unexpired, currency, price, passengers, agent)
+   *  5. create the sale (price and segment from the option; totals computed here)
+   *  6. inquiry -> CONVERTED_TO_SALE        7. link: sales.inquiry_id (+ option marked selected)
+   *  8. record the activity on both the inquiry and the sale
+   * Duplicates, including concurrent ones, are stopped by the inquiry row lock (FOR UPDATE) and, as a
+   * last line, by UNIQUE(sales.inquiry_id) and the deferred converted-has-sale trigger.
+   * Any failure rolls back everything, including the reference number.
+   */
+  async convertInquiry(inquiryId: string, dto: ConversionInput, actor: SalesActor) {
+    if (!hasPermission(actor.role, 'SALES', 'CREATE') || !hasPermission(actor.role, 'INQUIRIES', 'UPDATE')) {
+      throw new ForbiddenException(`Forbidden: Role ${actor.role} cannot convert inquiries into sales`);
+    }
+    if (dto.subtotal !== undefined || dto.segments !== undefined) {
+      throw bad('PRICE_FROM_OPTION', 'When converting an inquiry, the price and travel details come from the chosen option');
+    }
+    if (dto.passengers) validatePassengers(dto.passengers);
+    const saleDate = dto.saleDate?.slice(0, 10) ?? eatToday();
+    assertSaleDate(saleDate);
+
+    let saleId: string;
+    try {
+      saleId = await this.prisma.$transaction(async (tx) => {
+        // 1. inquiry
+        await tx.$queryRaw`SELECT id FROM inquiries WHERE id = ${inquiryId}::uuid FOR UPDATE`;
+        const inquiry = await tx.inquiry.findUnique({ where: { id: inquiryId } });
+        if (!inquiry || (actor.role === UserRole.SALES_AGENT && inquiry.assignedTo && inquiry.assignedTo !== actor.id)) {
+          throw new NotFoundException({ code: 'INQUIRY_NOT_FOUND', message: `Inquiry with ID ${inquiryId} not found` });
+        }
+        if (actor.role === UserRole.SALES_AGENT && inquiry.assignedTo !== actor.id) {
+          throw new ForbiddenException({ code: 'NOT_ASSIGNED_TO_YOU', message: 'Assign this inquiry to yourself before converting it (INQ-03)' });
+        }
+
+        // 2. not already converted
+        const existing = await tx.sale.findUnique({ where: { inquiryId }, select: { id: true, reference: true } });
+        if (existing || inquiry.status === InquiryStatus.CONVERTED_TO_SALE) throw this.alreadyConverted(inquiry.reference, existing);
+        validateInquiryTransition(inquiry.status, InquiryStatus.CONVERTED_TO_SALE, actor.role);
+
+        // 3. customer
+        if (dto.customerId && dto.customerId !== inquiry.customerId) {
+          throw bad('CUSTOMER_MISMATCH', `Inquiry ${inquiry.reference} belongs to a different customer`);
+        }
+        const customer = await this.assertActiveCustomer(tx, inquiry.customerId);
+
+        // 4. sale details
+        const option = await tx.inquiryOption.findFirst({ where: { id: dto.optionId, inquiryId } });
+        if (!option) throw new NotFoundException({ code: 'OPTION_NOT_FOUND', message: 'Selected option not found in this inquiry' });
+        if (option.expiresAt && option.expiresAt.getTime() < Date.now()) {
+          throw new ConflictException({ code: 'OPTION_EXPIRED', message: 'The selected option has expired; record a new option (INQ-04)' });
+        }
+        if (dto.currency && dto.currency !== option.currency) {
+          throw bad('CURRENCY_MISMATCH', `The option is priced in ${option.currency}`);
+        }
+        const totals = computeSaleTotals({ subtotal: option.totalPrice, serviceFee: dto.serviceFee, discount: dto.discount, taxRate: dto.taxRate });
+        assertDiscountReason(totals.discount, dto.discountReason);
+        const salesAgentId = await this.resolveAgent(tx, dto.salesAgentId, actor, inquiry.assignedTo);
+
+        // 5. sale
+        const sale = await tx.sale.create({
+          data: {
+            reference: await this.references.next('SAL', tx),
+            customerId: customer.id,
+            inquiryId, // 7. the link
+            salesAgentId,
+            createdBy: actor.id,
+            saleDate: new Date(saleDate),
+            ticketStatus: TicketStatus.RESERVED,
+            pnr: dto.pnr ?? null,
+            ...totals,
+            discountReason: totals.discount.gt(0) ? dto.discountReason! : null,
+            currency: option.currency,
+            notes: dto.notes || null,
+            segments: {
+              create: {
+                sequence: 1,
+                airline: option.airline,
+                // sale_segments.flight_no holds one flight number; the option may list several.
+                flightNo: option.flightNumbers.split(/[,;/]/)[0].trim().slice(0, 20),
+                origin: inquiry.origin,
+                destination: inquiry.destination,
+                departAt: option.departAt,
+                arriveAt: option.arriveAt,
+                travelClass: option.travelClass,
+              },
+            },
+            passengers: { create: this.passengerRows(dto.passengers, customer) },
+          },
+          include: SNAPSHOT_INCLUDE,
+        });
+
+        // 6. inquiry status, 7. selected option
+        await tx.inquiryOption.updateMany({ where: { inquiryId, selected: true }, data: { selected: false } });
+        await tx.inquiryOption.update({ where: { id: option.id }, data: { selected: true } });
+        await tx.inquiry.update({ where: { id: inquiryId }, data: { status: InquiryStatus.CONVERTED_TO_SALE, nextFollowUpAt: null } });
+
+        // 8. activity
+        await this.audit(tx, actor, 'inquiries', 'STATUS_CHANGE', inquiryId, { status: inquiry.status }, { status: InquiryStatus.CONVERTED_TO_SALE });
+        await this.audit(tx, actor, 'inquiries', 'CONVERTED', inquiryId, null, { saleId: sale.id, saleReference: sale.reference, optionId: option.id });
+        await this.audit(tx, actor, 'sales', 'CREATE', sale.id, null, {
+          ...sale,
+          source: 'inquiry',
+          inquiryReference: inquiry.reference,
+          optionId: option.id,
+        });
+        return sale.id;
+      });
+    } catch (err) {
+      // A concurrent conversion that slipped past the lock still hits UNIQUE(sales.inquiry_id).
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        const existing = await this.prisma.sale.findUnique({ where: { inquiryId }, select: { id: true, reference: true } });
+        throw this.alreadyConverted(undefined, existing);
+      }
+      throw err;
+    }
+
+    return { sale: await this.findOne(saleId, actor) };
+  }
+
+  private alreadyConverted(reference: string | undefined, sale: { id: string; reference: string } | null) {
+    return new ConflictException({
+      code: 'ALREADY_CONVERTED',
+      message: `Inquiry ${reference ?? ''} has already been converted to sale ${sale?.reference ?? ''}`.replace(/\s+/g, ' ').trim(),
+      fields: sale ? { saleId: sale.id, saleReference: sale.reference } : undefined,
+    });
+  }
+
+  // ───────────────────────── update ─────────────────────────
+
+  /**
+   * PATCH /sales/:id. Notes always; PNR until issued; owner (Manager/Admin) until closed; price,
+   * currency, date and travel details only while Reserved / Payment Pending and without payments.
+   * Every change must carry the version it was based on.
+   */
+  async update(id: string, dto: UpdateSaleDto, actor: SalesActor) {
+    if (dto.segments) validateSegments(dto.segments);
+    if (dto.saleDate) assertSaleDate(dto.saleDate);
+    for (const k of ['subtotal', 'serviceFee', 'taxRate', 'currency', 'saleDate', 'salesAgentId', 'segments'] as const) {
+      if (dto[k] === null) throw bad('VALIDATION_ERROR', `${k} cannot be empty`);
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      const before = await this.lockSale(tx, id);
+      this.assertCanAccess(before, actor);
+      this.assertVersion(before, dto.version);
+
+      const data: Prisma.SaleUncheckedUpdateInput = {};
+      const status = before.ticketStatus;
+
+      // money, currency, date, travel details
+      const priceKeys = ['subtotal', 'serviceFee', 'discount', 'discountReason', 'taxRate', 'currency', 'saleDate', 'segments'] as const;
+      if (priceKeys.some((k) => dto[k] !== undefined)) {
+        if (!EDITABLE_SALE_STATUSES.includes(status)) {
+          throw new ConflictException({
+            code: 'SALE_LOCKED',
+            message: `Price, currency, date and travel details of a ${status} sale cannot change`,
+            fields: { status },
+          });
+        }
+        const payments = await tx.payment.count({ where: { saleId: id } });
+        if (payments > 0) {
+          throw new ConflictException({ code: 'SALE_HAS_PAYMENTS', message: 'Price and currency are locked once payments are recorded' });
+        }
+
+        const totals = computeSaleTotals({
+          subtotal: dto.subtotal ?? before.subtotal,
+          serviceFee: dto.serviceFee ?? before.serviceFee,
+          discount: dto.discount === undefined ? before.discount : dto.discount ?? 0,
+          taxRate: dto.taxRate ?? before.taxRate,
+        });
+        const discountReason = totals.discount.gt(0) ? (dto.discountReason ?? before.discountReason) : null;
+        assertDiscountReason(totals.discount, discountReason);
+
+        for (const [k, v] of Object.entries(totals) as [keyof typeof totals, Prisma.Decimal][]) {
+          if (!v.equals(before[k])) data[k] = v;
+        }
+        if (discountReason !== before.discountReason) data.discountReason = discountReason;
+        if (dto.currency && dto.currency !== before.currency) data.currency = dto.currency;
+        if (dto.saleDate && dto.saleDate.slice(0, 10) !== before.saleDate.toISOString().slice(0, 10)) {
+          data.saleDate = new Date(dto.saleDate.slice(0, 10));
+        }
+        if (dto.segments) {
+          const next = validateSegments(dto.segments);
+          const same = JSON.stringify(next) === JSON.stringify(before.segments);
+          if (!same) data.segments = { deleteMany: {}, create: next } as any;
+        }
+      }
+
+      if (dto.pnr !== undefined && (dto.pnr || null) !== before.pnr) {
+        if (PNR_LOCKED.includes(status)) {
+          throw new ConflictException({ code: 'SALE_LOCKED', message: `The PNR of a ${status} sale cannot change`, fields: { status } });
+        }
+        data.pnr = dto.pnr || null;
+      }
+
+      if (dto.notes !== undefined && (dto.notes || null) !== before.notes) data.notes = dto.notes || null;
+
+      if (dto.salesAgentId && dto.salesAgentId !== before.salesAgentId) {
+        if (actor.role !== UserRole.MANAGER && actor.role !== UserRole.ADMIN) {
+          throw new ForbiddenException({ code: 'REASSIGN_FORBIDDEN', message: 'Only a Manager or Administrator can reassign a sale' });
+        }
+        if (CLOSED_SALE_STATUSES.includes(status)) {
+          throw new ConflictException({ code: 'SALE_LOCKED', message: `A ${status} sale cannot be reassigned`, fields: { status } });
+        }
+        await this.assertSalesUser(tx, dto.salesAgentId);
+        data.salesAgentId = dto.salesAgentId;
+      }
+
+      const keys = Object.keys(data);
+      if (keys.length === 0) return; // nothing changed: no write, no version bump, no audit entry
+
+      data.version = { increment: 1 };
+      const after = await tx.sale.update({ where: { id }, data, include: SNAPSHOT_INCLUDE });
+      const action = keys.length === 1 && keys[0] === 'salesAgentId' ? 'REASSIGN' : 'UPDATE';
+      await this.audit(tx, actor, 'sales', action, id, before, after);
+    });
+
+    return this.findOne(id, actor);
+  }
+
+  // ───────────────────────── status (SAL-06) ─────────────────────────
+
+  async changeStatus(id: string, dto: ChangeSaleStatusDto, actor: SalesActor) {
+    await this.prisma.$transaction(async (tx) => {
+      const before = await this.lockSale(tx, id);
+      this.assertCanAccess(before, actor);
+      this.assertVersion(before, dto.version);
+      if (before.ticketStatus === dto.status) return; // no-op
+
+      const evidence = EVIDENCE_REQUIRED[dto.status];
+      if (evidence) throw bad(evidence.code, evidence.message);
+
+      const payments = await tx.payment.findMany({ where: { saleId: id }, select: { isRefund: true } });
+      validateTicketTransition(
+        before.ticketStatus,
+        dto.status,
+        payments.some((p) => !p.isRefund),
+        payments.some((p) => p.isRefund),
+        actor.role,
+      );
+
+      const data: Prisma.SaleUncheckedUpdateInput = { ticketStatus: dto.status, version: { increment: 1 } };
+      if (dto.status === TicketStatus.CANCELLED) {
+        if (!dto.reason) throw bad('CANCEL_REASON_REQUIRED', 'A cancellation needs a reason');
+        data.cancelledAt = new Date();
+        data.cancellationReason = dto.reason;
+      }
+
+      await tx.sale.update({ where: { id }, data });
+
+      // SAL-08: cancelling or refunding cancels the pending departure reminder
+      if (dto.status === TicketStatus.CANCELLED || dto.status === TicketStatus.REFUNDED) {
+        await tx.notification.updateMany({
+          where: { relatedType: 'sale', relatedId: id, type: 'PRE_DEPARTURE_REMINDER', status: 'QUEUED' },
+          data: { status: 'CANCELLED' },
+        });
+      }
+
+      await this.audit(
+        tx,
+        actor,
+        'sales',
+        'STATUS_CHANGE',
+        id,
+        { ticketStatus: before.ticketStatus },
+        { ticketStatus: dto.status, ...(dto.reason ? { reason: dto.reason } : {}) },
+      );
+    });
+
+    return this.findOne(id, actor);
+  }
+}

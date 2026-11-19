@@ -1,30 +1,26 @@
-import {
-  Controller,
-  Get,
-  Post,
-  Patch,
-  Param,
-  Body,
-  Query,
-  UseGuards,
-  ParseUUIDPipe,
-} from '@nestjs/common';
+import { Controller, Get, Post, Patch, Param, Body, Query, UseGuards, ParseUUIDPipe } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
-import { SalesService } from './sales.service';
-import {
-  CreateSaleDto,
-  RecordPaymentDto,
-  IssueTicketDto,
-  ChangeTicketStatusDto,
-} from './dto/sale.dto';
-import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
+import { SalesService, SalesActor } from './sales.service';
+import { CreateSaleDto, UpdateSaleDto, ChangeSaleStatusDto, SaleListQueryDto } from './dto/sale.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { TicketStatus } from '@prisma/client';
+import { SkipAutoAudit } from '../../common/decorators/skip-audit.decorator';
+import { AuditCtx, AuditContext } from '../../common/decorators/audit-context.decorator';
 
-@ApiTags('Sales & Payments')
+const actorOf = (user: { id: string; role: SalesActor['role'] }, audit?: AuditContext): SalesActor => ({
+  id: user.id,
+  role: user.role,
+  ipAddress: audit?.ipAddress ?? null,
+});
+
+/**
+ * Every mutating route writes its own audit entry in the same transaction as the change (that is
+ * the sale history), so the generic AuditInterceptor is skipped: it would copy whole response
+ * bodies, including passenger passport numbers, into audit_logs.
+ */
+@ApiTags('Sales')
 @Controller('sales')
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @ApiBearerAuth()
@@ -33,73 +29,56 @@ export class SalesController {
 
   @Get()
   @RequirePermission('SALES', 'READ')
-  @ApiOperation({ summary: 'List sales with derived payment status and filters (SAL-03, SAL-10)' })
-  findAll(
-    @Query() query: PaginationQueryDto,
-    @Query('ticketStatus') ticketStatus?: TicketStatus,
-    @Query('customerId') customerId?: string,
-    @CurrentUser() user?: any,
-  ) {
-    return this.salesService.findAll({ ...query, ticketStatus, customerId }, user);
+  @ApiOperation({ summary: 'List / search sales; filter by customer, agent, status, currency, date (SAL-10)' })
+  findAll(@Query() query: SaleListQueryDto, @CurrentUser() user: any) {
+    return this.salesService.findAll(query, actorOf(user));
   }
 
   @Post()
+  @SkipAutoAudit()
   @RequirePermission('SALES', 'CREATE')
-  @ApiOperation({ summary: 'Create a sale directly or from an inquiry (SAL-01)' })
-  create(
-    @Body() dto: CreateSaleDto,
-    @CurrentUser('id') userId: string,
-  ) {
-    return this.salesService.create(dto, userId);
+  @ApiOperation({ summary: 'Create a sale directly, or convert an inquiry when inquiryId is given (SAL-01, INQ-07)' })
+  create(@Body() dto: CreateSaleDto, @CurrentUser() user: any, @AuditCtx() audit: AuditContext) {
+    return this.salesService.create(dto, actorOf(user, audit));
   }
 
   @Get(':id')
   @RequirePermission('SALES', 'READ')
-  @ApiOperation({ summary: 'Get sale details with passengers, segments, and payments' })
-  findOne(@Param('id', ParseUUIDPipe) id: string) {
-    return this.salesService.findOne(id);
+  @ApiOperation({ summary: 'Sale details with customer, agent, segments, passengers, source inquiry' })
+  findOne(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: any) {
+    return this.salesService.findOne(id, actorOf(user));
   }
 
-  @Post(':id/payments')
-  @RequirePermission('PAYMENTS', 'CREATE')
-  @ApiOperation({ summary: 'Record payment or negative refund (SAL-03, SAL-04)' })
-  recordPayment(
-    @Param('id', ParseUUIDPipe) id: string,
-    @Body() dto: RecordPaymentDto,
-    @CurrentUser('id') userId: string,
-  ) {
-    return this.salesService.recordPayment(id, dto, userId);
-  }
-
-  @Post(':id/issue')
+  @Patch(':id')
+  @SkipAutoAudit()
   @RequirePermission('SALES', 'UPDATE')
-  @ApiOperation({ summary: 'Issue ticket with 13-digit ticket numbers and PNR (SAL-07)' })
-  issueTicket(
+  @ApiOperation({ summary: 'Update permitted sale information (price only before payment/issue)' })
+  update(
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() dto: IssueTicketDto,
-    @CurrentUser('id') userId: string,
+    @Body() dto: UpdateSaleDto,
+    @CurrentUser() user: any,
+    @AuditCtx() audit: AuditContext,
   ) {
-    return this.salesService.issueTicket(id, dto, userId);
+    return this.salesService.update(id, dto, actorOf(user, audit));
   }
 
-  @Post(':id/status')
+  @Patch(':id/status')
+  @SkipAutoAudit()
   @RequirePermission('SALES', 'UPDATE')
-  @ApiOperation({ summary: 'Change ticket status according to state machine (SAL-06)' })
+  @ApiOperation({ summary: 'Change ticket status according to Table 3.3a; cancel with a reason (SAL-06)' })
   changeStatus(
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() dto: ChangeTicketStatusDto,
+    @Body() dto: ChangeSaleStatusDto,
+    @CurrentUser() user: any,
+    @AuditCtx() audit: AuditContext,
   ) {
-    return this.salesService.changeStatus(id, dto);
+    return this.salesService.changeStatus(id, dto, actorOf(user, audit));
   }
 
-  @Patch(':id/segments/:segmentId')
-  @RequirePermission('SALES', 'UPDATE')
-  @ApiOperation({ summary: 'Change departure time and reschedule pending reminders (SAL-08)' })
-  updateDepartureTime(
-    @Param('id', ParseUUIDPipe) id: string,
-    @Param('segmentId', ParseUUIDPipe) segmentId: string,
-    @Body('departAt') departAt: string,
-  ) {
-    return this.salesService.updateDepartureTime(id, segmentId, departAt);
+  @Get(':id/history')
+  @RequirePermission('SALES', 'READ')
+  @ApiOperation({ summary: 'Sale history: creation, edits with before/after, reassignment, status changes' })
+  history(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: any) {
+    return this.salesService.history(id, actorOf(user));
   }
 }

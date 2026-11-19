@@ -99,7 +99,7 @@ d('database foundation (real PostgreSQL)', () => {
     return `INSERT INTO inquiries (id, reference, customer_id, trip_type, origin, destination, travel_date, return_date, adults, children, infants, channel, updated_at)
       VALUES ('00000000-0000-4000-8000-000000000011','INQ-T-1','00000000-0000-4000-8000-000000000001',${v.trip_type},${v.origin},${v.destination},${v.travel_date},${v.return_date},${v.adults},${v.children},${v.infants},'phone', now())`;
   };
-  const SALE = `INSERT INTO sales (id, reference, customer_id, amount_due, updated_at) VALUES ('00000000-0000-4000-8000-000000000021','SAL-T-1','00000000-0000-4000-8000-000000000001',100, now())`;
+  const SALE = `INSERT INTO sales (id, reference, customer_id, subtotal, amount_due, updated_at) VALUES ('00000000-0000-4000-8000-000000000021','SAL-T-1','00000000-0000-4000-8000-000000000001',100,100, now())`;
   const segment = (over: Record<string, string> = {}) => {
     const v = { origin: "'ADD'", destination: "'DXB'", depart: "'2030-01-10 08:00+00'", arrive: "'2030-01-10 12:00+00'", seq: '1', ...over };
     return `INSERT INTO sale_segments (id, sale_id, sequence, airline, flight_no, origin, destination, depart_at, arrive_at, class, updated_at)
@@ -136,7 +136,7 @@ d('database foundation (real PostgreSQL)', () => {
     ['segment with a bad IATA code', 'chk_sale_segments_iata', [CUSTOMER, SALE, segment({ origin: "'A1D'" })], ''],
     ['segment sequence 0', 'chk_sale_segments_sequence', [CUSTOMER, SALE, segment({ seq: '0' })], ''],
     ['sale with negative amount due', 'chk_sales_money', [CUSTOMER, SALE.replace(',100,', ',-1,')], ''],
-    ['sale with a lowercase currency', 'chk_sales_currency', [CUSTOMER, SALE.replace('amount_due, updated_at', "amount_due, currency, updated_at").replace(',100, now()', ",100,'etb', now()")], ''],
+    ['sale with a lowercase currency', 'chk_sales_currency', [CUSTOMER, SALE.replace('amount_due, updated_at', "amount_due, currency, updated_at").replace(',100,100, now()', ",100,100,'etb', now()")], ''],
     ['passenger ticket number of 12 digits', 'chk_passengers_ticket_number', [CUSTOMER, SALE, passenger("'adult'", "'123456789012'")], ''],
     ['passenger ticket number with letters', 'chk_passengers_ticket_number', [CUSTOMER, SALE, passenger("'adult'", "'12345678901ab'")], ''],
     ['passenger of type "senior"', 'chk_passengers_type', [CUSTOMER, SALE, passenger("'senior'")], ''],

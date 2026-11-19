@@ -9,7 +9,11 @@ import { InquiryStatus, Prisma, TripType, UserRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ReferenceService } from '../../common/references/reference.service';
 import { hasPermission } from '../../common/constants/permissions.matrix';
+import { SalesService } from '../sales/sales.service';
 import { changedFields } from '../customers/customers.service';
+import { SALES_ROLES } from '../../common/constants/sales-roles';
+import { auditTime } from '../../common/utils/audit-time';
+import { eatToday } from '../../common/utils/eat-date';
 import {
   CreateInquiryDto,
   UpdateInquiryDto,
@@ -40,7 +44,7 @@ type Tx = Prisma.TransactionClient;
 type InquiryRow = Prisma.InquiryGetPayload<{}>;
 
 /** INQ-03: inquiries are worked by sales staff. */
-export const ASSIGNABLE_ROLES: readonly UserRole[] = [UserRole.SALES_AGENT, UserRole.MANAGER];
+export const ASSIGNABLE_ROLES = SALES_ROLES;
 
 /** INQ-08 default threshold: no response within 2 hours. */
 export const OVERDUE_AFTER_MS = 2 * 60 * 60 * 1000;
@@ -79,25 +83,13 @@ const LIST_INCLUDE = {
   _count: { select: { options: true } },
 } satisfies Prisma.InquiryInclude;
 
-/** Calendar "today" in East Africa Time (SRS 5.1), as YYYY-MM-DD. */
-export function eatToday(now = new Date()): string {
-  return now.toLocaleDateString('en-CA', { timeZone: 'Africa/Addis_Ababa' });
-}
+export { eatToday };
 
 const dateOnly = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
 
 const bad = (code: string, message: string, fields?: Record<string, unknown>) =>
   new BadRequestException({ code, message, ...(fields ? { fields } : {}) });
 
-/**
- * Audit entries written in one transaction would all get the same DB timestamp, which makes the
- * history order random. Stamping them in the app with a strictly increasing time keeps the order.
- */
-let lastAuditMs = 0;
-function auditTime(): Date {
-  lastAuditMs = Math.max(Date.now(), lastAuditMs + 1);
-  return new Date(lastAuditMs);
-}
 
 /** INQ-01 rules that involve more than one field. Pure, so PATCH can check the merged result. */
 export function validateTrip(t: {
@@ -153,6 +145,7 @@ export class InquiriesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly references: ReferenceService,
+    private readonly sales: SalesService,
   ) {}
 
   // ───────────────────────── access rules ─────────────────────────
@@ -692,115 +685,12 @@ export class InquiriesService {
   }
 
   /**
-   * INQ-07: convert an inquiry into a sale from a chosen option (pre-fills SAL-01).
-   * One transaction: the sale (RESERVED, one segment, the customer as lead passenger), the selected
-   * option, the inquiry status and both audit entries. Duplicate conversion is refused by the row lock
-   * + status check, and in the database by the UNIQUE sales.inquiry_id and the converted-has-sale trigger.
+   * INQ-07: convert an inquiry into a sale from a chosen option. The workflow lives in
+   * SalesService.convertInquiry (one transaction, one code path, shared with POST /sales {inquiryId}).
    */
   async convertToSale(id: string, dto: ConvertInquiryToSaleDto, actor: InquiryActor) {
-    if (!hasPermission(actor.role, 'SALES', 'CREATE')) {
-      throw new ForbiddenException(`Forbidden: Role ${actor.role} lacks CREATE on SALES`);
-    }
-
-    let sale;
-    try {
-      sale = await this.prisma.$transaction(async (tx) => {
-        const inquiry = await this.lockInquiry(tx, id);
-        this.assertCanWork(inquiry, actor);
-
-        const existing = await tx.sale.findUnique({ where: { inquiryId: id }, select: { id: true, reference: true } });
-        if (existing || inquiry.status === InquiryStatus.CONVERTED_TO_SALE) throw this.alreadyConverted(inquiry.reference, existing);
-
-        validateInquiryTransition(inquiry.status, InquiryStatus.CONVERTED_TO_SALE, actor.role);
-        const customer = await this.assertActiveCustomer(tx, inquiry.customerId);
-
-        const option = await tx.inquiryOption.findFirst({ where: { id: dto.optionId, inquiryId: id } });
-        if (!option) throw new NotFoundException('Selected option not found in this inquiry');
-        if (option.expiresAt && option.expiresAt.getTime() < Date.now()) {
-          throw new ConflictException({ code: 'OPTION_EXPIRED', message: 'The selected option has expired; record a new option (INQ-04)' });
-        }
-
-        const created = await tx.sale.create({
-          data: {
-            reference: await this.references.next('SAL', tx),
-            customerId: inquiry.customerId,
-            inquiryId: id,
-            amountDue: option.totalPrice,
-            serviceFee: dto.serviceFee ?? 0,
-            currency: option.currency,
-            ticketStatus: 'RESERVED',
-            salesAgentId: inquiry.assignedTo ?? actor.id,
-            createdBy: actor.id,
-            segments: {
-              create: {
-                sequence: 1,
-                airline: option.airline,
-                // sale_segments.flight_no holds one flight number; the option may list several.
-                flightNo: option.flightNumbers.split(/[,;/]/)[0].trim().slice(0, 20),
-                origin: inquiry.origin,
-                destination: inquiry.destination,
-                departAt: option.departAt,
-                arriveAt: option.arriveAt,
-                travelClass: option.travelClass,
-              },
-            },
-            passengers: {
-              create: {
-                fullName: customer.fullName,
-                passengerType: 'adult',
-                passportNo: customer.passportNo,
-                customerId: customer.id,
-              },
-            },
-          },
-          select: {
-            id: true,
-            reference: true,
-            ticketStatus: true,
-            amountDue: true,
-            serviceFee: true,
-            currency: true,
-            salesAgentId: true,
-            inquiryId: true,
-            createdAt: true,
-            segments: true,
-          },
-        });
-
-        await tx.inquiryOption.updateMany({ where: { inquiryId: id, selected: true }, data: { selected: false } });
-        await tx.inquiryOption.update({ where: { id: option.id }, data: { selected: true } });
-        await tx.inquiry.update({
-          where: { id },
-          data: { status: InquiryStatus.CONVERTED_TO_SALE, nextFollowUpAt: null },
-        });
-
-        await this.auditStatus(tx, actor, id, inquiry.status, InquiryStatus.CONVERTED_TO_SALE);
-        await this.audit(tx, actor, 'CONVERTED', id, null, {
-          saleId: created.id,
-          saleReference: created.reference,
-          optionId: option.id,
-        });
-        await this.audit(tx, actor, 'CREATE', created.id, null, { ...created, source: 'inquiry', inquiryReference: inquiry.reference }, 'sales');
-        return created;
-      });
-    } catch (err) {
-      // A concurrent conversion that slipped past the lock still hits UNIQUE(sales.inquiry_id).
-      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
-        const existing = await this.prisma.sale.findUnique({ where: { inquiryId: id }, select: { id: true, reference: true } });
-        throw this.alreadyConverted(undefined, existing);
-      }
-      throw err;
-    }
-
+    const { sale } = await this.sales.convertInquiry(id, dto, actor);
     return { message: 'Inquiry converted to sale successfully (INQ-07)', sale, inquiry: await this.findOne(id, actor) };
-  }
-
-  private alreadyConverted(reference: string | undefined, sale: { id: string; reference: string } | null) {
-    return new ConflictException({
-      code: 'ALREADY_CONVERTED',
-      message: `Inquiry ${reference ?? ''} has already been converted to sale ${sale?.reference ?? ''}`.replace(/\s+/g, ' ').trim(),
-      fields: sale ? { saleId: sale.id, saleReference: sale.reference } : undefined,
-    });
   }
 
   // ───────────────────────── options text and Telegram (INQ-05, INQ-09) ─────────────────────────

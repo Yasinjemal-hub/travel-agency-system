@@ -34,9 +34,11 @@ Step 6 (CUS-06 deactivation + final QA of CUS-01..06) complete. CUS-07 (merge) N
 - Phase 3 Task 3.1 (database foundation): migration 20261119090000_database_foundation applied to dev. reference_counters + next_reference(prefix) (atomic, per-year, gap-free on rollback); 20 FK/lookup indexes; 5 new FKs incl. customers.created_by -> users; payments->sales ON DELETE RESTRICT; 20 CHECK constraints (money, IATA, 13-digit tickets, refund sign, status values); ReferenceService. Verified from an empty DB, on the 50k bench DB and dev; schema == migrations (no drift). 32 DB-level tests (opt-in via BENCH_DATABASE_URL).
 - Customer Management task: added PATCH /customers/:id/status and GET /customers/:id/history (alias of /timeline); string "false" no longer coerced to true for isActive; real-JWT auth tests (customers.auth.spec.ts).
 - Independent review of Customer Management: fixed DTO crashes/gaps (array phone -> 500, blank/over-length names, impossible dates, future DOB), 409 no longer leaks the existing customer's PII, update/create/status share one response + audit-snapshot shape, no-op updates write nothing, link-code/unlink audited as their own actions (history no longer shows bogus 'Profile created'/'Customer deleted'), 128-bit link codes with one live code per customer, phone normalisation hardened. 228 tests + 59 real-DB tests pass.
+- Inquiry Management (Task 2, INQ-01..INQ-09): migration 20261119150000_inquiry_management (inquiries.budget/budget_currency/next_follow_up_at, inquiry_notes table, CHECKs, deferred trigger: CONVERTED_TO_SALE requires a sale) applied to bench + dev, no drift. SRS Table 3.2a statuses kept (user decision; task's CONTACTED/FOLLOW_UP/QUOTED/LOST list not used). Endpoints POST/GET/GET:id/PATCH :id, PATCH :id/assign, PATCH :id/status, POST :id/options, POST :id/notes, GET :id/history, POST :id/convert (+ existing preview/send-options). Every change locks the row and writes its audit entry (= history) in the same transaction; reference numbers via ReferenceService. InquiriesModule registered in AppModule. 78 unit + 82 real-DB HTTP tests (inquiries.e2e.spec.ts, opt-in BENCH_DATABASE_URL).
 
 ## Important decisions
 - Customer deactivation uses PATCH {isActive} (SRS has no explicit call, per architecture open item)
+- Inquiries keep SRS Table 3.2a statuses; follow-ups are a next_follow_up_at field, not a status. Assignable roles: SALES_AGENT, MANAGER. Sales agents read own + unassigned, work only their own (self-assign first). Internal notes visible to INQUIRIES:UPDATE roles only; note text never enters audit_logs.
 Record approved architecture and database decisions here.
 
 ## Known issues
@@ -54,4 +56,4 @@ Record approved architecture and database decisions here.
 - Edit form cannot clear dates (backend ignores empty dates on PATCH).
 
 ## Next task
-Awaiting approval for CUS-07 (merge) or the next module.
+Awaiting approval for Sales Management (SAL). Inquiry conversion already creates a RESERVED sale (one segment, customer as lead passenger); SalesService still uses count()+1 references and is not registered in AppModule.

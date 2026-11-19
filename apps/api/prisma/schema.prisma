@@ -284,10 +284,23 @@ model Sale {
   inquiryId    String?      @unique @map("inquiry_id") @db.Uuid
   pnr          String?      @db.VarChar(20)
   ticketStatus TicketStatus @default(RESERVED) @map("ticket_status")
-  amountDue    Decimal      @map("amount_due") @db.Decimal(12, 2)
-  serviceFee   Decimal      @default(0) @map("service_fee") @db.Decimal(12, 2)
+  saleDate     DateTime     @default(now()) @map("sale_date") @db.Date
+  // Money (SAL-01, SAL-10). Always computed by the server; a CHECK enforces
+  // amount_due = subtotal + service_fee - discount + tax_amount.
+  subtotal       Decimal    @db.Decimal(12, 2) // ticket price (fares for all passengers)
+  serviceFee     Decimal    @default(0) @map("service_fee") @db.Decimal(12, 2)
+  discount       Decimal    @default(0) @db.Decimal(12, 2)
+  discountReason String?    @map("discount_reason") @db.VarChar(500)
+  taxRate        Decimal    @default(0) @map("tax_rate") @db.Decimal(5, 2) // percent
+  taxAmount      Decimal    @default(0) @map("tax_amount") @db.Decimal(12, 2)
+  amountDue      Decimal    @map("amount_due") @db.Decimal(12, 2) // total amount due
   currency     String       @default("ETB") @db.VarChar(3)
+  notes        String?      @db.Text
   issuedAt     DateTime?    @map("issued_at") @db.Timestamptz
+  cancelledAt        DateTime? @map("cancelled_at") @db.Timestamptz
+  cancellationReason String?   @map("cancellation_reason") @db.VarChar(500)
+  // Optimistic concurrency: every change must name the version it was based on.
+  version      Int          @default(1)
   salesAgentId String?      @map("sales_agent_id") @db.Uuid
   createdBy    String?      @map("created_by") @db.Uuid
   createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz
@@ -305,6 +318,7 @@ model Sale {
 
   @@index([customerId], map: "idx_sales_customer_id")
   @@index([salesAgentId, createdAt], map: "idx_sales_agent_created")
+  @@index([ticketStatus, createdAt], map: "idx_sales_status_created")
   @@map("sales")
 }
 
