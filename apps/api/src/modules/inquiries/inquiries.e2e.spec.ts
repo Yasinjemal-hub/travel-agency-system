@@ -734,8 +734,11 @@ d('Inquiry Management API (real PostgreSQL)', () => {
       expect(sale.reference).toMatch(/^SAL-\d{4}-\d{5}$/);
       expect(sale).toMatchObject({
         inquiryId: inq.id,
-        amountDue: opt.totalPrice,
+        subtotal: opt.totalPrice,
         serviceFee: '500',
+        discount: '0',
+        taxAmount: '0',
+        amountDue: String(Number(opt.totalPrice) + 500),
         currency: 'ETB',
         ticketStatus: 'RESERVED',
         salesAgentId: users.agentA.id,

@@ -135,7 +135,7 @@ d('database foundation (real PostgreSQL)', () => {
     ['segment arriving before it departs', 'chk_sale_segments_times', [CUSTOMER, SALE, segment({ arrive: "'2030-01-10 07:00+00'" })], ''],
     ['segment with a bad IATA code', 'chk_sale_segments_iata', [CUSTOMER, SALE, segment({ origin: "'A1D'" })], ''],
     ['segment sequence 0', 'chk_sale_segments_sequence', [CUSTOMER, SALE, segment({ seq: '0' })], ''],
-    ['sale with negative amount due', 'chk_sales_money', [CUSTOMER, SALE.replace(',100,', ',-1,')], ''],
+    ['sale with negative amount due', 'chk_sales_money', [CUSTOMER, SALE.replace(',100,100,', ',100,-1,')], ''],
     ['sale with a lowercase currency', 'chk_sales_currency', [CUSTOMER, SALE.replace('amount_due, updated_at', "amount_due, currency, updated_at").replace(',100,100, now()', ",100,100,'etb', now()")], ''],
     ['passenger ticket number of 12 digits', 'chk_passengers_ticket_number', [CUSTOMER, SALE, passenger("'adult'", "'123456789012'")], ''],
     ['passenger ticket number with letters', 'chk_passengers_ticket_number', [CUSTOMER, SALE, passenger("'adult'", "'12345678901ab'")], ''],

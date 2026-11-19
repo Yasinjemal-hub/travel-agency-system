@@ -54,7 +54,7 @@ d('customer search on 50,000 rows (real Postgres)', () => {
     // A third have a sale; departures spread from -100 to +99 days around now.
     await prisma.$executeRawUnsafe(`
       INSERT INTO sales (id, reference, customer_id, subtotal, amount_due, updated_at)
-      SELECT gen_random_uuid(), 'BENCH-' || n, id, 100, now()
+      SELECT gen_random_uuid(), 'BENCH-' || n, id, 100, 100, now()
       FROM (SELECT row_number() OVER () n, id FROM customers) c WHERE c.n % 3 = 0`);
     await prisma.$executeRawUnsafe(`
       INSERT INTO sale_segments (id, sale_id, sequence, airline, flight_no, origin, destination, depart_at, arrive_at, class, updated_at)
