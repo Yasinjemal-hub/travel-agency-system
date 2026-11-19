@@ -1,0 +1,53 @@
+/**
+ * SRS 5.1 UI rules: dates as DD/MM/YYYY, times 24-hour in East Africa Time (UTC+3, Africa/Addis_Ababa).
+ * Timestamps are stored in UTC; calendar dates (date of birth, passport expiry) have no time zone.
+ */
+const EAT = 'Africa/Addis_Ababa';
+
+function parts(d: Date, opts: Intl.DateTimeFormatOptions): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const p of new Intl.DateTimeFormat('en-GB', { hourCycle: 'h23', ...opts }).formatToParts(d)) out[p.type] = p.value;
+  return out;
+}
+
+const valid = (v: string | Date | null | undefined): Date | null => {
+  if (!v) return null;
+  const d = v instanceof Date ? v : new Date(v);
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+
+/** Timestamp → "18/11/2026" (EAT calendar day). */
+export function formatDate(v: string | Date | null | undefined): string {
+  const d = valid(v);
+  if (!d) return '—';
+  const p = parts(d, { timeZone: EAT, day: '2-digit', month: '2-digit', year: 'numeric' });
+  return `${p.day}/${p.month}/${p.year}`;
+}
+
+/** Timestamp → "18/11/2026 22:31" (24-hour, EAT). */
+export function formatDateTime(v: string | Date | null | undefined): string {
+  const d = valid(v);
+  if (!d) return '—';
+  const p = parts(d, { timeZone: EAT, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return `${p.day}/${p.month}/${p.year} ${p.hour}:${p.minute}`;
+}
+
+/** Calendar date with no time zone (stored as a DATE) → "15/05/1990". Not shifted by the viewer's zone. */
+export function formatCalendarDate(v: string | null | undefined): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v ?? '');
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : '—';
+}
+
+/** Input format for date pickers (the value kept in forms/URLs stays YYYY-MM-DD). */
+export const DATE_PICKER_FORMAT = 'DD/MM/YYYY';
+
+/**
+ * A picked EAT calendar day → the UTC instant range the API should filter on.
+ * "from" is 00:00 EAT; "to" is the last millisecond of that EAT day.
+ */
+export function eatDayStart(day: string): string {
+  return `${day}T00:00:00.000+03:00`;
+}
+export function eatDayEnd(day: string): string {
+  return `${day}T23:59:59.999+03:00`;
+}

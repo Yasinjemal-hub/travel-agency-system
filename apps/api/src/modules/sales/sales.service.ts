@@ -197,7 +197,7 @@ export class SalesService {
         data: {
           type: 'THANK_YOU',
           customerId: updatedSale.customerId,
-          chatId: activeChat.chatId,
+          chatId: activeChat.chatId!,
           body: thankYouBody,
           status: 'QUEUED',
           relatedType: 'sale',
@@ -223,7 +223,7 @@ export class SalesService {
             data: {
               type: 'PRE_DEPARTURE_REMINDER',
               customerId: updatedSale.customerId,
-              chatId: activeChat.chatId,
+              chatId: activeChat.chatId!,
               body: reminderBody,
               status: 'QUEUED',
               scheduledFor: reminderTime,
@@ -273,7 +273,7 @@ export class SalesService {
           data: {
             type: 'PRE_DEPARTURE_REMINDER',
             customerId: sale.customerId,
-            chatId: activeChat.chatId,
+            chatId: activeChat.chatId!,
             body: `Updated Reminder for ${sale.customer.fullName}: Your departure is rescheduled to ${newDate.toISOString()}. PNR: ${sale.pnr}`,
             status: 'QUEUED',
             scheduledFor: reminderTime,

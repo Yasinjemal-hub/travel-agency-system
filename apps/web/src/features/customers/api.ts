@@ -1,0 +1,103 @@
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiFetch } from '../../lib/api';
+import { toApiParams } from './listParams';
+import type {
+  CreateCustomerPayload,
+  Customer,
+  CustomerDetail,
+  CustomerList,
+  CustomerListParams,
+  DeleteCustomerResult,
+  HistoryPage,
+  TelegramMessage,
+  TimelineItem,
+  TravelHistory,
+  UpdateCustomerPayload,
+} from './types';
+
+export const customerKeys = {
+  all: ['customers'] as const,
+  list: (p: CustomerListParams) => ['customers', 'list', p] as const,
+  detail: (id: string) => ['customers', 'detail', id] as const,
+};
+
+export const useCustomers = (params: CustomerListParams) =>
+  useQuery({
+    queryKey: customerKeys.list(params),
+    queryFn: ({ signal }) =>
+      apiFetch<CustomerList>('/customers', { query: toApiParams(params) as Record<string, string | number | undefined>, signal }),
+    placeholderData: keepPreviousData, // keep the old page visible while the next one loads
+  });
+
+export const useCustomer = (id: string | undefined) =>
+  useQuery({
+    queryKey: customerKeys.detail(id ?? ''),
+    queryFn: ({ signal }) => apiFetch<CustomerDetail>(`/customers/${id}`, { signal }),
+    enabled: !!id,
+    retry: (count, err) => (err as { status?: number }).status !== 404 && count < 2,
+  });
+
+export const useCreateCustomer = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: CreateCustomerPayload) => apiFetch<Customer>('/customers', { method: 'POST', body }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: customerKeys.all }),
+  });
+};
+
+export const useUpdateCustomer = (id: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: UpdateCustomerPayload) => apiFetch<Customer>(`/customers/${id}`, { method: 'PATCH', body }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: customerKeys.all }),
+  });
+};
+
+// ─── Profile tabs (loaded lazily, only when the tab is opened) ───
+
+export const useTravelHistory = (id: string | undefined, enabled = true) =>
+  useQuery({
+    queryKey: [...customerKeys.detail(id ?? ''), 'travel'] as const,
+    queryFn: ({ signal }) => apiFetch<TravelHistory>(`/customers/${id}/travel-history`, { signal }),
+    enabled: !!id && enabled,
+  });
+
+/** Cursor-paged feed: each page asks for items older than the previous page's last item. */
+function useHistoryFeed<T>(id: string | undefined, path: 'timeline' | 'telegram-messages', enabled: boolean) {
+  return useInfiniteQuery({
+    queryKey: [...customerKeys.detail(id ?? ''), path] as const,
+    queryFn: ({ pageParam, signal }) =>
+      apiFetch<HistoryPage<T>>(`/customers/${id}/${path}`, {
+        query: { limit: 25, before: pageParam },
+        signal,
+      }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.nextBefore ?? undefined,
+    enabled: !!id && enabled,
+  });
+}
+
+export const useTimeline = (id: string | undefined, enabled = true) => useHistoryFeed<TimelineItem>(id, 'timeline', enabled);
+export const useTelegramMessages = (id: string | undefined, enabled = true) =>
+  useHistoryFeed<TelegramMessage>(id, 'telegram-messages', enabled);
+
+// ─── Lifecycle (CUS-06 deactivate / reactivate / permanent delete) ───
+
+/** Deactivate (soft delete) or reactivate. Needs UPDATE; history is kept. */
+export const useSetCustomerActive = (id: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (isActive: boolean) =>
+      apiFetch<Customer>(`/customers/${id}`, { method: 'PATCH', body: { isActive } satisfies UpdateCustomerPayload }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: customerKeys.all }),
+  });
+};
+
+/** Permanent delete. Needs DELETE (administrator only). */
+export const useDeleteCustomer = (id: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiFetch<DeleteCustomerResult>(`/customers/${id}`, { method: 'DELETE' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: customerKeys.all }),
+  });
+};

@@ -1,0 +1,32 @@
+import { describe, expect, it } from 'vitest';
+import { eatDayEnd, eatDayStart, formatCalendarDate, formatDate, formatDateTime } from './format';
+
+describe('SRS date/time formatting (DD/MM/YYYY, 24h, EAT)', () => {
+  it('converts UTC timestamps to East Africa Time (UTC+3)', () => {
+    expect(formatDateTime('2026-11-18T19:31:00.000Z')).toBe('18/11/2026 22:31');
+    // 22:30 UTC is already the next day in Addis Ababa
+    expect(formatDate('2026-12-31T22:30:00.000Z')).toBe('01/01/2027');
+    expect(formatDateTime('2026-01-01T21:00:00.000Z')).toBe('02/01/2026 00:00');
+  });
+
+  it('uses 24-hour time', () => {
+    expect(formatDateTime('2026-06-01T12:05:00.000Z')).toBe('01/06/2026 15:05');
+    expect(formatDateTime('2026-06-01T00:00:00.000Z')).toBe('01/06/2026 03:00');
+  });
+
+  it('does not shift calendar dates by time zone', () => {
+    expect(formatCalendarDate('1990-05-15T00:00:00.000Z')).toBe('15/05/1990');
+    expect(formatCalendarDate('1990-05-15')).toBe('15/05/1990');
+  });
+
+  it('degrades to a dash for missing or invalid values', () => {
+    for (const v of [null, undefined, '', 'not a date']) expect(formatDate(v as any)).toBe('—');
+    expect(formatDateTime(null)).toBe('—');
+    expect(formatCalendarDate(null)).toBe('—');
+  });
+
+  it('turns a picked EAT day into an inclusive UTC range', () => {
+    expect(new Date(eatDayStart('2026-01-01')).toISOString()).toBe('2025-12-31T21:00:00.000Z');
+    expect(new Date(eatDayEnd('2026-01-31')).toISOString()).toBe('2026-01-31T20:59:59.999Z');
+  });
+});

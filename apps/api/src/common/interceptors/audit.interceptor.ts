@@ -10,6 +10,20 @@ import { tap } from 'rxjs/operators';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SKIP_AUDIT_KEY } from '../decorators/skip-audit.decorator';
 
+// deeplink: the Telegram deep link embeds the one-time link code in its URL.
+const SENSITIVE_KEY = /token|password|secret|hash|linkcode|deeplink/i;
+
+/** Deep copy with the value of every secret-looking key replaced, so tokens/passwords never reach audit_logs. */
+export function redactSecrets(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(redactSecrets);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, SENSITIVE_KEY.test(k) ? '[REDACTED]' : redactSecrets(v)]),
+    );
+  }
+  return value;
+}
+
 @Injectable()
 export class AuditInterceptor implements NestInterceptor {
   constructor(
@@ -46,7 +60,7 @@ export class AuditInterceptor implements NestInterceptor {
               entityType: entityType,
               entityId: entityId,
               before: null, // Specific before-states can be set by services
-              after: responseBody ? JSON.stringify(responseBody).slice(0, 4000) : null,
+              after: responseBody ? JSON.stringify(redactSecrets(responseBody)).slice(0, 4000) : null,
               ipAddress: ip || request.socket?.remoteAddress || null,
             },
           });

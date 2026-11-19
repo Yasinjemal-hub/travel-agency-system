@@ -301,7 +301,7 @@ export class InquiriesService {
       renderedText: rendered,
       canSendViaTelegram,
       customerName: inquiry.customer.fullName,
-      recipientChatId: activeChat ? activeChat.chatId.toString() : null,
+      recipientChatId: activeChat ? activeChat.chatId!.toString() : null,
       message: canSendViaTelegram
         ? 'Customer is linked to Telegram. Ready to send.'
         : 'Customer has no linked Telegram chat. You can copy the text to send via other channels (INQ-09).',

@@ -1,6 +1,7 @@
 import {
   Injectable,
   ConflictException,
+  ForbiddenException,
   NotFoundException,
   BadRequestException,
 } from '@nestjs/common';
@@ -12,7 +13,12 @@ import {
   MergeCustomersDto,
   CustomerFilterDto,
   normalizePhone,
+  CUSTOMER_SORT_FIELDS,
+  CUSTOMER_SORT_PATTERN,
+  CustomerSortField,
+  HistoryQueryDto,
 } from './dto/customer.dto';
+import { hasPermission } from '../../common/constants/permissions.matrix';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 import { Prisma, UserRole } from '@prisma/client';
 import { v4 as uuidv4 } from 'uuid';
@@ -21,13 +27,48 @@ const TELEGRAM_SUMMARY = {
   select: { chatId: true, username: true, status: true, linkedAt: true },
 } as const;
 
+/** Deep OFFSET pagination gets slow and can overflow int4; cap it. */
+const MAX_OFFSET = 1_000_000;
+
+const SORT_COLUMNS: Record<CustomerSortField, string> = {
+  createdAt: 'c.created_at',
+  updatedAt: 'c.updated_at',
+  fullName: 'c.full_name',
+  email: 'c.email',
+  phone: 'c.phone',
+};
+
+/** Escape LIKE wildcards so user input is matched literally. */
+const escapeLike = (v: string) => v.replace(/[\\%_]/g, '\\$&');
+
+const bigintReplacer = (_k: string, v: unknown) => (typeof v === 'bigint' ? v.toString() : v);
+
 /** chatId is a BigInt, which JSON.stringify cannot serialize. */
-function serializeChats<T extends { telegramChats?: Array<{ chatId: bigint }> }>(c: T) {
+function serializeChats<T extends { telegramChats?: Array<{ chatId: bigint | null }> }>(c: T) {
   if (!c.telegramChats) return c;
   return {
     ...c,
-    telegramChats: c.telegramChats.map((t) => ({ ...t, chatId: t.chatId.toString() })),
+    telegramChats: c.telegramChats.map((t) => ({ ...t, chatId: t.chatId?.toString() ?? null })),
   };
+}
+
+/** Names of the top-level fields that differ between two audit JSON snapshots. */
+export function changedFields(before: string | null, after: string | null): string[] {
+  try {
+    const b = before ? JSON.parse(before) : {};
+    const a = after ? JSON.parse(after) : {};
+    const skip = new Set(['updatedAt', 'createdAt']);
+    return [...new Set([...Object.keys(b), ...Object.keys(a)])]
+      .filter((k) => !skip.has(k) && JSON.stringify(b[k]) !== JSON.stringify(a[k]))
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+/** Notification.chatId / telegramMessageId are BigInt columns too. */
+function serializeNotification<T extends { chatId: bigint | null; telegramMessageId: bigint | null }>(n: T) {
+  return { ...n, chatId: n.chatId?.toString() ?? null, telegramMessageId: n.telegramMessageId?.toString() ?? null };
 }
 
 @Injectable()
@@ -56,8 +97,8 @@ export class CustomersService {
         action,
         entityType: 'customers',
         entityId,
-        before: before ? JSON.stringify(before) : null,
-        after: after ? JSON.stringify(after) : null,
+        before: before ? JSON.stringify(before, bigintReplacer) : null,
+        after: after ? JSON.stringify(after, bigintReplacer) : null,
         ipAddress: ctx?.ipAddress ?? null,
       },
     });
@@ -116,79 +157,140 @@ export class CustomersService {
   }
 
   /**
-   * CUS-03: Search and list customers
+   * Resolves the sort clause from the allowlist. Only constant column names are
+   * ever put in the SQL text; `id` is a tiebreaker so pages are stable.
+   */
+  private buildOrderBy(sort?: string): Prisma.Sql {
+    if (!sort) return Prisma.sql`c.created_at DESC, c.id DESC`;
+    if (!CUSTOMER_SORT_PATTERN.test(sort)) {
+      throw new BadRequestException({
+        code: 'INVALID_SORT',
+        message: `sort must be one of: ${CUSTOMER_SORT_FIELDS.join(', ')} optionally suffixed with :asc or :desc`,
+      });
+    }
+    const [field, dir = 'asc'] = sort.split(':') as [CustomerSortField, 'asc' | 'desc' | undefined];
+    const column = Prisma.raw(SORT_COLUMNS[field]);
+    return dir === 'desc' ? Prisma.sql`${column} DESC, c.id DESC` : Prisma.sql`${column} ASC, c.id ASC`;
+  }
+
+  /** Date-only `createdTo` means "through the end of that day". */
+  private parseRange(createdFrom?: string, createdTo?: string) {
+    const from = createdFrom ? new Date(createdFrom) : undefined;
+    let to: Date | undefined;
+    let toExclusive = false;
+    if (createdTo) {
+      to = new Date(createdTo);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(createdTo)) {
+        to.setUTCDate(to.getUTCDate() + 1);
+        toExclusive = true;
+      }
+    }
+    if (from && to && from.getTime() > to.getTime()) {
+      throw new BadRequestException({
+        code: 'INVALID_DATE_RANGE',
+        message: 'createdFrom must not be after createdTo',
+      });
+    }
+    return { from, to, toExclusive };
+  }
+
+  /**
+   * CUS-03: Search and list customers.
+   *
+   * The id page + total are computed with one parameterized SQL statement
+   * (Prisma.sql: every value is a bound parameter, sort columns come from an
+   * allowlist). The search is a UNION of index-friendly branches so the pg_trgm
+   * GIN indexes are used; an OR with a relation subquery would force a seq scan.
+   * Rows are then hydrated through Prisma in id order.
    */
   async findAll(query: PaginationQueryDto & CustomerFilterDto) {
     const {
       page = 1,
       pageSize = 25,
       q,
+      sort,
       hasTelegram,
       hasUpcomingTravel,
+      isActive,
       createdFrom,
       createdTo,
     } = query;
     const skip = (page - 1) * pageSize;
+    if (skip > MAX_OFFSET) {
+      throw new BadRequestException({
+        code: 'INVALID_PAGINATION',
+        message: 'page is too large; narrow your search with filters instead',
+      });
+    }
 
-    const where: Prisma.CustomerWhereInput = {};
+    const orderBy = this.buildOrderBy(sort);
+    const { from, to, toExclusive } = this.parseRange(createdFrom, createdTo);
+    const conds: Prisma.Sql[] = [];
 
-    if (q) {
-      where.OR = [
-        { fullName: { contains: q, mode: 'insensitive' } },
-        { phone: { contains: q } },
-        { email: { contains: q, mode: 'insensitive' } },
-        { passportNo: { contains: q, mode: 'insensitive' } },
-        {
-          telegramChats: {
-            some: { username: { contains: q, mode: 'insensitive' } },
-          },
-        },
+    const term = q?.trim();
+    if (term) {
+      const like = `%${escapeLike(term)}%`;
+      const tgLike = `%${escapeLike(term.replace(/^@/, ''))}%`;
+      const fields = [
+        Prisma.sql`full_name ILIKE ${like}`,
+        Prisma.sql`phone ILIKE ${like}`,
+        Prisma.sql`email ILIKE ${like}`,
+        Prisma.sql`passport_no ILIKE ${like}`,
       ];
+      // Phones are stored as +251...; let "0911 22-33" and "911" match too.
+      const digits = term.replace(/[\s\-()+]/g, '');
+      if (/^\d{3,}$/.test(digits)) {
+        const local = digits.replace(/^0+/, '');
+        if (local.length >= 3 && local !== term) fields.push(Prisma.sql`phone ILIKE ${`%${local}%`}`);
+      }
+      conds.push(Prisma.sql`c.id IN (
+        SELECT id FROM customers WHERE ${Prisma.join(fields, ' OR ')}
+        UNION
+        SELECT customer_id FROM telegram_chats WHERE username ILIKE ${tgLike} AND customer_id IS NOT NULL
+      )`);
     }
 
-    if (hasTelegram === 'true') {
-      where.telegramChats = { some: { status: 'active' } };
-    } else if (hasTelegram === 'false') {
-      where.telegramChats = { none: {} };
+    if (hasTelegram === 'true' || hasTelegram === 'false') {
+      const exists = Prisma.sql`EXISTS (SELECT 1 FROM telegram_chats t WHERE t.customer_id = c.id AND t.status = 'active')`;
+      conds.push(hasTelegram === 'true' ? exists : Prisma.sql`NOT ${exists}`);
     }
 
-    if (hasUpcomingTravel === 'true') {
-      where.sales = {
-        some: {
-          segments: {
-            some: {
-              departAt: { gte: new Date() },
-            },
-          },
-        },
-      };
+    if (hasUpcomingTravel === 'true' || hasUpcomingTravel === 'false') {
+      const exists = Prisma.sql`EXISTS (
+        SELECT 1 FROM sales s JOIN sale_segments g ON g.sale_id = s.id
+        WHERE s.customer_id = c.id AND g.depart_at >= ${new Date()})`;
+      conds.push(hasUpcomingTravel === 'true' ? exists : Prisma.sql`NOT ${exists}`);
     }
 
-    if (createdFrom || createdTo) {
-      where.createdAt = {};
-      if (createdFrom) where.createdAt.gte = new Date(createdFrom);
-      if (createdTo) where.createdAt.lte = new Date(createdTo);
-    }
+    if (isActive === 'true' || isActive === 'false') conds.push(Prisma.sql`c.is_active = ${isActive === 'true'}`);
 
-    const [data, total] = await Promise.all([
-      this.prisma.customer.findMany({
-        where,
-        skip,
-        take: pageSize,
-        orderBy: { createdAt: 'desc' },
-        include: {
-          telegramChats: TELEGRAM_SUMMARY,
-          _count: {
-            select: {
-              inquiries: true,
-              sales: true,
-              supportCases: true,
-            },
-          },
-        },
-      }),
-      this.prisma.customer.count({ where }),
+    if (from) conds.push(Prisma.sql`c.created_at >= ${from}`);
+    if (to) conds.push(toExclusive ? Prisma.sql`c.created_at < ${to}` : Prisma.sql`c.created_at <= ${to}`);
+
+    const where = conds.length ? Prisma.sql`WHERE ${Prisma.join(conds, ' AND ')}` : Prisma.empty;
+
+    const [idRows, countRows] = await Promise.all([
+      this.prisma.$queryRaw<Array<{ id: string }>>(
+        Prisma.sql`SELECT c.id FROM customers c ${where} ORDER BY ${orderBy} LIMIT ${pageSize} OFFSET ${skip}`,
+      ),
+      this.prisma.$queryRaw<Array<{ total: number }>>(
+        Prisma.sql`SELECT count(*)::int AS total FROM customers c ${where}`,
+      ),
     ]);
+    const total = Number(countRows[0]?.total ?? 0);
+    const ids = idRows.map((r) => r.id);
+
+    const rows = ids.length
+      ? await this.prisma.customer.findMany({
+          where: { id: { in: ids } },
+          include: {
+            telegramChats: TELEGRAM_SUMMARY,
+            _count: { select: { inquiries: true, sales: true, supportCases: true } },
+          },
+        })
+      : [];
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const data = ids.map((id) => byId.get(id)).filter((r): r is (typeof rows)[number] => !!r);
 
     return { data: data.map(serializeChats), total, page, pageSize };
   }
@@ -208,8 +310,6 @@ export class CustomersService {
             firstName: true,
             status: true,
             linkedAt: true,
-            linkCode: true,
-            linkCodeExpiresAt: true,
           },
         },
         inquiries: {
@@ -238,13 +338,14 @@ export class CustomersService {
       throw new NotFoundException(`Customer with ID ${id} not found`);
     }
 
-    const linkedChat = customer.telegramChats.find((c) => c.status === 'active' && c.chatId);
+    const linkedChat = customer.telegramChats.find((c) => c.status === 'active' && c.chatId != null);
     const telegramStatus = linkedChat
-      ? { isLinked: true, username: linkedChat.username, chatId: linkedChat.chatId.toString() }
+      ? { isLinked: true, username: linkedChat.username, chatId: linkedChat.chatId!.toString() }
       : { isLinked: false };
 
     return {
       ...serializeChats(customer),
+      notifications: customer.notifications.map(serializeNotification),
       telegramStatus,
     };
   }
@@ -283,7 +384,8 @@ export class CustomersService {
             ...(dto.isActive !== undefined && { isActive: dto.isActive }),
           },
         });
-        await this.audit(tx, audit, 'UPDATE', id, before, after);
+        const toggled = dto.isActive !== undefined && dto.isActive !== before.isActive;
+        await this.audit(tx, audit, toggled ? (dto.isActive ? 'REACTIVATE' : 'DEACTIVATE') : 'UPDATE', id, before, after);
         return after;
       });
     } catch (err) {
@@ -296,33 +398,42 @@ export class CustomersService {
   }
 
   /**
-   * CUS-06: Deactivate (soft delete) or hard delete.
-   * Hard delete only for ADMIN and only when the customer has no sales.
+   * CUS-06: permanent delete. Administrators only, and only when the customer has no sales
+   * (sales are financial records and are never deleted). Deactivation is PATCH { isActive: false },
+   * which keeps the full history. The delete and its audit entry share one transaction.
    */
   async remove(id: string, userRole: UserRole, audit?: AuditContext) {
-    return this.prisma.$transaction(async (tx) => {
-      const customer = await tx.customer.findUnique({ where: { id } });
-      if (!customer) throw new NotFoundException(`Customer with ID ${id} not found`);
+    // Defence in depth: PermissionsGuard already restricts DELETE to administrators.
+    if (userRole !== UserRole.ADMIN) {
+      throw new ForbiddenException('Only administrators can permanently delete customers');
+    }
+    const hasSales = () =>
+      new ConflictException({
+        code: 'CUSTOMER_HAS_SALES',
+        message: 'This customer has sales records and cannot be deleted. Deactivate the customer instead.',
+      });
 
-      const salesCount = await tx.sale.count({ where: { customerId: id } });
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const customer = await tx.customer.findUnique({ where: { id } });
+        if (!customer) throw new NotFoundException(`Customer with ID ${id} not found`);
 
-      if (salesCount > 0 || userRole !== UserRole.ADMIN) {
-        const deactivated = await tx.customer.update({
-          where: { id },
-          data: { isActive: false },
-        });
-        await this.audit(tx, audit, 'DEACTIVATE', id, customer, deactivated);
-        return deactivated;
-      }
+        if ((await tx.sale.count({ where: { customerId: id } })) > 0) throw hasSales();
 
-      await tx.telegramChat.deleteMany({ where: { customerId: id } });
-      await tx.inquiry.deleteMany({ where: { customerId: id } });
-      await tx.supportCase.deleteMany({ where: { customerId: id } });
-      await tx.notification.deleteMany({ where: { customerId: id } });
-      const deleted = await tx.customer.delete({ where: { id } });
-      await this.audit(tx, audit, 'DELETE', id, customer, null);
-      return deleted;
-    });
+        await tx.telegramChat.deleteMany({ where: { customerId: id } });
+        await tx.inquiry.deleteMany({ where: { customerId: id } });
+        await tx.supportCase.deleteMany({ where: { customerId: id } });
+        await tx.notification.deleteMany({ where: { customerId: id } });
+        await tx.incomingMessage.deleteMany({ where: { customerId: id } });
+        await tx.customer.delete({ where: { id } });
+        await this.audit(tx, audit, 'DELETE', id, customer, null);
+        return { message: 'Customer deleted', id };
+      });
+    } catch (err) {
+      // A sale created between the check and the delete trips the foreign key: same answer.
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2003') throw hasSales();
+      throw err;
+    }
   }
 
   /**
@@ -394,38 +505,177 @@ export class CustomersService {
   /**
    * CUS-04: Customer timeline of all activities
    */
-  async getTimeline(id: string) {
-    await this.findOne(id);
+  async getTimeline(id: string, query: HistoryQueryDto = new HistoryQueryDto(), role?: UserRole) {
+    const customer = await this.findOne(id);
+    const limit = query.limit ?? 50;
+    const before = query.before ? new Date(query.before) : undefined;
+    const older = before ? { lt: before } : undefined;
+    // Internal audit data is only for roles allowed to read it (USERS_AUDIT:READ).
+    const canSeeAudit = !!role && hasPermission(role, 'USERS_AUDIT', 'READ');
 
-    const [inquiries, sales, supportCases, notifications] = await Promise.all([
+    const [inquiries, sales, supportCases, notifications, incoming, audits] = await Promise.all([
       this.prisma.inquiry.findMany({
-        where: { customerId: id },
+        where: { customerId: id, ...(older && { createdAt: older }) },
+        orderBy: { createdAt: 'desc' },
+        take: limit,
         select: { id: true, reference: true, status: true, tripType: true, origin: true, destination: true, createdAt: true },
       }),
       this.prisma.sale.findMany({
-        where: { customerId: id },
+        where: { customerId: id, ...(older && { createdAt: older }) },
+        orderBy: { createdAt: 'desc' },
+        take: limit,
         select: { id: true, reference: true, ticketStatus: true, amountDue: true, currency: true, createdAt: true },
       }),
       this.prisma.supportCase.findMany({
-        where: { customerId: id },
+        where: { customerId: id, ...(older && { createdAt: older }) },
+        orderBy: { createdAt: 'desc' },
+        take: limit,
         select: { id: true, reference: true, subject: true, status: true, priority: true, createdAt: true },
       }),
       this.prisma.notification.findMany({
-        where: { customerId: id },
+        where: { customerId: id, ...(older && { createdAt: older }) },
+        orderBy: { createdAt: 'desc' },
+        take: limit,
+        select: { id: true, type: true, status: true, body: true, sentAt: true, createdAt: true },
+      }),
+      this.prisma.incomingMessage.findMany({
+        where: { customerId: id, ...(older && { receivedAt: older }) },
+        orderBy: { receivedAt: 'desc' },
+        take: limit,
+        select: { id: true, text: true, receivedAt: true },
+      }),
+      canSeeAudit
+        ? this.prisma.auditLog.findMany({
+            where: { entityType: 'customers', entityId: id, ...(older && { createdAt: older }) },
+            orderBy: { createdAt: 'desc' },
+            take: limit,
+            select: { id: true, action: true, before: true, after: true, createdAt: true, user: { select: { name: true } } },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const items: Array<{ type: string; data: Record<string, unknown>; timestamp: Date }> = [
+      ...inquiries.map((i) => ({ type: 'INQUIRY', data: i, timestamp: i.createdAt })),
+      ...sales.map((s) => ({ type: 'SALE', data: s, timestamp: s.createdAt })),
+      ...supportCases.map((c) => ({ type: 'SUPPORT_CASE', data: c, timestamp: c.createdAt })),
+      ...notifications.map((n) => ({ type: 'NOTIFICATION', data: n, timestamp: n.createdAt })),
+      ...incoming.map((m) => ({ type: 'TELEGRAM_INCOMING', data: m, timestamp: m.receivedAt })),
+      ...audits.map((a) => ({
+        type: 'AUDIT',
+        // Summary only: who/what/when and which fields changed. Never the before/after values.
+        data: { id: a.id, action: a.action, actorName: a.user?.name ?? null, changedFields: changedFields(a.before, a.after) },
+        timestamp: a.createdAt,
+      })),
+    ];
+
+    // Static milestones from the profile itself (not sensitive).
+    const milestones = [
+      { type: 'CUSTOMER_CREATED', data: { id: `created-${id}` }, timestamp: customer.createdAt },
+      ...customer.telegramChats
+        .filter((c) => c.linkedAt)
+        .map((c) => ({
+          type: 'TELEGRAM_LINKED',
+          data: { id: `tg-${c.id}`, username: c.username },
+          timestamp: c.linkedAt as Date,
+        })),
+    ].filter((m) => !before || m.timestamp < before);
+    items.push(...milestones);
+
+    items.sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
+    const page = items.slice(0, limit);
+    // More may exist if we cut items off or any source filled its page.
+    const sourceFull = [inquiries, sales, supportCases, notifications, incoming, audits].some((r) => r.length >= limit);
+    const hasMore = items.length > limit || sourceFull;
+    return {
+      items: page,
+      nextBefore: hasMore && page.length ? page[page.length - 1].timestamp.toISOString() : null,
+    };
+  }
+
+  /**
+   * CUS-05: Telegram conversation for a customer. Inbound messages and outbound
+   * notifications, newest first.
+   */
+  async getTelegramMessages(id: string, query: HistoryQueryDto = new HistoryQueryDto()) {
+    await this.findOne(id);
+    const limit = query.limit ?? 50;
+    const before = query.before ? new Date(query.before) : undefined;
+
+    const [incoming, outgoing] = await Promise.all([
+      this.prisma.incomingMessage.findMany({
+        where: { customerId: id, ...(before && { receivedAt: { lt: before } }) },
+        orderBy: { receivedAt: 'desc' },
+        take: limit,
+        select: { id: true, text: true, receivedAt: true },
+      }),
+      this.prisma.notification.findMany({
+        where: { customerId: id, chatId: { not: null }, ...(before && { createdAt: { lt: before } }) },
+        orderBy: { createdAt: 'desc' },
+        take: limit,
         select: { id: true, type: true, status: true, body: true, sentAt: true, createdAt: true },
       }),
     ]);
 
-    const timeline = [
-      ...inquiries.map((i) => ({ type: 'INQUIRY', data: i, timestamp: i.createdAt })),
-      ...sales.map((s) => ({ type: 'SALE', data: s, timestamp: s.createdAt })),
-      ...supportCases.map((c) => ({ type: 'SUPPORT_CASE', data: c, timestamp: c.createdAt })),
-      ...notifications.map((n) => ({ type: 'NOTIFICATION', data: n, timestamp: n.sentAt || n.createdAt })),
-    ];
+    const items = [
+      ...incoming.map((m) => ({
+        id: m.id,
+        direction: 'INBOUND' as const,
+        text: m.text,
+        status: null as string | null,
+        type: null as string | null,
+        timestamp: m.receivedAt,
+      })),
+      ...outgoing.map((n) => ({
+        id: n.id,
+        direction: 'OUTBOUND' as const,
+        text: n.body,
+        status: n.status as string | null,
+        type: n.type as string | null,
+        timestamp: n.createdAt,
+      })),
+    ].sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
 
-    timeline.sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
+    const page = items.slice(0, limit);
+    const hasMore = items.length > limit || incoming.length >= limit || outgoing.length >= limit;
+    return {
+      items: page,
+      nextBefore: hasMore && page.length ? page[page.length - 1].timestamp.toISOString() : null,
+    };
+  }
 
-    return timeline;
+  /**
+   * Trips for this customer taken from their sale segments: upcoming (soonest first)
+   * and past (most recent first).
+   */
+  async getTravelHistory(id: string) {
+    await this.findOne(id);
+    const now = new Date();
+    const select = {
+      id: true,
+      airline: true,
+      flightNo: true,
+      origin: true,
+      destination: true,
+      departAt: true,
+      arriveAt: true,
+      travelClass: true,
+      sale: { select: { id: true, reference: true, ticketStatus: true, pnr: true } },
+    } as const;
+    const [upcoming, past] = await Promise.all([
+      this.prisma.saleSegment.findMany({
+        where: { sale: { customerId: id }, departAt: { gte: now } },
+        orderBy: { departAt: 'asc' },
+        take: 50,
+        select,
+      }),
+      this.prisma.saleSegment.findMany({
+        where: { sale: { customerId: id }, departAt: { lt: now } },
+        orderBy: { departAt: 'desc' },
+        take: 100,
+        select,
+      }),
+    ]);
+    return { upcoming, past };
   }
 
   /**
@@ -438,7 +688,7 @@ export class CustomersService {
 
     await this.prisma.telegramChat.create({
       data: {
-        chatId: BigInt(0), // Will be set on /start
+        chatId: null, // set when the customer opens the link and presses Start (TG-02)
         linkCode,
         linkCodeExpiresAt,
         customerId: customer.id,

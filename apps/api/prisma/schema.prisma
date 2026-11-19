@@ -95,6 +95,7 @@ model Customer {
   @@index([fullName(ops: raw("gin_trgm_ops"))], type: Gin, map: "idx_customers_name_trgm")
   @@index([email(ops: raw("gin_trgm_ops"))], type: Gin, map: "idx_customers_email_trgm")
   @@index([passportNo(ops: raw("gin_trgm_ops"))], type: Gin, map: "idx_customers_passport_trgm")
+  @@index([phone(ops: raw("gin_trgm_ops"))], type: Gin, map: "idx_customers_phone_trgm")
   @@map("customers")
 }
 
@@ -102,7 +103,7 @@ model Customer {
 
 model TelegramChat {
   id                String    @id @default(uuid()) @db.Uuid
-  chatId            BigInt    @unique @map("chat_id")
+  chatId            BigInt?   @unique @map("chat_id") // null until the customer opens the deep link and presses Start
   username          String?   @db.VarChar(255)
   firstName         String?   @map("first_name") @db.VarChar(255)
   status            String    @default("active") @db.VarChar(20) // active, blocked, opted_out
@@ -115,6 +116,8 @@ model TelegramChat {
 
   customer Customer? @relation(fields: [customerId], references: [id])
 
+  @@index([customerId, status], map: "idx_telegram_chats_customer_status")
+  @@index([username(ops: raw("gin_trgm_ops"))], type: Gin, map: "idx_telegram_chats_username_trgm")
   @@map("telegram_chats")
 }
 
@@ -264,6 +267,7 @@ model Sale {
   payments    Payment[]
   attachments Attachment[]
 
+  @@index([customerId], map: "idx_sales_customer_id")
   @@map("sales")
 }
 
@@ -284,6 +288,7 @@ model SaleSegment {
   sale Sale @relation(fields: [saleId], references: [id], onDelete: Cascade)
 
   @@index([departAt])
+  @@index([saleId, departAt], map: "idx_sale_segments_sale_depart")
   @@map("sale_segments")
 }
 

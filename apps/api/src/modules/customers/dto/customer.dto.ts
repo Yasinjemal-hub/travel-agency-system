@@ -7,9 +7,14 @@ import {
   IsDateString,
   IsBoolean,
   IsUUID,
+  IsIn,
+  MaxLength,
+  IsInt,
+  Min,
+  Max,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Transform } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import { PaginationQueryDto } from '../../../common/dto/pagination-query.dto';
 
 /**
@@ -155,26 +160,73 @@ export class MergeCustomersDto {
   sourceId!: string;
 }
 
+/** Columns customers can be sorted by. Anything else is rejected (never interpolated). */
+export const CUSTOMER_SORT_FIELDS = ['createdAt', 'updatedAt', 'fullName', 'email', 'phone'] as const;
+export type CustomerSortField = (typeof CUSTOMER_SORT_FIELDS)[number];
+export const CUSTOMER_SORT_PATTERN = new RegExp(`^(${CUSTOMER_SORT_FIELDS.join('|')})(:(asc|desc))?$`);
+
 /** Single query DTO: pagination + filters (global pipe forbids unknown props). */
 export class CustomerFilterDto extends PaginationQueryDto {
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({
+    description: 'Partial match on name, phone, email, passport number or Telegram username',
+    maxLength: 100,
+  })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @MaxLength(100)
+  q?: string;
+
+  @ApiPropertyOptional({
+    description: `field[:asc|desc]; field is one of ${CUSTOMER_SORT_FIELDS.join(', ')}. Default createdAt:desc`,
+    example: 'fullName:asc',
+  })
   @IsOptional()
   @IsString()
-  hasTelegram?: string; // 'true' | 'false'
+  @Matches(CUSTOMER_SORT_PATTERN, {
+    message: `sort must be one of: ${CUSTOMER_SORT_FIELDS.join(', ')} optionally suffixed with :asc or :desc`,
+  })
+  sort?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ enum: ['true', 'false'], description: 'Has an active Telegram link' })
   @IsOptional()
-  @IsString()
-  hasUpcomingTravel?: string; // 'true' | 'false'
+  @IsIn(['true', 'false'])
+  hasTelegram?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ enum: ['true', 'false'], description: 'Has a flight segment departing in the future' })
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  hasUpcomingTravel?: string;
+
+  @ApiPropertyOptional({ enum: ['true', 'false'], description: 'true = active customers only, false = deactivated only (CUS-06)' })
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  isActive?: string;
+
+  @ApiPropertyOptional({ description: 'Created on/after (ISO date or datetime)' })
   @IsOptional()
   @IsDateString()
   createdFrom?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ description: 'Created on/before; a date-only value includes that whole day' })
   @IsOptional()
   @IsDateString()
   createdTo?: string;
 }
 
+
+/** Cursor pagination for per-customer history feeds (newest first). */
+export class HistoryQueryDto {
+  @ApiPropertyOptional({ default: 50, minimum: 1, maximum: 200 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  limit: number = 50;
+
+  @ApiPropertyOptional({ description: "Only items older than this ISO timestamp (the previous page's nextBefore)" })
+  @IsOptional()
+  @IsDateString()
+  before?: string;
+}

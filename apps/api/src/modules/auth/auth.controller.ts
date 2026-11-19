@@ -8,6 +8,7 @@ import {
   UseGuards,
   HttpCode,
   HttpStatus,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiBody } from '@nestjs/swagger';
 import { Request, Response } from 'express';
@@ -91,11 +92,11 @@ export class AuthController {
   ) {
     const refreshToken = (req as any).cookies?.refreshToken || bodyRefreshToken;
     if (!refreshToken) {
-      return res.status(HttpStatus.UNAUTHORIZED).json({
-        error: {
-          code: 'NO_REFRESH_TOKEN',
-          message: 'Refresh token must be provided via cookie or request body',
-        },
+      // Throw (don't write to `res`): returning the Response object from a handler made the
+      // audit interceptor try to serialize it and crashed the process with "headers sent".
+      throw new UnauthorizedException({
+        code: 'NO_REFRESH_TOKEN',
+        message: 'Refresh token must be provided via cookie or request body',
       });
     }
 

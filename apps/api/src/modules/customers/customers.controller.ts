@@ -17,6 +17,7 @@ import {
   UpdateCustomerDto,
   MergeCustomersDto,
   CustomerFilterDto,
+  HistoryQueryDto,
 } from './dto/customer.dto';
 import { SkipAutoAudit } from '../../common/decorators/skip-audit.decorator';
 import { AuditCtx, AuditContext } from '../../common/decorators/audit-context.decorator';
@@ -81,9 +82,27 @@ export class CustomersController {
 
   @Get(':id/timeline')
   @RequirePermission('CUSTOMERS', 'READ')
-  @ApiOperation({ summary: 'Get customer activity timeline (CUS-04)' })
-  getTimeline(@Param('id', ParseUUIDPipe) id: string) {
-    return this.customersService.getTimeline(id);
+  @ApiOperation({ summary: 'Customer activity timeline, newest first (CUS-04)' })
+  getTimeline(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: HistoryQueryDto,
+    @CurrentUser('role') role: UserRole,
+  ) {
+    return this.customersService.getTimeline(id, query, role);
+  }
+
+  @Get(':id/telegram-messages')
+  @RequirePermission('CUSTOMERS', 'READ')
+  @ApiOperation({ summary: 'Telegram messages exchanged with the customer, newest first (CUS-05)' })
+  getTelegramMessages(@Param('id', ParseUUIDPipe) id: string, @Query() query: HistoryQueryDto) {
+    return this.customersService.getTelegramMessages(id, query);
+  }
+
+  @Get(':id/travel-history')
+  @RequirePermission('CUSTOMERS', 'READ')
+  @ApiOperation({ summary: 'Upcoming and past trips from the customer sales (CUS-04)' })
+  getTravelHistory(@Param('id', ParseUUIDPipe) id: string) {
+    return this.customersService.getTravelHistory(id);
   }
 
   @Post(':id/telegram-link-code')
