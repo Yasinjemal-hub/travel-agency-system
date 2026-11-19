@@ -47,6 +47,7 @@ model User {
   refreshTokens       RefreshToken[]
   auditLogs           AuditLog[]
   createdCustomers    Customer[]     @relation("CustomerCreator")
+  inquiryNotes        InquiryNote[]  @relation("InquiryNoteAuthor")
 
   @@map("users")
 }
@@ -199,6 +200,9 @@ model Inquiry {
   assignedTo       String?       @map("assigned_to") @db.Uuid
   respondedAt      DateTime?     @map("responded_at") @db.Timestamptz
   notes            String?       @db.Text
+  budget           Decimal?      @db.Decimal(12, 2)
+  budgetCurrency   String        @default("ETB") @map("budget_currency") @db.VarChar(3)
+  nextFollowUpAt   DateTime?     @map("next_follow_up_at") @db.Timestamptz
   createdBy        String?       @map("created_by") @db.Uuid
   createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz
   updatedAt        DateTime      @updatedAt @map("updated_at") @db.Timestamptz
@@ -208,12 +212,30 @@ model Inquiry {
   agent       User?           @relation("AssignedAgent", fields: [assignedTo], references: [id])
   creator     User?           @relation("InquiryCreator", fields: [createdBy], references: [id])
   options     InquiryOption[]
+  internalNotes InquiryNote[]
   sale        Sale?
 
   @@index([status, assignedTo])
   @@index([assignedTo, status], map: "idx_inquiries_assigned_status")
   @@index([customerId, createdAt], map: "idx_inquiries_customer_created")
+  @@index([nextFollowUpAt], map: "idx_inquiries_next_follow_up")
   @@map("inquiries")
+}
+
+// Internal staff notes on an inquiry. Never shown to the customer, and only to roles that may work
+// inquiries (INQUIRIES:UPDATE). Immutable once written, like case_comments.
+model InquiryNote {
+  id        String   @id @default(uuid()) @db.Uuid
+  inquiryId String   @map("inquiry_id") @db.Uuid
+  body      String   @db.Text
+  createdBy String?  @map("created_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  inquiry Inquiry @relation(fields: [inquiryId], references: [id], onDelete: Cascade)
+  author  User?   @relation("InquiryNoteAuthor", fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@index([inquiryId, createdAt], map: "idx_inquiry_notes_inquiry_created")
+  @@map("inquiry_notes")
 }
 
 model InquiryOption {
