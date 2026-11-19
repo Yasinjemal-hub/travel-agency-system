@@ -24,7 +24,7 @@ export function safeEqual(a: string, b: string): boolean {
 export function maskId(id: bigint | string | null | undefined): string | null {
   if (id === null || id === undefined) return null;
   const s = id.toString().replace('-', '');
-  return `••••${s.slice(-4)}`;
+  return s.length <= 4 ? '••••' : `••••${s.slice(-4)}`; // never reveal a whole (short) identifier
 }
 
 export const TTL_MINUTES = () => {

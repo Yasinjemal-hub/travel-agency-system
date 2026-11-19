@@ -38,17 +38,18 @@ model User {
   updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 
   // Relations
-  assignedInquiries   Inquiry[]      @relation("AssignedAgent")
-  createdInquiries    Inquiry[]      @relation("InquiryCreator")
-  sales               Sale[]         @relation("SalesAgent")
-  assignedCases       SupportCase[]  @relation("AssignedSupport")
-  escalatedCases      SupportCase[]  @relation("EscalatedTo")
-  receivedPayments    Payment[]      @relation("ReceivedBy")
-  confirmedPayments   Payment[]      @relation("ConfirmedBy")
-  refreshTokens       RefreshToken[]
-  auditLogs           AuditLog[]
-  createdCustomers    Customer[]     @relation("CustomerCreator")
-  inquiryNotes        InquiryNote[]  @relation("InquiryNoteAuthor")
+  assignedInquiries Inquiry[]          @relation("AssignedAgent")
+  createdInquiries  Inquiry[]          @relation("InquiryCreator")
+  sales             Sale[]             @relation("SalesAgent")
+  assignedCases     SupportCase[]      @relation("AssignedSupport")
+  escalatedCases    SupportCase[]      @relation("EscalatedTo")
+  receivedPayments  Payment[]          @relation("ReceivedBy")
+  userNotifications UserNotification[]
+  confirmedPayments Payment[]          @relation("ConfirmedBy")
+  refreshTokens     RefreshToken[]
+  auditLogs         AuditLog[]
+  createdCustomers  Customer[]         @relation("CustomerCreator")
+  inquiryNotes      InquiryNote[]      @relation("InquiryNoteAuthor")
 
   @@map("users")
 }
@@ -69,32 +70,33 @@ model RefreshToken {
 // ─── CUS: Customer Management (§3.1) ───
 
 model Customer {
-  id              String    @id @default(uuid()) @db.Uuid
-  fullName        String    @map("full_name") @db.VarChar(255)
-  phone           String    @unique @db.VarChar(20)  // E.164 format
-  email           String?   @db.VarChar(255)
-  gender          String?   @db.VarChar(10)
-  dateOfBirth     DateTime? @map("date_of_birth") @db.Date
-  nationality     String?   @db.VarChar(100)
-  passportNo      String?   @map("passport_no") @db.VarChar(50)
-  passportExpiry  DateTime? @map("passport_expiry") @db.Date
-  address         String?   @db.Text
-  notes           String?   @db.Text
-  isActive        Boolean   @default(true) @map("is_active")
+  id             String    @id @default(uuid()) @db.Uuid
+  fullName       String    @map("full_name") @db.VarChar(255)
+  phone          String    @unique @db.VarChar(20) // E.164 format
+  email          String?   @db.VarChar(255)
+  gender         String?   @db.VarChar(10)
+  dateOfBirth    DateTime? @map("date_of_birth") @db.Date
+  nationality    String?   @db.VarChar(100)
+  passportNo     String?   @map("passport_no") @db.VarChar(50)
+  passportExpiry DateTime? @map("passport_expiry") @db.Date
+  address        String?   @db.Text
+  notes          String?   @db.Text
+  isActive       Boolean   @default(true) @map("is_active")
   // created_by matches the rest of the schema. No table stores updated_by.
-  createdBy       String?   @map("created_by") @db.Uuid
-  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  createdBy      String?   @map("created_by") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 
   // Relations
-  creator         User?     @relation("CustomerCreator", fields: [createdBy], references: [id], onDelete: SetNull)
-  telegramChats   TelegramChat[]
-  incomingMessages IncomingMessage[]
-  passengers      Passenger[]
-  inquiries       Inquiry[]
-  sales           Sale[]
-  supportCases    SupportCase[]
-  notifications   Notification[]
+  creator           User?              @relation("CustomerCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+  telegramChats     TelegramChat[]
+  incomingMessages  IncomingMessage[]
+  passengers        Passenger[]
+  inquiries         Inquiry[]
+  sales             Sale[]
+  supportCases      SupportCase[]
+  notifications     Notification[]
+  userNotifications UserNotification[]
 
   // phone uniqueness is the @unique field above (customers_phone_key).
   @@index([createdAt], map: "idx_customers_created_at")
@@ -203,8 +205,8 @@ model Inquiry {
   reference        String        @unique @db.VarChar(20) // INQ-YYYY-nnnnn
   customerId       String        @map("customer_id") @db.Uuid
   tripType         TripType      @map("trip_type")
-  origin           String        @db.VarChar(3)  // IATA code
-  destination      String        @db.VarChar(3)  // IATA code
+  origin           String        @db.VarChar(3) // IATA code
+  destination      String        @db.VarChar(3) // IATA code
   travelDate       DateTime      @map("travel_date") @db.Date
   returnDate       DateTime?     @map("return_date") @db.Date
   adults           Int           @default(1)
@@ -212,7 +214,7 @@ model Inquiry {
   infants          Int           @default(0)
   preferredAirline String?       @map("preferred_airline") @db.VarChar(100)
   travelClass      TravelClass   @default(ECONOMY) @map("travel_class")
-  channel          String        @db.VarChar(50)  // walk-in, phone, telegram
+  channel          String        @db.VarChar(50) // walk-in, phone, telegram
   status           InquiryStatus @default(NEW)
   assignedTo       String?       @map("assigned_to") @db.Uuid
   respondedAt      DateTime?     @map("responded_at") @db.Timestamptz
@@ -225,12 +227,12 @@ model Inquiry {
   updatedAt        DateTime      @updatedAt @map("updated_at") @db.Timestamptz
 
   // Relations
-  customer    Customer        @relation(fields: [customerId], references: [id])
-  agent       User?           @relation("AssignedAgent", fields: [assignedTo], references: [id])
-  creator     User?           @relation("InquiryCreator", fields: [createdBy], references: [id])
-  options     InquiryOption[]
+  customer      Customer        @relation(fields: [customerId], references: [id])
+  agent         User?           @relation("AssignedAgent", fields: [assignedTo], references: [id])
+  creator       User?           @relation("InquiryCreator", fields: [createdBy], references: [id])
+  options       InquiryOption[]
   internalNotes InquiryNote[]
-  sale        Sale?
+  sale          Sale?
 
   @@index([status, assignedTo])
   @@index([assignedTo, status], map: "idx_inquiries_assigned_status")
@@ -270,7 +272,7 @@ model InquiryOption {
   totalPrice    Decimal   @map("total_price") @db.Decimal(12, 2)
   currency      String    @default("ETB") @db.VarChar(3)
   baggage       String?   @db.VarChar(255)
-  conditions    String?   @db.Text  // fare conditions, refund/change rules
+  conditions    String?   @db.Text // fare conditions, refund/change rules
   expiresAt     DateTime? @map("expires_at") @db.Timestamptz
   selected      Boolean   @default(false)
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz
@@ -295,42 +297,42 @@ enum TicketStatus {
 }
 
 model Sale {
-  id           String       @id @default(uuid()) @db.Uuid
-  reference    String       @unique @db.VarChar(20)  // SAL-YYYY-nnnnn
-  customerId   String       @map("customer_id") @db.Uuid
-  inquiryId    String?      @unique @map("inquiry_id") @db.Uuid
-  pnr          String?      @db.VarChar(20)
-  ticketStatus TicketStatus @default(RESERVED) @map("ticket_status")
-  saleDate     DateTime     @default(now()) @map("sale_date") @db.Date
+  id                 String       @id @default(uuid()) @db.Uuid
+  reference          String       @unique @db.VarChar(20) // SAL-YYYY-nnnnn
+  customerId         String       @map("customer_id") @db.Uuid
+  inquiryId          String?      @unique @map("inquiry_id") @db.Uuid
+  pnr                String?      @db.VarChar(20)
+  ticketStatus       TicketStatus @default(RESERVED) @map("ticket_status")
+  saleDate           DateTime     @default(now()) @map("sale_date") @db.Date
   // Money (SAL-01, SAL-10). Always computed by the server; a CHECK enforces
   // amount_due = subtotal + service_fee - discount + tax_amount.
-  subtotal       Decimal    @db.Decimal(12, 2) // ticket price (fares for all passengers)
-  serviceFee     Decimal    @default(0) @map("service_fee") @db.Decimal(12, 2)
-  discount       Decimal    @default(0) @db.Decimal(12, 2)
-  discountReason String?    @map("discount_reason") @db.VarChar(500)
-  taxRate        Decimal    @default(0) @map("tax_rate") @db.Decimal(5, 2) // percent
-  taxAmount      Decimal    @default(0) @map("tax_amount") @db.Decimal(12, 2)
-  amountDue      Decimal    @map("amount_due") @db.Decimal(12, 2) // total amount due
-  currency     String       @default("ETB") @db.VarChar(3)
-  notes        String?      @db.Text
-  issuedAt     DateTime?    @map("issued_at") @db.Timestamptz
-  cancelledAt        DateTime? @map("cancelled_at") @db.Timestamptz
-  cancellationReason String?   @map("cancellation_reason") @db.VarChar(500)
+  subtotal           Decimal      @db.Decimal(12, 2) // ticket price (fares for all passengers)
+  serviceFee         Decimal      @default(0) @map("service_fee") @db.Decimal(12, 2)
+  discount           Decimal      @default(0) @db.Decimal(12, 2)
+  discountReason     String?      @map("discount_reason") @db.VarChar(500)
+  taxRate            Decimal      @default(0) @map("tax_rate") @db.Decimal(5, 2) // percent
+  taxAmount          Decimal      @default(0) @map("tax_amount") @db.Decimal(12, 2)
+  amountDue          Decimal      @map("amount_due") @db.Decimal(12, 2) // total amount due
+  currency           String       @default("ETB") @db.VarChar(3)
+  notes              String?      @db.Text
+  issuedAt           DateTime?    @map("issued_at") @db.Timestamptz
+  cancelledAt        DateTime?    @map("cancelled_at") @db.Timestamptz
+  cancellationReason String?      @map("cancellation_reason") @db.VarChar(500)
   // Optimistic concurrency: every change must name the version it was based on.
-  version      Int          @default(1)
-  salesAgentId String?      @map("sales_agent_id") @db.Uuid
-  createdBy    String?      @map("created_by") @db.Uuid
-  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt    DateTime     @updatedAt @map("updated_at") @db.Timestamptz
+  version            Int          @default(1)
+  salesAgentId       String?      @map("sales_agent_id") @db.Uuid
+  createdBy          String?      @map("created_by") @db.Uuid
+  createdAt          DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime     @updatedAt @map("updated_at") @db.Timestamptz
 
   // Relations
-  customer    Customer      @relation(fields: [customerId], references: [id])
-  inquiry     Inquiry?      @relation(fields: [inquiryId], references: [id])
-  salesAgent  User?         @relation("SalesAgent", fields: [salesAgentId], references: [id])
-  segments    SaleSegment[]
-  passengers  Passenger[]
-  payments    Payment[]
-  attachments Attachment[]
+  customer     Customer      @relation(fields: [customerId], references: [id])
+  inquiry      Inquiry?      @relation(fields: [inquiryId], references: [id])
+  salesAgent   User?         @relation("SalesAgent", fields: [salesAgentId], references: [id])
+  segments     SaleSegment[]
+  passengers   Passenger[]
+  payments     Payment[]
+  attachments  Attachment[]
   supportCases SupportCase[]
 
   @@index([customerId], map: "idx_sales_customer_id")
@@ -361,30 +363,30 @@ model SaleSegment {
 }
 
 model Passenger {
-  id            String  @id @default(uuid()) @db.Uuid
-  saleId        String  @map("sale_id") @db.Uuid
+  id                 String    @id @default(uuid()) @db.Uuid
+  saleId             String    @map("sale_id") @db.Uuid
   // Name as on the passport. full_name is derived (first [middle] last) by PassengersService and
   // kept because sale details and the customer profile read it.
-  fullName      String  @map("full_name") @db.VarChar(255)
-  firstName     String  @map("first_name") @db.VarChar(100)
-  middleName    String? @map("middle_name") @db.VarChar(100)
-  lastName      String  @map("last_name") @db.VarChar(100)
-  passengerType String  @map("passenger_type") @db.VarChar(10) // adult, child, infant
-  dateOfBirth   DateTime? @map("date_of_birth") @db.Date
-  gender        String? @db.VarChar(1) // M, F, X (as in the passport MRZ)
-  nationality   String? @db.VarChar(3) // ISO 3166-1 alpha-3
+  fullName           String    @map("full_name") @db.VarChar(255)
+  firstName          String    @map("first_name") @db.VarChar(100)
+  middleName         String?   @map("middle_name") @db.VarChar(100)
+  lastName           String    @map("last_name") @db.VarChar(100)
+  passengerType      String    @map("passenger_type") @db.VarChar(10) // adult, child, infant
+  dateOfBirth        DateTime? @map("date_of_birth") @db.Date
+  gender             String?   @db.VarChar(1) // M, F, X (as in the passport MRZ)
+  nationality        String?   @db.VarChar(3) // ISO 3166-1 alpha-3
   // Passport number: AES-256-GCM ciphertext (v1:keyId:iv:tag:ct), never plaintext. Bound to this row's id.
   passportNumberEnc  String?   @map("passport_number_enc") @db.Text
   // Keyed hash of the number scoped to this sale: lets the database refuse a duplicate passport in
   // one sale without holding the number. Cannot link the same passport across sales.
   passportHash       String?   @map("passport_hash") @db.VarChar(64)
   passportExpiryDate DateTime? @map("passport_expiry_date") @db.Date
-  ticketNumber  String? @map("ticket_number") @db.VarChar(13)
-  customerId    String? @map("customer_id") @db.Uuid
+  ticketNumber       String?   @map("ticket_number") @db.VarChar(13)
+  customerId         String?   @map("customer_id") @db.Uuid
   // Optimistic concurrency: PATCH must name the version it was based on.
-  version       Int     @default(1)
-  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  version            Int       @default(1)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 
   sale     Sale      @relation(fields: [saleId], references: [id], onDelete: Cascade)
   customer Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
@@ -407,29 +409,29 @@ enum PaymentStatus {
 /// payment can never be deleted (trigger payments_guard). Corrections are new rows: a refund is a
 /// NEGATIVE row (is_refund) pointing at the payment it reverses via refund_of_id.
 model Payment {
-  id          String   @id @default(uuid()) @db.Uuid
-  paymentReference String @unique @map("payment_reference") @db.VarChar(20) // PAY-YYYY-nnnnn
-  saleId      String   @map("sale_id") @db.Uuid
-  amount      Decimal  @db.Decimal(12, 2)  // negative for refunds
-  currency    String   @default("ETB") @db.VarChar(3)
-  method      String   @db.VarChar(50) // CASH, BANK_TRANSFER, MOBILE_MONEY, CARD, OTHER
-  status      PaymentStatus @default(PENDING)
-  channel     String?  @db.VarChar(100) // bank name or channel
+  id               String        @id @default(uuid()) @db.Uuid
+  paymentReference String        @unique @map("payment_reference") @db.VarChar(20) // PAY-YYYY-nnnnn
+  saleId           String        @map("sale_id") @db.Uuid
+  amount           Decimal       @db.Decimal(12, 2) // negative for refunds
+  currency         String        @default("ETB") @db.VarChar(3)
+  method           String        @db.VarChar(50) // CASH, BANK_TRANSFER, MOBILE_MONEY, CARD, OTHER
+  status           PaymentStatus @default(PENDING)
+  channel          String?       @db.VarChar(100) // bank name or channel
   // The external transaction reference (bank / mobile-money / card slip). Stored trimmed and
   // upper-cased; unique among payments that are not FAILED or CANCELLED.
-  referenceNo String?  @map("reference_no") @db.VarChar(100)
-  paidAt      DateTime @map("paid_at") @db.Timestamptz
+  referenceNo      String?       @map("reference_no") @db.VarChar(100)
+  paidAt           DateTime      @map("paid_at") @db.Timestamptz
   // The user who recorded the payment (for a refund row: who processed the refund).
-  receivedBy  String?  @map("received_by") @db.Uuid
-  confirmedAt DateTime? @map("confirmed_at") @db.Timestamptz
-  confirmedBy String?  @map("confirmed_by") @db.Uuid
+  receivedBy       String?       @map("received_by") @db.Uuid
+  confirmedAt      DateTime?     @map("confirmed_at") @db.Timestamptz
+  confirmedBy      String?       @map("confirmed_by") @db.Uuid
   // Why it failed / was cancelled / was refunded.
-  statusReason String? @map("status_reason") @db.VarChar(500)
-  note        String?  @db.Text
-  isRefund    Boolean  @default(false) @map("is_refund")
-  refundOfId  String?  @map("refund_of_id") @db.Uuid
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  statusReason     String?       @map("status_reason") @db.VarChar(500)
+  note             String?       @db.Text
+  isRefund         Boolean       @default(false) @map("is_refund")
+  refundOfId       String?       @map("refund_of_id") @db.Uuid
+  createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime      @updatedAt @map("updated_at") @db.Timestamptz
 
   // RESTRICT: a sale that has payments can never be deleted by accident.
   sale      Sale      @relation(fields: [saleId], references: [id], onDelete: Restrict)
@@ -512,12 +514,12 @@ model SupportCase {
   createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz
   updatedAt       DateTime     @updatedAt @map("updated_at") @db.Timestamptz
 
-  customer   Customer        @relation(fields: [customerId], references: [id])
-  category   SupportCategory @relation(fields: [categoryId], references: [id])
-  assignee   User?           @relation("AssignedSupport", fields: [assignedTo], references: [id])
-  escalatee  User?           @relation("EscalatedTo", fields: [escalatedTo], references: [id])
-  sale       Sale?           @relation(fields: [saleId], references: [id], onDelete: SetNull)
-  comments   CaseComment[]
+  customer  Customer        @relation(fields: [customerId], references: [id])
+  category  SupportCategory @relation(fields: [categoryId], references: [id])
+  assignee  User?           @relation("AssignedSupport", fields: [assignedTo], references: [id])
+  escalatee User?           @relation("EscalatedTo", fields: [escalatedTo], references: [id])
+  sale      Sale?           @relation(fields: [saleId], references: [id], onDelete: SetNull)
+  comments  CaseComment[]
 
   @@index([customerId, createdAt], map: "idx_support_cases_customer_created")
   @@index([assignedTo, status], map: "idx_support_cases_assigned_status")
@@ -528,13 +530,13 @@ model SupportCase {
 }
 
 model CaseComment {
-  id                String   @id @default(uuid()) @db.Uuid
-  caseId            String   @map("case_id") @db.Uuid
-  body              String   @db.Text
-  isInternal        Boolean  @default(false) @map("is_internal")
-  sentViaTelegram   Boolean  @default(false) @map("sent_via_telegram")
-  createdBy         String?  @map("created_by") @db.Uuid
-  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz
+  id              String   @id @default(uuid()) @db.Uuid
+  caseId          String   @map("case_id") @db.Uuid
+  body            String   @db.Text
+  isInternal      Boolean  @default(false) @map("is_internal")
+  sentViaTelegram Boolean  @default(false) @map("sent_via_telegram")
+  createdBy       String?  @map("created_by") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
 
   supportCase SupportCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
 
@@ -609,12 +611,77 @@ model Notification {
   @@map("notifications")
 }
 
+// ─── Staff notifications (in-app, with optional Telegram / e-mail delivery) ───
+// Distinct from `Notification` above, which is the customer-facing Telegram outbound queue.
+
+enum UserNotificationType {
+  NEW_CUSTOMER
+  NEW_INQUIRY
+  INQUIRY_ASSIGNED
+  INQUIRY_FOLLOW_UP
+  INQUIRY_CONVERTED
+  NEW_SALE
+  PAYMENT_RECEIVED
+  PAYMENT_CONFIRMED
+  REFUND_ISSUED
+  SUPPORT_CASE_CREATED
+  SUPPORT_CASE_ASSIGNED
+  SUPPORT_CASE_RESOLVED
+}
+
+enum NotificationChannel {
+  IN_APP
+  TELEGRAM
+  EMAIL
+}
+
+/// Delivery state. IN_APP rows are SENT on creation; external rows start PENDING and are sent by a separate worker.
+enum UserNotificationStatus {
+  PENDING
+  SENDING
+  SENT
+  FAILED
+}
+
+model UserNotification {
+  id            String                 @id @default(uuid()) @db.Uuid
+  userId        String                 @map("user_id") @db.Uuid
+  customerId    String?                @map("customer_id") @db.Uuid // a reference only: no customer data is copied here
+  type          UserNotificationType
+  title         String                 @db.VarChar(200)
+  message       String                 @db.VarChar(1000)
+  channel       NotificationChannel    @default(IN_APP)
+  status        UserNotificationStatus @default(PENDING)
+  readAt        DateTime?              @map("read_at") @db.Timestamptz
+  archivedAt    DateTime?              @map("archived_at") @db.Timestamptz
+  // Idempotency: the same business event never notifies the same user on the same channel twice.
+  eventKey      String                 @map("event_key") @db.VarChar(200)
+  relatedType   String?                @map("related_type") @db.VarChar(50)
+  relatedId     String?                @map("related_id") @db.VarChar(64)
+  attempts      Int                    @default(0)
+  lastError     String?                @map("last_error") @db.VarChar(500)
+  nextAttemptAt DateTime?              @map("next_attempt_at") @db.Timestamptz
+  sentAt        DateTime?              @map("sent_at") @db.Timestamptz
+  createdAt     DateTime               @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime               @updatedAt @map("updated_at") @db.Timestamptz
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  customer Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  @@unique([eventKey, userId, channel], map: "uq_user_notifications_event")
+  @@index([userId, archivedAt, createdAt(sort: Desc)], map: "idx_user_notifications_inbox")
+  @@index([userId, readAt], map: "idx_user_notifications_unread")
+  @@index([type, createdAt], map: "idx_user_notifications_type")
+  @@index([status, nextAttemptAt], map: "idx_user_notifications_delivery")
+  @@map("user_notifications")
+}
+
 // ─── Settings (singleton key/value) ───
 
 model Setting {
   id    String @id @default(uuid()) @db.Uuid
   key   String @unique @db.VarChar(255)
-  value String @db.Text  // JSON value
+  value String @db.Text // JSON value
 
   @@map("settings")
 }
@@ -627,8 +694,8 @@ model AuditLog {
   action     String   @db.VarChar(50) // CREATE, UPDATE, DELETE, LOGIN, etc.
   entityType String   @map("entity_type") @db.VarChar(50)
   entityId   String?  @map("entity_id") @db.Uuid
-  before     String?  @db.Text  // JSON
-  after      String?  @db.Text  // JSON
+  before     String?  @db.Text // JSON
+  after      String?  @db.Text // JSON
   ipAddress  String?  @map("ip_address") @db.VarChar(45)
   createdAt  DateTime @default(now()) @map("at") @db.Timestamptz
 
@@ -651,4 +718,3 @@ model ReferenceCounter {
   @@id([prefix, year])
   @@map("reference_counters")
 }
-

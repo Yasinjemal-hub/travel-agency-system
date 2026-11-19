@@ -11,6 +11,7 @@ import { SalesModule } from './modules/sales/sales.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { AirportsModule } from './modules/airports/airports.module';
 import { TelegramChatsModule } from './modules/telegram-chats/telegram-chats.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
 import { InquiriesModule } from './modules/inquiries/inquiries.module';
 import { AuditInterceptor } from './common/interceptors/audit.interceptor';
 
@@ -28,6 +29,7 @@ import { AuditInterceptor } from './common/interceptors/audit.interceptor';
     PaymentsModule,
     AirportsModule,
     TelegramChatsModule,
+    NotificationsModule,
   ],
   providers: [
     {

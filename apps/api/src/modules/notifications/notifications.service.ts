@@ -1,0 +1,245 @@
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { NotificationChannel, Prisma, UserNotification, UserNotificationStatus, UserNotificationType, UserRole } from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+import { ListNotificationsQueryDto } from './dto/notification.dto';
+import { backoffMs, MAX_ATTEMPTS, scrubPersonalData, STUCK_SENDING_MS, truncate } from './notification-rules';
+
+export const NOTIFICATION_ADAPTERS = Symbol('NOTIFICATION_ADAPTERS');
+
+/** What an external channel (Telegram bot, e-mail provider...) must implement. It throws on failure. */
+export interface NotificationChannelAdapter {
+  channel: NotificationChannel;
+  send(n: { id: string; userId: string; customerId: string | null; type: UserNotificationType; title: string; message: string; relatedType: string | null; relatedId: string | null }): Promise<void>;
+}
+
+export interface Viewer {
+  id: string;
+  role: UserRole;
+}
+
+export interface PublishInput {
+  type: UserNotificationType;
+  title: string;
+  message: string;
+  /** Identifies the business event, e.g. `payment.confirmed:<paymentId>`; reprocessing it never duplicates. */
+  eventKey: string;
+  userIds?: string[];
+  roles?: UserRole[];
+  /** The person who caused the event does not need to be told about it. */
+  excludeUserIds?: string[];
+  customerId?: string | null;
+  relatedType?: string;
+  relatedId?: string;
+  channels?: NotificationChannel[];
+}
+
+const err = (E: new (b: object) => Error, code: string, message: string) => new E({ code, message });
+
+@Injectable()
+export class NotificationsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    @Inject(NOTIFICATION_ADAPTERS) private readonly adapters: NotificationChannelAdapter[],
+  ) {}
+
+  // ───────────── creation (separate from delivery) ─────────────
+
+  /**
+   * Records notifications; never talks to Telegram / e-mail. IN_APP rows are SENT immediately, external rows are
+   * PENDING until `processDue` / `retry` hands them to an adapter. Idempotent per (eventKey, user, channel).
+   */
+  async publish(input: PublishInput, tx: Prisma.TransactionClient | PrismaService = this.prisma) {
+    const eventKey = input.eventKey?.trim();
+    const title = truncate(scrubPersonalData(input.title ?? ''), 200);
+    const message = truncate(scrubPersonalData(input.message ?? ''), 1000);
+    if (!eventKey || eventKey.length > 200) throw err(BadRequestException, 'INVALID_EVENT_KEY', 'eventKey is required (max 200 characters)');
+    if (!title || !message) throw err(BadRequestException, 'INVALID_NOTIFICATION', 'title and message are required');
+
+    const wanted = new Set(input.userIds ?? []);
+    if (input.roles?.length) {
+      const byRole = await tx.user.findMany({ where: { role: { in: input.roles }, isActive: true }, select: { id: true } });
+      byRole.forEach((u) => wanted.add(u.id));
+    }
+    (input.excludeUserIds ?? []).forEach((id) => wanted.delete(id));
+    const users = wanted.size ? await tx.user.findMany({ where: { id: { in: [...wanted] }, isActive: true }, select: { id: true } }) : [];
+    const channels = [...new Set(input.channels?.length ? input.channels : [NotificationChannel.IN_APP])];
+
+    const now = new Date();
+    const data: Prisma.UserNotificationCreateManyInput[] = users.flatMap((u) =>
+      channels.map((channel) => ({
+        userId: u.id,
+        customerId: input.customerId ?? null,
+        type: input.type,
+        title,
+        message,
+        channel,
+        status: channel === NotificationChannel.IN_APP ? UserNotificationStatus.SENT : UserNotificationStatus.PENDING,
+        sentAt: channel === NotificationChannel.IN_APP ? now : null,
+        eventKey,
+        relatedType: input.relatedType ?? null,
+        relatedId: input.relatedId ?? null,
+      })),
+    );
+    if (!data.length) return { created: 0, duplicates: 0, recipients: 0 };
+    const { count } = await tx.userNotification.createMany({ data, skipDuplicates: true });
+    return { created: count, duplicates: data.length - count, recipients: users.length };
+  }
+
+  // ───────────── reading ─────────────
+
+  async list(viewer: Viewer, q: ListNotificationsQueryDto) {
+    const isAdmin = viewer.role === UserRole.ADMIN;
+    if (q.userId && q.userId !== viewer.id && !isAdmin) {
+      throw err(ForbiddenException, 'NOT_YOUR_NOTIFICATIONS', 'You can only read your own notifications');
+    }
+    const userId = q.userId ?? viewer.id;
+    const where: Prisma.UserNotificationWhereInput = {
+      userId,
+      channel: q.channel ?? NotificationChannel.IN_APP,
+      ...(q.type ? { type: q.type } : {}),
+      ...(q.status ? { status: q.status } : {}),
+      ...(q.unread === true ? { readAt: null } : q.unread === false ? { readAt: { not: null } } : {}),
+      ...(q.includeArchived ? {} : { archivedAt: null }),
+    };
+    const [total, data, unreadCount] = await this.prisma.$transaction([
+      this.prisma.userNotification.count({ where }),
+      this.prisma.userNotification.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: (q.page - 1) * q.pageSize, take: q.pageSize }),
+      this.prisma.userNotification.count({ where: { userId, channel: NotificationChannel.IN_APP, readAt: null, archivedAt: null } }),
+    ]);
+    return { data: data.map((n) => this.view(n, isAdmin)), total, unreadCount, page: q.page, pageSize: q.pageSize };
+  }
+
+  /** Someone else's notification is indistinguishable from a missing one (404) unless the viewer is an administrator. */
+  async get(viewer: Viewer, id: string) {
+    const n = await this.prisma.userNotification.findUnique({ where: { id } });
+    const isAdmin = viewer.role === UserRole.ADMIN;
+    if (!n || (n.userId !== viewer.id && !isAdmin)) throw err(NotFoundException, 'NOTIFICATION_NOT_FOUND', 'Notification not found');
+    return this.view(n, isAdmin);
+  }
+
+  // ───────────── state changes (always on the caller's OWN notifications) ─────────────
+
+  async markRead(viewer: Viewer, id: string) {
+    await this.prisma.userNotification.updateMany({ where: { id, userId: viewer.id, readAt: null }, data: { readAt: new Date() } });
+    return this.ownOrThrow(viewer, id); // idempotent: an already-read notification keeps its original readAt
+  }
+
+  async markAllRead(viewer: Viewer) {
+    const { count } = await this.prisma.userNotification.updateMany({
+      where: { userId: viewer.id, channel: NotificationChannel.IN_APP, readAt: null, archivedAt: null },
+      data: { readAt: new Date() },
+    });
+    return { updated: count };
+  }
+
+  /** "Delete" = archive: hidden from the inbox, kept for the record. */
+  async archive(viewer: Viewer, id: string) {
+    await this.prisma.userNotification.updateMany({ where: { id, userId: viewer.id, archivedAt: null }, data: { archivedAt: new Date() } });
+    return this.ownOrThrow(viewer, id);
+  }
+
+  // ───────────── external delivery (a worker calls processDue; adapters do the sending) ─────────────
+
+  async processDue(limit = 50, now = new Date()) {
+    const channels = this.adapters.map((a) => a.channel);
+    if (!channels.length) return { attempted: 0, sent: 0, failed: 0 };
+    const due = await this.prisma.userNotification.findMany({
+      where: { channel: { in: channels }, OR: this.eligible(now) },
+      orderBy: { createdAt: 'asc' },
+      take: limit,
+      select: { id: true },
+    });
+    let attempted = 0, sent = 0, failed = 0;
+    for (const { id } of due) {
+      const r = await this.deliver(id, now);
+      if (!r) continue; // claimed by another worker
+      attempted++;
+      r.status === UserNotificationStatus.SENT ? sent++ : failed++;
+    }
+    return { attempted, sent, failed };
+  }
+
+  /** Administrators re-queue a permanently failed external notification and try it right away. */
+  async retry(id: string) {
+    const n = await this.prisma.userNotification.findUnique({ where: { id } });
+    if (!n) throw err(NotFoundException, 'NOTIFICATION_NOT_FOUND', 'Notification not found');
+    if (n.channel === NotificationChannel.IN_APP) throw err(ConflictException, 'NOT_RETRYABLE', 'In-app notifications are not delivered externally');
+    if (n.status !== UserNotificationStatus.FAILED) throw err(ConflictException, 'NOT_RETRYABLE', 'Only failed notifications can be retried');
+    const reset = await this.prisma.userNotification.updateMany({
+      where: { id, status: UserNotificationStatus.FAILED },
+      data: { status: UserNotificationStatus.PENDING, attempts: 0, nextAttemptAt: null, lastError: null },
+    });
+    if (reset.count !== 1) throw err(ConflictException, 'NOT_RETRYABLE', 'Only failed notifications can be retried');
+    if (this.adapters.some((a) => a.channel === n.channel)) await this.deliver(id);
+    return this.view(await this.prisma.userNotification.findUniqueOrThrow({ where: { id } }), true);
+  }
+
+  /** Claims one row atomically (two workers never send the same one), sends, and records the outcome. */
+  private async deliver(id: string, now = new Date()) {
+    const row = await this.prisma.userNotification.findUnique({ where: { id } });
+    const adapter = row && this.adapters.find((a) => a.channel === row.channel);
+    if (!row || !adapter) return null;
+
+    const claim = await this.prisma.userNotification.updateMany({
+      where: { id, OR: this.eligible(now) },
+      data: { status: UserNotificationStatus.SENDING, attempts: { increment: 1 } },
+    });
+    if (claim.count !== 1) return null;
+    const attempts = row.attempts + 1;
+
+    try {
+      await adapter.send({ id: row.id, userId: row.userId, customerId: row.customerId, type: row.type, title: row.title, message: row.message, relatedType: row.relatedType, relatedId: row.relatedId });
+      return await this.prisma.userNotification.update({
+        where: { id },
+        data: { status: UserNotificationStatus.SENT, sentAt: new Date(), lastError: null, nextAttemptAt: null },
+      });
+    } catch (e: any) {
+      // The failure is recorded (scrubbed: provider errors can echo addresses); the row waits for its next attempt.
+      const lastError = truncate(scrubPersonalData(String(e?.message ?? e ?? 'delivery failed')), 500);
+      return await this.prisma.userNotification.update({
+        where: { id },
+        data: {
+          status: UserNotificationStatus.FAILED,
+          lastError,
+          nextAttemptAt: attempts >= MAX_ATTEMPTS ? null : new Date(now.getTime() + backoffMs(attempts)),
+        },
+      });
+    }
+  }
+
+  private eligible(now: Date): Prisma.UserNotificationWhereInput[] {
+    return [
+      { status: UserNotificationStatus.PENDING, OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }] },
+      { status: UserNotificationStatus.FAILED, attempts: { lt: MAX_ATTEMPTS }, nextAttemptAt: { lte: now } },
+      { status: UserNotificationStatus.SENDING, updatedAt: { lt: new Date(now.getTime() - STUCK_SENDING_MS) } },
+    ];
+  }
+
+  // ───────────── helpers ─────────────
+
+  private async ownOrThrow(viewer: Viewer, id: string) {
+    const n = await this.prisma.userNotification.findFirst({ where: { id, userId: viewer.id } });
+    if (!n) throw err(NotFoundException, 'NOTIFICATION_NOT_FOUND', 'Notification not found');
+    return this.view(n, viewer.role === UserRole.ADMIN);
+  }
+
+  /** Delivery internals (attempts, provider errors) are for administrators; nobody gets customer data, only a reference. */
+  private view(n: UserNotification, admin: boolean) {
+    return {
+      id: n.id,
+      userId: n.userId,
+      customerId: n.customerId,
+      type: n.type,
+      title: n.title,
+      message: n.message,
+      channel: n.channel,
+      status: n.status,
+      readAt: n.readAt,
+      archivedAt: n.archivedAt,
+      relatedType: n.relatedType,
+      relatedId: n.relatedId,
+      createdAt: n.createdAt,
+      ...(admin ? { attempts: n.attempts, lastError: n.lastError, nextAttemptAt: n.nextAttemptAt, sentAt: n.sentAt, eventKey: n.eventKey } : {}),
+    };
+  }
+}

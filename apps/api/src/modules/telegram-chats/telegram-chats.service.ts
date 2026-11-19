@@ -50,9 +50,11 @@ export class TelegramChatsService {
 
     const result = await this.guardUnique(() =>
       this.prisma.$transaction(async (tx) => {
-        // Legacy rows (customers module) hold the raw code; new rows hold the hash.
+        // New rows hold the hash. Legacy rows (customers module) hold the raw 32-char code, so the raw value is also
+        // tried, but never when it looks like a stored hash: a leaked database value must not work as a token.
+        const candidates = /^[0-9a-f]{64}$/.test(dto.token) ? [hash] : [hash, dto.token];
         const pending = await tx.telegramChat.findFirst({
-          where: { linkCode: { in: [hash, dto.token] }, isVerified: false, customerId: { not: null } },
+          where: { linkCode: { in: candidates }, isVerified: false, customerId: { not: null } },
         });
         if (!pending) throw err(BadRequestException, 'INVALID_TOKEN', 'This link is invalid or has already been used');
         if (!pending.linkCodeExpiresAt || pending.linkCodeExpiresAt <= now) {
