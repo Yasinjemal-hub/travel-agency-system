@@ -370,8 +370,13 @@ export class SalesService {
     customer: Awaited<ReturnType<SalesService['assertActiveCustomer']>>,
     trip: ReturnType<PassengersService['tripDates']>,
   ) {
-    if (given?.length) return this.passengers.prepareRows(saleId, given, trip, customer);
-    return { rows: [this.passengers.defaultLeadPassenger(saleId, customer, trip)], warnings: [] as unknown[] };
+    // A nested create gets the sale id from the relation, so the rows must not carry one.
+    const nested = (rows: Prisma.PassengerUncheckedCreateInput[]) => rows.map(({ saleId: _saleId, ...row }) => row);
+    if (given?.length) {
+      const { rows, warnings } = this.passengers.prepareRows(saleId, given, trip, customer);
+      return { rows: nested(rows), warnings };
+    }
+    return { rows: nested([this.passengers.defaultLeadPassenger(saleId, customer, trip)]), warnings: [] as unknown[] };
   }
 
   /** Passport warnings (e.g. "expires within 6 months of the trip") ride along with the created sale. */

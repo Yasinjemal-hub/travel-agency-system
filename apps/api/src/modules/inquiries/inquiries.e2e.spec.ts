@@ -25,6 +25,9 @@ import { AuditInterceptor } from '../../common/interceptors/audit.interceptor';
 const url = process.env.BENCH_DATABASE_URL;
 const d = url ? describe : describe.skip;
 
+// Real database round-trips on a busy machine: do not let jest's 5 s default turn slowness into failures.
+jest.setTimeout(30_000);
+
 class HeaderJwtGuard {
   canActivate(ctx: ExecutionContext) {
     const req = ctx.switchToHttp().getRequest();

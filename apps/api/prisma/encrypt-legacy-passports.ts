@@ -16,6 +16,13 @@ const PASSPORT = /^[A-Z0-9]{5,20}$/;
 async function main() {
   const crypto = new PassportCryptoService({ get: (n) => process.env[n] });
   const prisma = new PrismaClient();
+  const column = await prisma.$queryRaw<Array<{ n: number }>>`
+    SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'passengers' AND column_name = 'passport_no'`;
+  if (column[0].n === 0) {
+    console.log('passengers.passport_no no longer exists: nothing to encrypt.');
+    await prisma.$disconnect();
+    return;
+  }
   const rows = await prisma.$queryRaw<Array<{ id: string; sale_id: string; passport_no: string }>>`
     SELECT id, sale_id, passport_no FROM passengers WHERE passport_no IS NOT NULL ORDER BY created_at`;
 

@@ -10,6 +10,7 @@
     "lint": "eslint src --ext .ts",
     "test": "jest",
     "test:cov": "jest --coverage",
+    "test:db": "jest --runInBand src/common/references/database-foundation src/modules/inquiries/inquiries.e2e src/modules/sales/sales.e2e src/modules/passengers/passengers.e2e",
     "db:migrate": "npx prisma migrate dev",
     "db:deploy": "npx prisma migrate deploy",
     "db:seed": "npx prisma db seed",

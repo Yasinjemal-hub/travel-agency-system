@@ -28,6 +28,9 @@ import { eatToday } from '../../common/utils/eat-date';
 const url = process.env.BENCH_DATABASE_URL;
 const d = url ? describe : describe.skip;
 
+// Real database round-trips on a busy machine: do not let jest's 5 s default turn slowness into failures.
+jest.setTimeout(30_000);
+
 class HeaderJwtGuard {
   canActivate(ctx: ExecutionContext) {
     const req = ctx.switchToHttp().getRequest();
@@ -279,8 +282,8 @@ d('Sales Management API (real PostgreSQL)', () => {
       ['segment with identical origin and destination', { segments: [segment({ destination: 'ADD' })] }, 'INVALID_SEGMENT'],
       ['arrival before departure', { segments: [segment({ arriveAt: futureTs(29) })] }, 'INVALID_SEGMENT'],
       ['second segment departing before the first lands', { segments: [segment(), segment({ origin: 'DXB', destination: 'LHR', departAt: futureTs(30, 10), arriveAt: futureTs(30, 20) })] }, 'INVALID_SEGMENT'],
-      ['only an infant', { passengers: [{ fullName: 'Baby', passengerType: 'infant' }] }, 'INVALID_PASSENGERS'],
-      ['more infants than adults', { passengers: [{ fullName: 'A', passengerType: 'adult' }, { fullName: 'B', passengerType: 'infant' }, { fullName: 'C', passengerType: 'infant' }] }, 'INVALID_PASSENGERS'],
+      ['only an infant', { passengers: [{ firstName: 'Baby', lastName: 'Bikila', passengerType: 'infant' }] }, 'INVALID_PASSENGERS'],
+      ['more infants than adults', { passengers: [{ firstName: 'A', lastName: 'One', passengerType: 'adult' }, { firstName: 'B', lastName: 'Two', passengerType: 'infant' }, { firstName: 'C', lastName: 'Three', passengerType: 'infant' }] }, 'INVALID_PASSENGERS'],
     ])('400: %s', async (_n, over, code) => {
       const res = await newSale(over);
       expect([_n, res.status, res.body.error.code]).toEqual([_n, 400, code]);

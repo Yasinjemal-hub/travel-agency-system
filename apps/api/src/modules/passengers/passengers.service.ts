@@ -6,6 +6,7 @@ import { PassportCryptoService, maskPassport } from '../../common/crypto/passpor
 import { hasPermission } from '../../common/constants/permissions.matrix';
 import { auditTime } from '../../common/utils/audit-time';
 import { eatToday } from '../../common/utils/eat-date';
+import { LOCKING_TX } from '../../common/utils/tx-options';
 import { CreatePassengerDto, PassengerInputDto, UpdatePassengerDto } from './dto/passenger.dto';
 import {
   PassengerType,
@@ -164,6 +165,7 @@ export class PassengersService {
       passengerType: row.passengerType,
       nationality: row.nationality,
       ticketNumber: row.ticketNumber,
+      customerId: row.customerId,
       hasPassport: !!row.passportNumberEnc,
       version: row.version,
       createdAt: row.createdAt,
@@ -417,7 +419,7 @@ export class PassengersService {
         await this.audit(tx, actor, 'passengers', 'CREATE', row.id, null, after);
         await this.audit(tx, actor, 'sales', 'PASSENGER_ADDED', saleId, null, { passengerId: row.id, name: row.fullName, passengerType: row.passengerType });
         return { row, warnings };
-      });
+      }, LOCKING_TX);
     } catch (err) {
       // Two simultaneous requests with one passport: the unique index lets exactly one in.
       if (this.isPassportCollision(err)) throw this.duplicate(undefined, 'passport');
@@ -521,7 +523,7 @@ export class PassengersService {
           changes: this.changedFields(beforeSnap, afterSnap),
         });
         return { row, warnings };
-      });
+      }, LOCKING_TX);
     } catch (err) {
       if (this.isPassportCollision(err)) throw this.duplicate(undefined, 'passport');
       throw err;
