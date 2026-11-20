@@ -166,8 +166,8 @@ d('Domain events outbox and dispatcher (real PostgreSQL)', () => {
       const ids: string[] = [];
       for (let i = 0; i < 20; i++) ids.push(await emit());
       const [a, b] = await Promise.all([dispatcher.processDue(200), dispatcher.processDue(200)]);
-      await drain();
-      expect(a.claimed + b.claimed).toBeGreaterThanOrEqual(20); // other suites' leftovers may add to the total
+      const rest = await drain();
+      expect(a.claimed + b.claimed + rest.claimed).toBeGreaterThanOrEqual(20); // between them, all 20 (other suites' leftovers may add)
       const events = await prisma.domainEvent.findMany({ where: { aggregateId: { in: ids } } });
       expect(events.every((e) => e.status === 'DONE' && e.attempts === 1)).toBe(true); // exactly one attempt each
       for (const id of ids) expect(await inbox(u.finance1, id)).toHaveLength(1);

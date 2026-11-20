@@ -1,15 +1,42 @@
 import { Module } from '@nestjs/common';
+import { NotificationChannel } from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+import { QueueModule } from '../queue/queue.module';
+import { IntegrationsCommonModule } from '../integrations/common/integrations-common.module';
+import { ProviderRegistry } from '../integrations/common/provider-registry';
 import { NotificationsController } from './notifications.controller';
 import { NOTIFICATION_ADAPTERS, NotificationsService } from './notifications.service';
+import { StaffChannelAdapter } from './delivery/staff-channel-adapter';
+import { CustomerDeliveryService } from './delivery/customer-delivery.service';
+import { DeliveryRunner } from './delivery/delivery.runner';
+import { CustomerMessagesService } from './orchestrator/customer-messages.service';
 
 /**
- * Notification Management: creation (`NotificationsService.publish`, called by other modules when business events
- * happen), the per-user inbox API, and delivery bookkeeping. Actual Telegram / e-mail sending is NOT here: provide
- * adapters under NOTIFICATION_ADAPTERS and call `processDue()` from a worker or scheduler.
+ * Notification Management: creation (`NotificationsService.publish`, called by the event dispatcher), the per-user
+ * inbox API, and delivery for both queues.
+ *
+ *  - Staff: in-app rows are written already SENT; Telegram / e-mail copies (only for people who opted in) are sent by
+ *    `NotificationsService.processDue` through the providers registered in the ProviderRegistry.
+ *  - Customers: messages are queued in `notifications` and sent by `CustomerDeliveryService`.
+ * Providers (Telegram, SMTP) live in their own modules and register themselves; nothing here imports a vendor.
  */
 @Module({
+  imports: [IntegrationsCommonModule, QueueModule],
   controllers: [NotificationsController],
-  providers: [NotificationsService, { provide: NOTIFICATION_ADAPTERS, useValue: [] }],
-  exports: [NotificationsService],
+  providers: [
+    NotificationsService,
+    {
+      provide: NOTIFICATION_ADAPTERS,
+      inject: [ProviderRegistry, PrismaService],
+      useFactory: (registry: ProviderRegistry, prisma: PrismaService) => [
+        new StaffChannelAdapter(NotificationChannel.TELEGRAM, registry, prisma),
+        new StaffChannelAdapter(NotificationChannel.EMAIL, registry, prisma),
+      ],
+    },
+    CustomerMessagesService,
+    CustomerDeliveryService,
+    DeliveryRunner,
+  ],
+  exports: [NotificationsService, CustomerMessagesService, CustomerDeliveryService, DeliveryRunner],
 })
 export class NotificationsModule {}

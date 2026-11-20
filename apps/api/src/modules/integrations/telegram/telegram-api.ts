@@ -1,0 +1,88 @@
+import { FetchLike, fetchWithTimeout } from '../common/http';
+import { ProviderError } from '../common/provider-error';
+
+export interface TelegramApiConfig {
+  token: string;
+  apiBase: string;
+}
+
+interface TelegramResponse<T> {
+  ok: boolean;
+  result?: T;
+  error_code?: number;
+  description?: string;
+  parameters?: { retry_after?: number };
+}
+
+/** Descriptions Telegram uses when the RECIPIENT is gone (as opposed to our request being wrong). */
+const UNREACHABLE = /(bot was blocked|user is deactivated|chat not found|bot was kicked|have no rights to send|PEER_ID_INVALID|chat_write_forbidden)/i;
+
+/** Maps a Telegram failure to the error kind the delivery layer understands. Never includes the URL or the token. */
+export function classifyTelegramError(method: string, status: number, body: TelegramResponse<unknown> | null): ProviderError {
+  const code = body?.error_code ?? status;
+  const description = body?.description ?? '';
+  const tag = `telegram ${method} failed (${code})`;
+  if (code === 429) return new ProviderError('RATE_LIMITED', tag, { code: '429', retryAfterMs: (body?.parameters?.retry_after ?? 1) * 1000 });
+  if (code === 403 || (code === 400 && UNREACHABLE.test(description))) return new ProviderError('RECIPIENT_UNREACHABLE', tag, { code: String(code) });
+  if (code === 401 || code === 404) return new ProviderError('PERMANENT', tag, { code: String(code) }); // bad / revoked token
+  if (code === 409) return new ProviderError('PERMANENT', tag, { code: '409' }); // webhook/polling conflict: an operator decision
+  if (code >= 500) return new ProviderError('TRANSIENT', tag, { code: String(code) });
+  return new ProviderError('PERMANENT', tag, { code: String(code) }); // other 4xx: our request is wrong, retrying cannot help
+}
+
+/**
+ * A thin Telegram Bot API client over fetch: bounded by a timeout, with every failure translated to a ProviderError.
+ * It is the only place that knows the token-bearing URL, and that URL never reaches a log or an error message.
+ */
+export class TelegramApi {
+  constructor(
+    private readonly cfg: TelegramApiConfig,
+    private readonly fetchImpl: FetchLike = fetch as unknown as FetchLike,
+  ) {}
+
+  async call<T>(method: string, params: Record<string, unknown> = {}, timeoutMs = 10_000): Promise<T> {
+    const res = await fetchWithTimeout(
+      this.fetchImpl,
+      `${this.cfg.apiBase}/bot${this.cfg.token}/${method}`,
+      { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(params) },
+      timeoutMs,
+    );
+    let body: TelegramResponse<T> | null = null;
+    try {
+      body = JSON.parse(await res.text()) as TelegramResponse<T>;
+    } catch {
+      body = null; // a proxy error page, a truncated body...
+    }
+    if (!res.ok || !body?.ok) {
+      if (!body) throw new ProviderError(res.status >= 500 || res.status === 0 ? 'TRANSIENT' : 'PERMANENT', `telegram ${method} failed (${res.status}, unreadable response)`, { code: String(res.status) });
+      throw classifyTelegramError(method, res.status, body);
+    }
+    return body.result as T;
+  }
+
+  sendMessage(chatId: string, text: string, html = false) {
+    return this.call<{ message_id: number }>('sendMessage', {
+      chat_id: chatId,
+      text,
+      disable_web_page_preview: true,
+      ...(html ? { parse_mode: 'HTML' } : {}),
+    });
+  }
+
+  getMe() {
+    return this.call<{ id: number; username?: string }>('getMe', {}, 8_000);
+  }
+
+  setWebhook(url: string, secretToken: string) {
+    return this.call<boolean>('setWebhook', { url, secret_token: secretToken, allowed_updates: ['message', 'my_chat_member'], drop_pending_updates: false });
+  }
+
+  deleteWebhook() {
+    return this.call<boolean>('deleteWebhook', { drop_pending_updates: false });
+  }
+
+  /** Long polling: Telegram holds the request open for `timeoutSeconds`; our own timeout must be longer. */
+  getUpdates(offset: number | undefined, timeoutSeconds: number) {
+    return this.call<Array<Record<string, any>>>('getUpdates', { offset, timeout: timeoutSeconds, allowed_updates: ['message', 'my_chat_member'] }, (timeoutSeconds + 10) * 1000);
+  }
+}

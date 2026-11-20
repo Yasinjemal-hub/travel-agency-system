@@ -1,0 +1,111 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { PrismaService } from '../../../prisma/prisma.service';
+import { structuredLog } from '../../../common/logging/structured-log';
+import { shortHash } from '../../../common/logging/redact';
+import { TelegramChatsService } from '../../telegram-chats/telegram-chats.service';
+import { TOKEN_RE } from '../../telegram-chats/telegram-chat-rules';
+import { IntegrationsConfig } from '../common/integrations.config';
+import { STAFF_PAYLOAD_PREFIX, StaffTelegramLinkService } from '../common/staff-telegram-link.service';
+import { TelegramProvider } from './telegram.provider';
+
+/** What the bot says. Plain text, no user-controlled content except the customer's own first name, never in markup. */
+export const REPLIES = {
+  greeting: 'Welcome to Sky Link Travel Agency. To receive updates about your trip here, please open the personal link your travel agent gave you.',
+  customerLinked: 'Thank you! Your Telegram is now linked. We will send your trip updates here.',
+  staffLinked: 'Done. This chat is now linked to your staff account. You can turn on Telegram notifications in your notification settings.',
+  invalidLink: 'This link is invalid or has already been used. Please ask for a new one.',
+  expiredLink: 'This link has expired. Please ask for a new one.',
+  alreadyLinked: 'This Telegram account is already linked. Please contact your travel agent if you need help.',
+  notLinked: 'This chat is not linked to a customer account yet. Please open the personal link your travel agent gave you.',
+  received: 'Thank you, we received your message and will reply soon.',
+} as const;
+
+const mapVerifyError = (e: any): string => {
+  const code = e?.response?.code ?? e?.getResponse?.()?.code;
+  if (code === 'TOKEN_EXPIRED') return REPLIES.expiredLink;
+  if (code === 'CUSTOMER_ALREADY_LINKED' || code === 'TELEGRAM_ACCOUNT_ALREADY_LINKED' || code === 'TELEGRAM_ACCOUNT_IN_USE') return REPLIES.alreadyLinked;
+  return REPLIES.invalidLink; // never reveal whether a token existed
+};
+
+/**
+ * Interprets one Telegram update (from the webhook or from long polling; identical for both).
+ *  - /start <token>         link a customer (existing verification) or a staff member (`staff_` tokens)
+ *  - any text from a linked customer -> stored as an incoming message for the agents
+ *  - the user blocked / removed the bot -> that chat is marked unreachable (no more sends)
+ */
+@Injectable()
+export class TelegramUpdateHandler {
+  private readonly log = new Logger(TelegramUpdateHandler.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly chats: TelegramChatsService,
+    private readonly staffLinks: StaffTelegramLinkService,
+    private readonly telegram: TelegramProvider,
+    private readonly config: IntegrationsConfig,
+  ) {}
+
+  async handle(update: Record<string, any>): Promise<void> {
+    if (update.my_chat_member) return this.onMembership(update.my_chat_member);
+    const m = update.message;
+    if (!m || m.chat?.type !== 'private' || !m.from || m.from.is_bot) return; // only private chats with real people
+    const text: string = typeof m.text === 'string' ? m.text : '';
+    const chatId = BigInt(m.chat.id);
+
+    const start = /^\/start(?:@\w+)?(?:\s+(\S+))?\s*$/.exec(text);
+    if (start) return this.onStart(m, chatId, start[1]);
+    if (!text) return; // stickers, photos...: not handled in this phase
+
+    const chat = await this.prisma.telegramChat.findUnique({ where: { chatId } });
+    if (!chat || !chat.isVerified || !chat.customerId) {
+      await this.reply(chatId, REPLIES.notLinked);
+      return;
+    }
+    await this.prisma.incomingMessage.create({ data: { chatId, customerId: chat.customerId, text: text.slice(0, 4000) } });
+    structuredLog(this.log, 'log', 'incoming customer message stored', { chat: shortHash(chatId), customerId: chat.customerId });
+    await this.reply(chatId, REPLIES.received);
+  }
+
+  private async onStart(m: Record<string, any>, chatId: bigint, payload?: string) {
+    if (!payload) return this.reply(chatId, REPLIES.greeting);
+    if (!TOKEN_RE.test(payload) && !(payload.startsWith(STAFF_PAYLOAD_PREFIX) && payload.length <= 64)) return this.reply(chatId, REPLIES.invalidLink);
+
+    const telegramUserId = BigInt(m.from.id);
+    try {
+      if (payload.startsWith(STAFF_PAYLOAD_PREFIX)) {
+        await this.staffLinks.verify(payload, chatId, telegramUserId);
+        structuredLog(this.log, 'log', 'staff telegram linked', { chat: shortHash(chatId) });
+        return this.reply(chatId, REPLIES.staffLinked);
+      }
+      await this.chats.verify(
+        { token: payload, telegramUserId: String(m.from.id), chatId: String(m.chat.id), username: m.from.username, firstName: m.from.first_name, lastName: m.from.last_name } as any,
+        { id: null },
+      );
+      structuredLog(this.log, 'log', 'customer telegram linked', { chat: shortHash(chatId) });
+      return this.reply(chatId, REPLIES.customerLinked);
+    } catch (e) {
+      structuredLog(this.log, 'warn', 'telegram link refused', { chat: shortHash(chatId), code: (e as any)?.response?.code });
+      return this.reply(chatId, mapVerifyError(e));
+    }
+  }
+
+  /** `my_chat_member`: the person blocked the bot (kicked) or left. Nothing may be sent to that chat any more. */
+  private async onMembership(change: Record<string, any>) {
+    if (change.chat?.type !== 'private') return;
+    const status = change.new_chat_member?.status;
+    if (status !== 'kicked' && status !== 'left') return;
+    const chatId = BigInt(change.chat.id);
+    await this.prisma.telegramChat.updateMany({ where: { chatId }, data: { status: 'blocked', isActive: false } });
+    await this.staffLinks.forgetChat(chatId);
+    structuredLog(this.log, 'log', 'telegram chat marked unreachable', { chat: shortHash(chatId) });
+  }
+
+  /** A reply is a courtesy: if it fails, the update itself was still handled and must not be retried. */
+  private async reply(chatId: bigint, text: string) {
+    try {
+      await this.telegram.api?.sendMessage(chatId.toString(), text);
+    } catch (e) {
+      structuredLog(this.log, 'warn', 'telegram reply failed', { chat: shortHash(chatId), kind: (e as any)?.kind });
+    }
+  }
+}

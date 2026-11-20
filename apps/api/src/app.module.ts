@@ -16,6 +16,8 @@ import { InquiriesModule } from './modules/inquiries/inquiries.module';
 import { SupportCasesModule } from './modules/support/support-cases.module';
 import { EventsModule } from './modules/events/events.module';
 import { QueueModule } from './modules/queue/queue.module';
+import { IntegrationsCommonModule } from './modules/integrations/common/integrations-common.module';
+import { TelegramModule } from './modules/integrations/telegram/telegram.module';
 import { correlationMiddleware } from './common/correlation/correlation';
 import { AuditInterceptor } from './common/interceptors/audit.interceptor';
 
@@ -23,6 +25,8 @@ import { AuditInterceptor } from './common/interceptors/audit.interceptor';
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
     QueueModule,
+    IntegrationsCommonModule,
+    TelegramModule,
     PrismaModule,
     HealthModule,
     AuthModule,
