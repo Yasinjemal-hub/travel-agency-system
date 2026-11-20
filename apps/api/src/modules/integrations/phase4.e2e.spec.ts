@@ -345,7 +345,7 @@ d('Phase 4: notification events, customer delivery, reminders, preferences (real
       await run(EVENT.PAYMENT_OVERDUE, id, null, { saleId: id, saleReference: 'SAL-2026-00010', customerId, salesAgentId: u.agent, outstanding: '900.00', currency: 'ETB', dueDate: '2026-12-10', sequence: 2 });
       const [a] = await staffMsgs(u.agent, id);
       expect(a.type).toBe('PAYMENT_OVERDUE');
-      expect(a.message).toContain('reminder 2 of 3');
+      expect(a.message).toContain('Reminder 2 of 3 is due');
       expect(await inbox('finance', id)).toEqual(['PAYMENT_OVERDUE']);
     });
 

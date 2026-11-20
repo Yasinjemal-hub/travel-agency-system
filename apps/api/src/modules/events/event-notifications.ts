@@ -102,7 +102,7 @@ const RULES: Record<string, Rule> = {
       {
         type: UserNotificationType.PAYMENT_OVERDUE,
         title: `Payment overdue: ${p.saleReference}`,
-        message: `${p.saleReference}: ${p.outstanding} ${p.currency} was due on ${p.dueDate} (reminder ${p.sequence} of 3 sent to the customer).`,
+        message: `${p.saleReference}: ${p.outstanding} ${p.currency} was due on ${p.dueDate}. Reminder ${p.sequence} of 3 is due to the customer; see the sale for its delivery status.`,
         eventKey: e.dedupeKey,
         userIds: ids(p.salesAgentId),
         roles: [UserRole.FINANCE_OFFICER],

@@ -135,7 +135,7 @@ describe('rules for the remaining events (customer, inquiry, overdue, delivery f
     expect(n).toMatchObject({ type: UserNotificationType.PAYMENT_OVERDUE, userIds: [AGENT], roles: [UserRole.FINANCE_OFFICER], relatedType: 'sales', relatedId: 's1' });
     expect(n.excludeUserIds).toBeUndefined(); // a scheduled, actor-less event: nobody is excluded
     expect(n.message).toContain('900.00 ETB');
-    expect(n.message).toContain('reminder 2 of 3');
+    expect(n.message).toContain('Reminder 2 of 3 is due');
   });
 
   it('customer_message.failed -> whoever caused it, or managers for an automatic message', () => {

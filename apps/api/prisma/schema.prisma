@@ -79,7 +79,10 @@ model Customer {
   gender         String?   @db.VarChar(10)
   dateOfBirth    DateTime? @map("date_of_birth") @db.Date
   nationality    String?   @db.VarChar(100)
-  passportNo     String?   @map("passport_no") @db.VarChar(50)
+  // Encrypted at rest (AES-256-GCM, bound to this row). Never selected into API output or audit snapshots as-is.
+  passportNoEnc  String?   @map("passport_no_enc") @db.Text
+  // Keyed HMAC of the normalised number: exact-match search only; reveals nothing without PASSPORT_INDEX_KEY.
+  passportHash   String?   @map("passport_hash") @db.VarChar(64)
   passportExpiry DateTime? @map("passport_expiry") @db.Date
   address        String?   @db.Text
   notes          String?   @db.Text
@@ -105,7 +108,7 @@ model Customer {
   @@index([isActive, createdAt], map: "idx_customers_active_created_at")
   @@index([fullName(ops: raw("gin_trgm_ops"))], type: Gin, map: "idx_customers_name_trgm")
   @@index([email(ops: raw("gin_trgm_ops"))], type: Gin, map: "idx_customers_email_trgm")
-  @@index([passportNo(ops: raw("gin_trgm_ops"))], type: Gin, map: "idx_customers_passport_trgm")
+  @@index([passportHash], map: "idx_customers_passport_hash")
   @@index([phone(ops: raw("gin_trgm_ops"))], type: Gin, map: "idx_customers_phone_trgm")
   @@map("customers")
 }

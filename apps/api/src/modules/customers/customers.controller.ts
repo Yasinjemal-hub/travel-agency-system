@@ -52,9 +52,14 @@ export class CustomersController {
 
   @Get(':id')
   @RequirePermission('CUSTOMERS', 'READ')
-  @ApiOperation({ summary: 'Get customer profile with tabs and status (CUS-04, CUS-05)' })
-  findOne(@Param('id', ParseUUIDPipe) id: string) {
-    return this.customersService.findOne(id);
+  @ApiOperation({ summary: 'Get customer profile with tabs and status (CUS-04, CUS-05). The passport number is masked; ?revealPassport=true shows it to roles that sell, and is audited' })
+  findOne(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: { role: UserRole },
+    @AuditCtx() audit: AuditContext,
+    @Query('revealPassport') revealPassport?: string,
+  ) {
+    return this.customersService.findOne(id, user, audit, revealPassport === 'true');
   }
 
   @Patch(':id')

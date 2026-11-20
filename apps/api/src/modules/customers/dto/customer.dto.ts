@@ -123,7 +123,7 @@ export class CreateCustomerDto {
 
   @ApiPropertyOptional({ example: 'EP1234567', maxLength: 50 })
   @IsOptional()
-  @Transform(trim)
+  @Transform(({ value }) => (typeof value === 'string' ? (value.includes('*') ? undefined : value.trim()) : value)) // the API returns it masked ("*****4567"); echoing that back means "unchanged"
   @IsString()
   @MaxLength(50)
   passportNo?: string;
@@ -192,7 +192,7 @@ export class UpdateCustomerDto {
 
   @ApiPropertyOptional({ maxLength: 50, nullable: true })
   @IsOptional()
-  @Transform(trim)
+  @Transform(({ value }) => (typeof value === 'string' ? (value.includes('*') ? undefined : value.trim()) : value)) // the API returns it masked ("*****4567"); echoing that back means "unchanged"
   @IsString()
   @MaxLength(50)
   passportNo?: string;

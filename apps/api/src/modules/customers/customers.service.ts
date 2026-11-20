@@ -23,7 +23,8 @@ import {
 import { hasPermission } from '../../common/constants/permissions.matrix';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 import { Prisma, UserRole } from '@prisma/client';
-import { randomBytes } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
+import { PassportCryptoService, maskPassport } from '../../common/crypto/passport-crypto.service';
 
 const TELEGRAM_SUMMARY = {
   select: { chatId: true, username: true, status: true, linkedAt: true },
@@ -42,6 +43,9 @@ const SORT_COLUMNS: Record<CustomerSortField, string> = {
 
 /** Escape LIKE wildcards so user input is matched literally. */
 const escapeLike = (v: string) => v.replace(/[\\%_]/g, '\\$&');
+
+/** One scope for every customer: exact-match passport search needs the same number to hash the same everywhere. */
+const CUSTOMER_PASSPORT_SCOPE = 'customers';
 
 const bigintReplacer = (_k: string, v: unknown) => (typeof v === 'bigint' ? v.toString() : v);
 
@@ -75,7 +79,37 @@ function serializeNotification<T extends { chatId: bigint | null; telegramMessag
 
 @Injectable()
 export class CustomersService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private crypto: PassportCryptoService,
+  ) {}
+
+  // ───────────── passport protection ─────────────
+
+  /** Encrypted columns for a passport number: AES-256-GCM bound to this row, plus the keyed search hash. */
+  private passportColumns(id: string, passportNumber: string) {
+    const normalized = this.crypto.normalize(passportNumber);
+    return { passportNoEnc: this.crypto.encrypt(normalized, id), passportHash: this.crypto.index(normalized, CUSTOMER_PASSPORT_SCOPE) };
+  }
+
+  private plainPassport(row: { id: string; passportNoEnc?: string | null }): string | null {
+    if (!row.passportNoEnc) return null;
+    try {
+      return this.crypto.decrypt(row.passportNoEnc, row.id);
+    } catch {
+      return null; // a value that cannot be decrypted is reported as absent, never as garbage or an error that leaks
+    }
+  }
+
+  /**
+   * The shape the API returns: no ciphertext, no hash, and the passport number MASKED ("*****4567") unless the caller
+   * was explicitly allowed to reveal it. Everything that returns a customer goes through here.
+   */
+  private present<T extends { id: string; passportNoEnc?: string | null; passportHash?: string | null; telegramChats?: Array<{ chatId: bigint | null }> }>(c: T, reveal = false) {
+    const { passportNoEnc, passportHash: _hash, ...rest } = c;
+    const plain = this.plainPassport({ id: c.id, passportNoEnc });
+    return { ...serializeChats(rest as Omit<T, 'passportNoEnc' | 'passportHash'>), passportNo: plain ? (reveal ? plain : maskPassport(plain)) : null, hasPassport: !!plain };
+  }
 
   /**
    * The 409 carries only what the caller needs to link to the existing profile (id, name, phone).
@@ -95,8 +129,13 @@ export class CustomersService {
   /** Audit snapshots hold the customer's own columns only, never joined relations, whatever the caller loaded. */
   private snapshot(v: unknown): string | null {
     if (!v) return null;
-    const { telegramChats: _chats, ...columns } = v as Record<string, unknown>;
-    return JSON.stringify(columns, bigintReplacer);
+    // The passport number never reaches the audit log: not in clear, not as ciphertext, not as the full search hash.
+    // A short keyed digest shows THAT it changed (and lets two entries be compared), never what it is.
+    const { telegramChats: _chats, passportNoEnc, passportHash, passportNo: _legacy, ...columns } = v as Record<string, unknown>;
+    return JSON.stringify(
+      { ...columns, hasPassport: !!passportNoEnc, passportDigest: typeof passportHash === 'string' ? passportHash.slice(0, 10) : null },
+      bigintReplacer,
+    );
   }
 
   private async audit(
@@ -141,15 +180,17 @@ export class CustomersService {
         const existing = await tx.customer.findUnique({ where: { phone } });
         if (existing) throw this.duplicatePhone(existing, phone);
 
+        const id = randomUUID(); // known up front: the passport ciphertext is bound to the row id
         const customer = await tx.customer.create({
           data: {
+            id,
             fullName: dto.fullName,
             phone,
             email: dto.email,
             gender: dto.gender,
             dateOfBirth: dto.dateOfBirth ? new Date(dto.dateOfBirth) : null,
             nationality: dto.nationality,
-            passportNo: dto.passportNo,
+            ...(dto.passportNo ? this.passportColumns(id, dto.passportNo) : {}),
             passportExpiry: dto.passportExpiry ? new Date(dto.passportExpiry) : null,
             address: dto.address,
             notes: dto.notes,
@@ -169,7 +210,7 @@ export class CustomersService {
         });
         return customer;
       });
-      return serializeChats(created);
+      return this.present(created);
     } catch (err) {
       // Concurrent request won the race on the unique index
       if (this.isUniquePhoneViolation(err)) {
@@ -259,8 +300,10 @@ export class CustomersService {
         Prisma.sql`full_name ILIKE ${like}`,
         Prisma.sql`phone ILIKE ${like}`,
         Prisma.sql`email ILIKE ${like}`,
-        Prisma.sql`passport_no ILIKE ${like}`,
       ];
+      // The passport is stored encrypted, so it cannot be substring-searched: an EXACT number matches through its keyed hash.
+      const asPassport = this.crypto.normalize(term);
+      if (/^[A-Z0-9]{5,20}$/.test(asPassport)) fields.push(Prisma.sql`passport_hash = ${this.crypto.index(asPassport, CUSTOMER_PASSPORT_SCOPE)}`);
       // Phones are stored as +251...; let "0911 22-33" and "911" match too.
       const digits = term.replace(/[\s\-()+]/g, '');
       if (/^\d{3,}$/.test(digits)) {
@@ -316,13 +359,17 @@ export class CustomersService {
     const byId = new Map(rows.map((r) => [r.id, r]));
     const data = ids.map((id) => byId.get(id)).filter((r): r is (typeof rows)[number] => !!r);
 
-    return { data: data.map(serializeChats), total, page, pageSize };
+    return { data: data.map((c) => this.present(c)), total, page, pageSize };
   }
 
   /**
    * CUS-04 & CUS-05: Customer profile with tabs & link status
    */
-  async findOne(id: string) {
+  async findOne(id: string, actor?: { role: UserRole }, audit?: AuditContext, revealPassport = false) {
+    // Only roles that sell may see the full number (same rule as passengers); everyone else gets 403, never a silent mask.
+    if (revealPassport && !(actor && hasPermission(actor.role, 'SALES', 'UPDATE'))) {
+      throw new ForbiddenException({ code: 'REVEAL_FORBIDDEN', message: 'Your role cannot view full passport numbers' });
+    }
     const customer = await this.prisma.customer.findUnique({
       where: { id },
       include: {
@@ -373,8 +420,15 @@ export class CustomersService {
       ? { isLinked: true, username: linkedChat.username, chatId: linkedChat.chatId!.toString() }
       : { isLinked: false };
 
+    const reveal = revealPassport && !!customer.passportNoEnc;
+    if (reveal) {
+      // Every disclosure is on record: who, when, from where. Never the number itself.
+      await this.prisma.auditLog.create({
+        data: { userId: audit?.userId ?? null, action: 'PASSPORT_REVEALED', entityType: 'customers', entityId: id, ipAddress: audit?.ipAddress ?? null },
+      });
+    }
     return {
-      ...serializeChats(customer),
+      ...this.present(customer, reveal),
       notifications: customer.notifications.map(serializeNotification),
       telegramStatus,
     };
@@ -404,8 +458,17 @@ export class CustomersService {
         const changes: Prisma.CustomerUncheckedUpdateInput = {};
         if (dto.fullName !== undefined && dto.fullName !== before.fullName) changes.fullName = dto.fullName;
         if (phone && phone !== before.phone) changes.phone = phone;
-        for (const k of ['email', 'gender', 'nationality', 'passportNo', 'address', 'notes'] as const) {
+        for (const k of ['email', 'gender', 'nationality', 'address', 'notes'] as const) {
           if (dto[k] !== undefined && dto[k] !== before[k]) changes[k] = dto[k];
+        }
+        // Passport: compared by its keyed hash (never by decrypting for a comparison); an empty value clears it.
+        if (dto.passportNo !== undefined) {
+          if (!dto.passportNo.trim()) {
+            if (before.passportNoEnc) Object.assign(changes, { passportNoEnc: null, passportHash: null });
+          } else {
+            const next = this.passportColumns(id, dto.passportNo);
+            if (next.passportHash !== before.passportHash) Object.assign(changes, next);
+          }
         }
         if (dto.dateOfBirth && dto.dateOfBirth.slice(0, 10) !== day(before.dateOfBirth)) {
           changes.dateOfBirth = new Date(dto.dateOfBirth);
@@ -415,7 +478,7 @@ export class CustomersService {
         }
         if (dto.isActive !== undefined && dto.isActive !== before.isActive) changes.isActive = dto.isActive;
 
-        if (Object.keys(changes).length === 0) return serializeChats(before);
+        if (Object.keys(changes).length === 0) return this.present(before);
 
         const after = await tx.customer.update({
           where: { id },
@@ -424,7 +487,7 @@ export class CustomersService {
         });
         const toggled = 'isActive' in changes;
         await this.audit(tx, audit, toggled ? (after.isActive ? 'REACTIVATE' : 'DEACTIVATE') : 'UPDATE', id, before, after);
-        return serializeChats(after);
+        return this.present(after);
       });
     } catch (err) {
       if (phone && this.isUniquePhoneViolation(err)) {
@@ -444,7 +507,7 @@ export class CustomersService {
     return this.prisma.$transaction(async (tx) => {
       const before = await tx.customer.findUnique({ where: { id }, include: { telegramChats: TELEGRAM_SUMMARY } });
       if (!before) throw new NotFoundException(`Customer with ID ${id} not found`);
-      if (before.isActive === isActive) return serializeChats(before);
+      if (before.isActive === isActive) return this.present(before);
 
       const after = await tx.customer.update({
         where: { id },
@@ -452,7 +515,7 @@ export class CustomersService {
         include: { telegramChats: TELEGRAM_SUMMARY },
       });
       await this.audit(tx, audit, isActive ? 'REACTIVATE' : 'DEACTIVATE', id, before, after);
-      return serializeChats(after);
+      return this.present(after);
     });
   }
 
