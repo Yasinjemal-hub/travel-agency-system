@@ -1,0 +1,174 @@
+import { REPLIES, TelegramUpdateHandler } from './telegram-update.handler';
+import { TelegramWebhookGuard } from './telegram-webhook.controller';
+
+const TOKEN43 = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNO12'; // 43 chars: a customer token
+const STAFF_TOKEN = `staff_${TOKEN43}`;
+
+function setup(over: { chat?: any; verify?: jest.Mock; staffVerify?: jest.Mock } = {}) {
+  const sent: Array<[string, string]> = [];
+  const prisma: any = {
+    telegramChat: { findUnique: jest.fn().mockResolvedValue(over.chat ?? null), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    incomingMessage: { create: jest.fn().mockResolvedValue({}) },
+  };
+  const chats: any = { verify: over.verify ?? jest.fn().mockResolvedValue({}) };
+  const staffLinks: any = { verify: over.staffVerify ?? jest.fn().mockResolvedValue({ userId: 'u1' }), forgetChat: jest.fn().mockResolvedValue({ count: 1 }) };
+  const telegram: any = { api: { sendMessage: jest.fn(async (chat: string, text: string) => sent.push([chat, text])) } };
+  const handler = new TelegramUpdateHandler(prisma, chats, staffLinks, telegram, {} as any);
+  return { handler, prisma, chats, staffLinks, sent };
+}
+
+const msg = (text: string | undefined, over: Record<string, any> = {}) => ({
+  update_id: 1,
+  message: { message_id: 1, chat: { id: 555, type: 'private' }, from: { id: 777, is_bot: false, username: 'abebe', first_name: 'Abebe' }, text, ...over },
+});
+
+describe('TelegramUpdateHandler', () => {
+  describe('/start', () => {
+    it('without a payload: a greeting, nothing is linked', async () => {
+      const { handler, chats, staffLinks, sent } = setup();
+      await handler.handle(msg('/start'));
+      expect(sent).toEqual([['555', REPLIES.greeting]]);
+      expect(chats.verify).not.toHaveBeenCalled();
+      expect(staffLinks.verify).not.toHaveBeenCalled();
+    });
+
+    it('with a customer token: runs the EXISTING customer verification as the bot, with the Telegram identity', async () => {
+      const { handler, chats, sent } = setup();
+      await handler.handle(msg(`/start ${TOKEN43}`));
+      expect(chats.verify).toHaveBeenCalledWith(
+        { token: TOKEN43, telegramUserId: '777', chatId: '555', username: 'abebe', firstName: 'Abebe', lastName: undefined },
+        { id: null },
+      );
+      expect(sent).toEqual([['555', REPLIES.customerLinked]]);
+    });
+
+    it('with a staff token: links the staff chat instead', async () => {
+      const { handler, chats, staffLinks, sent } = setup();
+      await handler.handle(msg(`/start ${STAFF_TOKEN}`));
+      expect(staffLinks.verify).toHaveBeenCalledWith(STAFF_TOKEN, 555n, 777n);
+      expect(chats.verify).not.toHaveBeenCalled();
+      expect(sent).toEqual([['555', REPLIES.staffLinked]]);
+    });
+
+    it.each([
+      ['TOKEN_EXPIRED', REPLIES.expiredLink],
+      ['CUSTOMER_ALREADY_LINKED', REPLIES.alreadyLinked],
+      ['TELEGRAM_ACCOUNT_ALREADY_LINKED', REPLIES.alreadyLinked],
+      ['INVALID_TOKEN', REPLIES.invalidLink],
+      ['SOMETHING_UNEXPECTED', REPLIES.invalidLink], // never reveals whether a token existed
+    ])('a refused link (%s) gets a friendly, non-revealing reply', async (code, reply) => {
+      const verify = jest.fn().mockRejectedValue({ response: { code } });
+      const { handler, sent } = setup({ verify });
+      await handler.handle(msg(`/start ${TOKEN43}`));
+      expect(sent).toEqual([['555', reply]]);
+    });
+
+    it('a malformed payload is refused without touching the database', async () => {
+      const { handler, chats, staffLinks, sent } = setup();
+      await handler.handle(msg('/start <script>alert(1)</script>'));
+      await handler.handle(msg('/start short'));
+      expect(chats.verify).not.toHaveBeenCalled();
+      expect(staffLinks.verify).not.toHaveBeenCalled();
+      expect(sent.every(([, t]) => t === REPLIES.invalidLink || t === REPLIES.greeting)).toBe(true);
+    });
+
+    it('accepts /start@BotName and extra spaces', async () => {
+      const { handler, chats } = setup();
+      await handler.handle(msg(`/start@TravelAgencyEtBot ${TOKEN43}  `));
+      expect(chats.verify).toHaveBeenCalled();
+    });
+
+    it('a failing reply never fails the update (the link itself was handled)', async () => {
+      const { handler } = setup();
+      (handler as any).telegram.api.sendMessage = jest.fn().mockRejectedValue(new Error('blocked'));
+      await expect(handler.handle(msg('/start'))).resolves.toBeUndefined();
+    });
+  });
+
+  describe('messages from customers', () => {
+    it('stores the text of a linked, verified customer for the agents, and acknowledges', async () => {
+      const { handler, prisma, sent } = setup({ chat: { isVerified: true, customerId: 'cust-1' } });
+      await handler.handle(msg('Can I change my seat?'));
+      expect(prisma.incomingMessage.create).toHaveBeenCalledWith({ data: { chatId: 555n, customerId: 'cust-1', text: 'Can I change my seat?' } });
+      expect(sent).toEqual([['555', REPLIES.received]]);
+    });
+
+    it('text from an unknown chat is NOT stored; the sender is told how to link', async () => {
+      const { handler, prisma, sent } = setup({ chat: null });
+      await handler.handle(msg('hello'));
+      expect(prisma.incomingMessage.create).not.toHaveBeenCalled();
+      expect(sent).toEqual([['555', REPLIES.notLinked]]);
+    });
+
+    it('an unverified chat is treated like an unknown one', async () => {
+      const { handler, prisma } = setup({ chat: { isVerified: false, customerId: 'cust-1' } });
+      await handler.handle(msg('hello'));
+      expect(prisma.incomingMessage.create).not.toHaveBeenCalled();
+    });
+
+    it('very long text is bounded', async () => {
+      const { handler, prisma } = setup({ chat: { isVerified: true, customerId: 'c' } });
+      await handler.handle(msg('x'.repeat(10_000)));
+      expect(prisma.incomingMessage.create.mock.calls[0][0].data.text).toHaveLength(4000);
+    });
+  });
+
+  describe('updates that are ignored', () => {
+    it.each([
+      ['group chats', msg('hi', { chat: { id: -100, type: 'group' } })],
+      ['messages from bots', msg('hi', { from: { id: 9, is_bot: true } })],
+      ['photos / stickers (no text)', msg(undefined)],
+      ['an update with no message', { update_id: 2 }],
+    ])('%s', async (_n, update) => {
+      const { handler, prisma, chats, sent } = setup({ chat: { isVerified: true, customerId: 'c' } });
+      await handler.handle(update as any);
+      expect(prisma.incomingMessage.create).not.toHaveBeenCalled();
+      expect(chats.verify).not.toHaveBeenCalled();
+      expect(sent).toEqual([]);
+    });
+  });
+
+  describe('the person blocks the bot', () => {
+    const block = (status: string, type = 'private') => ({ update_id: 3, my_chat_member: { chat: { id: 555, type }, new_chat_member: { status } } });
+
+    it.each(['kicked', 'left'])('status "%s": the customer chat and any staff link become unreachable', async (status) => {
+      const { handler, prisma, staffLinks } = setup();
+      await handler.handle(block(status));
+      expect(prisma.telegramChat.updateMany).toHaveBeenCalledWith({ where: { chatId: 555n }, data: { status: 'blocked', isActive: false } });
+      expect(staffLinks.forgetChat).toHaveBeenCalledWith(555n);
+    });
+
+    it('other membership changes (e.g. member) do nothing', async () => {
+      const { handler, prisma } = setup();
+      await handler.handle(block('member'));
+      expect(prisma.telegramChat.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('group membership changes do nothing', async () => {
+      const { handler, prisma } = setup();
+      await handler.handle(block('kicked', 'supergroup'));
+      expect(prisma.telegramChat.updateMany).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe('TelegramWebhookGuard (secret verification)', () => {
+  const guard = (telegram: Record<string, unknown>) => new TelegramWebhookGuard({ telegram } as any);
+  const ctx = (headers: Record<string, string>) => ({ switchToHttp: () => ({ getRequest: () => ({ headers }) }) }) as any;
+  const SECRET = 'a-very-long-webhook-secret-123';
+
+  it('accepts the exact secret in webhook mode', () => {
+    expect(guard({ mode: 'webhook', webhookSecret: SECRET }).canActivate(ctx({ 'x-telegram-bot-api-secret-token': SECRET }))).toBe(true);
+  });
+
+  it.each([
+    ['a wrong secret', { mode: 'webhook', webhookSecret: SECRET }, { 'x-telegram-bot-api-secret-token': 'nope' }],
+    ['a secret of the same length but different', { mode: 'webhook', webhookSecret: SECRET }, { 'x-telegram-bot-api-secret-token': 'b'.repeat(SECRET.length) }],
+    ['no header', { mode: 'webhook', webhookSecret: SECRET }, {}],
+    ['polling mode (the webhook is not in use)', { mode: 'polling', webhookSecret: SECRET }, { 'x-telegram-bot-api-secret-token': SECRET }],
+    ['off mode', { mode: 'off', webhookSecret: SECRET }, { 'x-telegram-bot-api-secret-token': SECRET }],
+    ['no secret configured (fails closed, even for an empty header)', { mode: 'webhook' }, { 'x-telegram-bot-api-secret-token': '' }],
+  ])('refuses %s', (_n, cfg, headers) => {
+    expect(() => guard(cfg).canActivate(ctx(headers as any))).toThrow(/Access denied/);
+  });
+});

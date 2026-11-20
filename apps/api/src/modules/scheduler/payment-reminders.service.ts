@@ -48,7 +48,7 @@ export class PaymentRemindersService {
 
     for (const id of candidates) {
       try {
-        const outcome = await this.evaluateAndSchedule(id, today);
+        const outcome = await this.evaluateAndSchedule(id, today, now);
         if (outcome === 'scheduled') result.scheduled++;
         else if (outcome === 'stop') result.stopped++;
         else result.waiting++;
@@ -85,7 +85,7 @@ export class PaymentRemindersService {
     return rows.map((r) => r.id);
   }
 
-  private async evaluateAndSchedule(saleId: string, today: string): Promise<'scheduled' | 'stop' | 'wait'> {
+  private async evaluateAndSchedule(saleId: string, today: string, now: Date): Promise<'scheduled' | 'stop' | 'wait'> {
     return this.prisma.$transaction(async (tx) => {
       // The same lock payments take: a payment being confirmed right now is either fully counted or not at all.
       await tx.$queryRaw`SELECT id FROM sales WHERE id = ${saleId}::uuid FOR UPDATE`;
@@ -117,6 +117,7 @@ export class PaymentRemindersService {
           outstanding: balance.outstanding,
           currency: sale.currency,
           notificationKey: key,
+          createdAt: now, // the run's own clock: "already reminded today" is judged on the same calendar the scheduler uses
         },
       });
       await recordEvent(tx, {

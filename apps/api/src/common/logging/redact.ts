@@ -8,7 +8,7 @@ import { createHash } from 'crypto';
 const BOT_TOKEN_IN_URL = /\/bot\d{3,}:[A-Za-z0-9_-]{20,}/g;
 const BOT_TOKEN_BARE = /\b\d{6,}:[A-Za-z0-9_-]{30,}\b/g;
 const BEARER = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi;
-const KEY_VALUE_SECRET = /\b(password|passwd|pass|secret|token|api[_-]?key|authorization)\b(\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;&]+)/gi;
+const KEY_VALUE_SECRET = /\b(password|passwd|pass|secret|token|api[_-]?key|authorization)\b(["']?\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;&]+)/gi;
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 
 /** Removes anything secret-looking from a message before it is logged or stored. */

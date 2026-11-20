@@ -5,6 +5,8 @@ import { PrismaClient, UserRole } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import { randomBytes } from 'crypto';
 import { purgePayments } from './modules/payments/testing/payment-test-utils';
+import { NotificationChannel } from '@prisma/client';
+import type { DeliveryProvider, OutboundMessage } from './modules/integrations/common/delivery-provider';
 
 /**
  * Phase 3 critical business workflow, end to end, through the REAL application module with REAL JWT login
@@ -34,6 +36,21 @@ d('Phase 3 critical workflow (real app, real JWT, real PostgreSQL)', () => {
   let inquiryId: string;
   let optionId: string;
   let saleId: string;
+  let chatId: bigint;
+  let dueDate: string;
+  const fakeTelegram = {
+    channel: NotificationChannel.TELEGRAM,
+    name: 'fake',
+    sent: [] as OutboundMessage[],
+    isEnabled: () => true,
+    async send(m: OutboundMessage) {
+      this.sent.push(m);
+      return { providerMessageId: String(5000 + this.sent.length) };
+    },
+    async health() {
+      return { ok: true };
+    },
+  } satisfies DeliveryProvider & { sent: OutboundMessage[] };
   let saleReference: string;
   let amountDue: number;
   let paymentId: string;
@@ -97,14 +114,17 @@ d('Phase 3 critical workflow (real app, real JWT, real PostgreSQL)', () => {
     const all = [...entityIds, ...sales, ...payments, ...(supportCaseId ? [supportCaseId] : [])];
     await prisma.userNotification.deleteMany({ where: { userId: { in: userIds } } });
     await prisma.auditLog.deleteMany({ where: { OR: [{ entityId: { in: all } }, { userId: { in: userIds } }] } });
+    await prisma.deliveryAttempt.deleteMany({ where: { targetId: { in: (await prisma.notification.findMany({ where: { customerId }, select: { id: true } })).map((n) => n.id) } } });
     await prisma.notification.deleteMany({ where: { customerId } });
+    await prisma.telegramChat.deleteMany({ where: { customerId } });
     await prisma.supportCase.deleteMany({ where: { customerId } });
     await prisma.refreshToken.deleteMany({ where: { userId: { in: userIds } } });
-    await purgePayments(prisma, sales); // append-only ledger, FK is RESTRICT
+    const customerSales = (await prisma.sale.findMany({ where: { customerId }, select: { id: true } })).map((x) => x.id);
+    await prisma.domainEvent.deleteMany({ where: { OR: [{ actorId: { in: userIds } }, { aggregateId: { in: customerSales } }] } }); // outbox rows written by the actions above (scheduler events have no actor)
+    await purgePayments(prisma, customerSales); // append-only ledger, FK is RESTRICT
     await prisma.sale.deleteMany({ where: { customerId } });
     await prisma.inquiry.deleteMany({ where: { customerId } });
     await prisma.customer.deleteMany({ where: { id: customerId } });
-    await prisma.domainEvent.deleteMany({ where: { actorId: { in: userIds } } }); // outbox rows written by the actions above
     await prisma.user.deleteMany({ where: { id: { in: userIds } } });
     await prisma.$disconnect();
   }, 60_000);
@@ -198,8 +218,10 @@ d('Phase 3 critical workflow (real app, real JWT, real PostgreSQL)', () => {
 
   // ───────────── 6, 7 ─────────────
   it('6+7. Customer accepts an option; the inquiry converts into a sale (one transaction, price from the option)', async () => {
-    const r = await call('POST', `/inquiries/${inquiryId}/convert`, 'agent', { optionId, serviceFee: 500 });
+    dueDate = day(15);
+    const r = await call('POST', `/inquiries/${inquiryId}/convert`, 'agent', { optionId, serviceFee: 500, paymentDueDate: dueDate });
     expect(r.status).toBe(201);
+    expect(String(r.body.sale.paymentDueDate).slice(0, 10)).toBe(dueDate); // the due date rides along with the conversion
     saleId = r.body.sale.id;
     saleReference = r.body.sale.reference;
     amountDue = Number(r.body.sale.amountDue);
@@ -358,5 +380,225 @@ d('Phase 3 critical workflow (real app, real JWT, real PostgreSQL)', () => {
     }
     expect((await call('GET', '/users', 'agent')).status).toBe(403);
     expect((await call('POST', `/inquiries`, 'finance', { customerId })).status).toBe(403);
+  });
+
+  // ═══════════════════════ Phase 4: integrations and automation ═══════════════════════
+
+  it('17. Staff preferences: in-app is always on; Telegram / e-mail are optional, validated, and never required', async () => {
+    expect((await call('GET', '/notifications/preferences', null)).status).toBe(401);
+    const got = await call('GET', '/notifications/preferences', 'agent'); // not read as a notification id
+    expect(got.status).toBe(200);
+    expect(got.body).toMatchObject({ inApp: { enabled: true, changeable: false }, preferences: [], channels: { telegram: { available: false, linked: false }, email: { available: false } } });
+    expect(got.body.channels.email.address).toMatch(/^.\*\*\*@test\.local$/);
+
+    for (const body of [{}, { preferences: [] }, { preferences: [{ type: 'NEW_SALE', channel: 'IN_APP', enabled: true }] }, { preferences: [{ type: 'NOPE', channel: 'EMAIL', enabled: true }] }, { preferences: [{ type: 'NEW_SALE', channel: 'EMAIL', enabled: 'yes' }] }, { preferences: [{ type: 'NEW_SALE', channel: 'EMAIL', enabled: true, extra: 1 }] }]) {
+      expect([JSON.stringify(body), (await call('PUT', '/notifications/preferences', 'agent', body)).status]).toEqual([JSON.stringify(body), 400]);
+    }
+    // neither provider is configured here: turning a channel on is refused, nothing is stored, the core workflow is unaffected
+    const email = await call('PUT', '/notifications/preferences', 'agent', { preferences: [{ type: 'NEW_SALE', channel: 'EMAIL', enabled: true }] });
+    expect([email.status, email.body.error.code]).toEqual([409, 'CHANNEL_NOT_AVAILABLE']);
+    const link = await call('POST', '/notifications/preferences/telegram-link', 'agent');
+    expect([link.status, link.body.error.code]).toEqual([409, 'TELEGRAM_NOT_CONFIGURED']);
+    expect(await prisma.notificationPreference.count({ where: { userId: ids.agent } })).toBe(0);
+    expect((await call('DELETE', '/notifications/preferences/telegram-link', 'agent')).status).toBe(204);
+  });
+
+  it('18. The payment due date on a sale is validated, editable, and audited', async () => {
+    const sale = await call('GET', `/sales/${saleId}`, 'agent');
+    const version = sale.body.version;
+    const patch = (body: Record<string, unknown>) => call('PATCH', `/sales/${saleId}`, 'agent', { version, ...body });
+    const before = await patch({ paymentDueDate: '2000-01-01' });
+    expect([before.status, before.body.error.code]).toEqual([400, 'PAYMENT_DUE_BEFORE_SALE']);
+    expect((await patch({ paymentDueDate: 'not-a-date' })).status).toBe(400);
+    const cleared = await patch({ paymentDueDate: null });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.paymentDueDate).toBeNull();
+    const restored = await call('PATCH', `/sales/${saleId}`, 'agent', { version: cleared.body.version, paymentDueDate: dueDate });
+    expect(restored.status).toBe(200);
+    expect(String(restored.body.paymentDueDate).slice(0, 10)).toBe(dueDate);
+    const h = (await call('GET', `/sales/${saleId}/history`, 'agent')).body.data;
+    expect(h.filter((e: any) => e.action === 'UPDATE').length).toBeGreaterThanOrEqual(2); // clear + restore, each recorded
+  });
+
+  it('19. Customer messages: payment confirmed reaches the customer on Telegram, once, as plain text', async () => {
+    // the customer links Telegram (verified, active) and the app's real provider registry is given a fake provider
+    chatId = BigInt(`8${Math.floor(Math.random() * 1e12)}`);
+    await prisma.telegramChat.create({ data: { customerId, chatId, telegramUserId: chatId + 1n, status: 'active', isVerified: true, isActive: true, linkedAt: new Date() } });
+    const { ProviderRegistry } = await import('./modules/integrations/common/provider-registry');
+    const { CustomerMessagesService } = await import('./modules/notifications/orchestrator/customer-messages.service');
+    void CustomerMessagesService;
+    app.get(ProviderRegistry).register(fakeTelegram as unknown as DeliveryProvider);
+
+    // step 13 already processed this payment's event while the customer had no chat: a SKIPPED row is on record, not a lost message
+    const rows = await prisma.notification.findMany({ where: { relatedId: paymentId, type: 'THANK_YOU' } });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ status: 'SKIPPED', error: 'NO_LINKED_CHAT' });
+
+    // a second payment (the rest) is recorded and confirmed through the API, now that the chat exists
+    const rest = await call('POST', `/sales/${saleId}/payments`, 'agent', { amount: amountDue - 20000, method: 'BANK_TRANSFER', transactionReference: `TX2-${TAG}`.toUpperCase() });
+    expect(rest.status).toBe(201);
+    const restId = rest.body.payment.id;
+    expect((await call('PATCH', `/payments/${restId}/status`, 'finance', { status: 'CONFIRMED' })).status).toBe(200);
+
+    const { DomainEventsDispatcher } = await import('./modules/events/domain-events.dispatcher');
+    const { CustomerDeliveryService } = await import('./modules/notifications/delivery/customer-delivery.service');
+    await app.get(DomainEventsDispatcher).processDue(500, new Date(Date.now() + 1000));
+    const queued = await prisma.notification.findMany({ where: { relatedId: restId } });
+    expect(queued).toHaveLength(1);
+    expect(queued[0]).toMatchObject({ type: 'THANK_YOU', status: 'QUEUED', chatId });
+
+    await app.get(CustomerDeliveryService).processDue(50, new Date(Date.now() + 1000));
+    const sent = fakeTelegram.sent.filter((m) => m.body.includes(saleReference));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ channel: 'TELEGRAM', address: chatId.toString(), format: 'text' });
+    expect(sent[0].body).toMatch(/Payment received: .* ETB for booking/);
+    expect(await prisma.notification.findUniqueOrThrow({ where: { id: queued[0].id } })).toMatchObject({ status: 'SENT', attempts: 1 });
+    expect(await prisma.deliveryAttempt.count({ where: { targetId: queued[0].id, outcome: 'SENT' } })).toBe(1);
+
+    // delivering again never repeats it
+    await app.get(CustomerDeliveryService).processDue(50, new Date(Date.now() + 1000));
+    expect(fakeTelegram.sent.filter((m) => m.body.includes(saleReference))).toHaveLength(1);
+  });
+
+  it('20. Overdue reminders: day +1 only while money is owed; history with delivery status; only for people allowed to see the sale', async () => {
+    // The sale was paid in full in step 19, so no reminder may be scheduled even long after the due date.
+    const { PaymentRemindersService } = await import('./modules/scheduler/payment-reminders.service');
+    const { DomainEventsDispatcher } = await import('./modules/events/domain-events.dispatcher');
+    const reminders = app.get(PaymentRemindersService);
+    const eat = (date: string) => new Date(`${date}T07:00:00Z`); // 10:00 in Addis Ababa
+    const plus = (n: number) => new Date(new Date(`${dueDate}T00:00:00Z`).getTime() + n * 86_400_000).toISOString().slice(0, 10);
+    await reminders.runDue(eat(plus(1)));
+    await app.get(DomainEventsDispatcher).processDue(500, new Date(Date.now() + 1000));
+    expect(await prisma.paymentReminder.count({ where: { saleId } })).toBe(0); // fully settled: stop
+
+    // a second sale for the same customer, left unpaid
+    const inq = await call('POST', '/inquiries', 'agent', { customerId, assignedTo: ids.agent, tripType: 'ONE_WAY', origin: 'ADD', destination: 'NBO', travelDate: day(60), adults: 1, channel: 'phone' });
+    expect(inq.status).toBe(201);
+    await call('PATCH', `/inquiries/${inq.body.id}/status`, 'agent', { status: 'IN_PROGRESS' });
+    const opt = await call('POST', `/inquiries/${inq.body.id}/options`, 'agent', { airline: 'Kenya Airways', flightNumbers: 'KQ 401', departAt: `${day(60)}T08:00:00.000Z`, arriveAt: `${day(60)}T11:00:00.000Z`, stops: 0, travelClass: 'Economy', fareAdult: 9000, fareChild: 0, fareInfant: 0, currency: 'ETB' });
+    expect(opt.status).toBe(201);
+    await call('PATCH', `/inquiries/${inq.body.id}/status`, 'agent', { status: 'RESPONSE_SENT' });
+    const due2 = day(10);
+    const conv = await call('POST', `/inquiries/${inq.body.id}/convert`, 'agent', { optionId: (await call('GET', `/inquiries/${inq.body.id}`, 'agent')).body.options[0].id, paymentDueDate: due2 });
+    expect(conv.status).toBe(201);
+    const sale2 = conv.body.sale.id as string;
+    const ref2 = conv.body.sale.reference as string;
+    const plus2 = (n: number) => new Date(new Date(`${due2}T00:00:00Z`).getTime() + n * 86_400_000).toISOString().slice(0, 10);
+
+    await reminders.runDue(eat(plus2(0)));
+    expect(await prisma.paymentReminder.count({ where: { saleId: sale2 } })).toBe(0); // not on the due date itself
+    await reminders.runDue(eat(plus2(1)));
+    await app.get(DomainEventsDispatcher).processDue(500, new Date(Date.now() + 1000));
+    const { CustomerDeliveryService } = await import('./modules/notifications/delivery/customer-delivery.service');
+    await app.get(CustomerDeliveryService).processDue(50, new Date(Date.now() + 1000));
+    const reminder = fakeTelegram.sent.filter((m) => m.body.includes(ref2));
+    expect(reminder).toHaveLength(1);
+    expect(reminder[0].body).toMatch(/Reminder: a balance of 9000\.00 ETB/);
+
+    // history (API): the owner sees it with delivery status; another agent gets 404; finance / manager see it
+    await call('POST', '/users', 'admin', { name: `${TAG} Agent2`, email: `${TAG}-agent2@test.local`, temporaryPassword: tempPw, role: 'SALES_AGENT' }).then((r) => (ids.agent2 = r.body.id ?? r.body.user?.id));
+    await login('agent2', `${TAG}-agent2@test.local`, tempPw);
+    const hist = await call('GET', `/sales/${sale2}/payment-reminders`, 'agent');
+    expect(hist.status).toBe(200);
+    expect(hist.body.paymentDueDate).toBe(due2);
+    expect(hist.body.data).toHaveLength(1);
+    expect(hist.body.data[0]).toMatchObject({ sequence: 1, dueDate: due2, outstanding: '9000.00', currency: 'ETB', status: 'SENT', delivery: { status: 'SENT', attempts: 1 } });
+    expect((await call('GET', `/sales/${sale2}/payment-reminders`, 'agent2')).status).toBe(404);
+    expect((await call('GET', `/sales/${sale2}/payment-reminders`, 'finance')).status).toBe(200);
+    expect((await call('GET', `/sales/${sale2}/payment-reminders`, null)).status).toBe(401);
+    expect((await call('GET', `/sales/not-a-uuid/payment-reminders`, 'agent')).status).toBe(400);
+
+    // the staff were told too (agent + finance), and a second run the same day changes nothing
+    const staffTypes = async (who: string) => ((await call('GET', '/notifications', who)).body.data ?? []).filter((n: any) => n.relatedId === sale2).map((n: any) => n.type);
+    expect(await staffTypes('agent')).toEqual(['PAYMENT_OVERDUE']);
+    expect(await staffTypes('finance')).toEqual(['PAYMENT_OVERDUE']);
+    await reminders.runDue(eat(plus2(1)));
+    expect(await prisma.paymentReminder.count({ where: { saleId: sale2 } })).toBe(1);
+
+    // the customer pays in full: the next reminder dates (+4, +7) produce nothing
+    const pay = await call('POST', `/sales/${sale2}/payments`, 'agent', { amount: 9000, method: 'CASH' });
+    expect(pay.status).toBe(201);
+    expect((await call('PATCH', `/payments/${pay.body.payment.id}/status`, 'finance', { status: 'CONFIRMED' })).status).toBe(200);
+    await app.get(DomainEventsDispatcher).processDue(500, new Date(Date.now() + 1000));
+    await reminders.runDue(eat(plus2(4)));
+    await reminders.runDue(eat(plus2(7)));
+    expect(await prisma.paymentReminder.count({ where: { saleId: sale2 } })).toBe(1);
+  });
+
+  it('21. "Options sent to the customer" is queued once, however many times the button is pressed', async () => {
+    const inq = await call('POST', '/inquiries', 'agent', { customerId, assignedTo: ids.agent, tripType: 'ONE_WAY', origin: 'ADD', destination: 'JNB', travelDate: day(90), adults: 1, channel: 'phone' });
+    await call('PATCH', `/inquiries/${inq.body.id}/status`, 'agent', { status: 'IN_PROGRESS' });
+    await call('POST', `/inquiries/${inq.body.id}/options`, 'agent', { airline: 'South African', flightNumbers: 'SA 1', departAt: `${day(90)}T08:00:00.000Z`, arriveAt: `${day(90)}T14:00:00.000Z`, stops: 0, travelClass: 'Economy', fareAdult: 20000, fareChild: 0, fareInfant: 0, currency: 'ETB' });
+    const first = await call('POST', `/inquiries/${inq.body.id}/send-options`, 'agent');
+    const second = await call('POST', `/inquiries/${inq.body.id}/send-options`, 'agent');
+    expect([first.status, second.status]).toEqual([200, 200]);
+    expect(first.body.message).toBe('Price options queued for Telegram delivery');
+    expect(second.body.message).toBe('These options were already queued for Telegram delivery');
+    const rows = await prisma.notification.findMany({ where: { relatedId: inq.body.id, type: 'PRICE_RESPONSE' } });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].idempotencyKey).toMatch(/^inquiry\.options:/);
+
+    const { CustomerDeliveryService } = await import('./modules/notifications/delivery/customer-delivery.service');
+    await app.get(CustomerDeliveryService).processDue(50, new Date(Date.now() + 1000));
+    const sent = fakeTelegram.sent.filter((m) => m.body.includes('South African'));
+    expect(sent).toHaveLength(1);
+    expect(sent[0].body).toContain('Option 1: South African (SA 1)');
+    // the audit trail shows the queueing once
+    expect(await prisma.auditLog.count({ where: { entityId: inq.body.id, action: 'OPTIONS_SENT' } })).toBe(1);
+  });
+
+  it('22. Operations endpoints: only Admin and Manager; no message text or addresses are ever returned', async () => {
+    for (const who of ['agent', 'finance']) {
+      expect([who, (await call('GET', '/integrations/status', who)).status]).toEqual([who, 403]);
+      expect([who, (await call('GET', '/integrations/deliveries/failed', who)).status]).toEqual([who, 403]);
+    }
+    expect((await call('GET', '/integrations/status', null)).status).toBe(401);
+    const status = await call('GET', '/integrations/status', 'admin');
+    expect(status.status).toBe(200);
+    expect(status.body).toMatchObject({ events: { failed: expect.any(Number), pending: expect.any(Number) }, customerMessages: { failed: expect.any(Number), queued: expect.any(Number) }, staffExternal: { failed: expect.any(Number) } });
+    expect(status.body.providers.find((p: any) => p.channel === 'TELEGRAM')).toMatchObject({ name: 'fake', enabled: true, ok: true });
+
+    // a dead letter: visible to the admin without its text, and re-queueable
+    const dead = await prisma.notification.create({ data: { type: 'THANK_YOU', customerId, chatId, body: `${TAG} PRIVATE-TEXT`, status: 'FAILED', failureKind: 'PERMANENT', attempts: 8, idempotencyKey: `${TAG}:dead` } });
+    const list = await call('GET', '/integrations/deliveries/failed', 'admin');
+    expect(list.status).toBe(200);
+    expect(list.body.customerMessages.find((m: any) => m.id === dead.id)).toMatchObject({ failureKind: 'PERMANENT', attempts: 8, channel: 'TELEGRAM' });
+    expect(JSON.stringify(list.body)).not.toContain('PRIVATE-TEXT');
+    expect(JSON.stringify(list.body)).not.toContain(chatId.toString());
+
+    expect((await call('POST', `/integrations/deliveries/customer/${dead.id}/retry`, 'agent')).status).toBe(403);
+    expect((await call('POST', `/integrations/deliveries/customer/${'00000000-0000-4000-8000-000000000000'}/retry`, 'admin')).status).toBe(404);
+    const retried = await call('POST', `/integrations/deliveries/customer/${dead.id}/retry`, 'admin');
+    expect([retried.status, retried.body]).toEqual([200, { id: dead.id, status: 'QUEUED' }]);
+    expect((await call('POST', `/integrations/deliveries/customer/${dead.id}/retry`, 'admin')).status).toBe(409); // no longer failed
+    expect(await prisma.auditLog.count({ where: { entityId: dead.id, action: 'DELIVERY_RETRY', userId: ids.admin } })).toBe(1);
+    await prisma.notification.update({ where: { id: dead.id }, data: { status: 'CANCELLED' } });
+  });
+
+  it('23. The Telegram webhook is not reachable without the secret (and not at all unless webhook mode is on)', async () => {
+    const hook = (headers: Record<string, string> = {}) => fetch(`${base}/api/v1/integrations/telegram/webhook`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ update_id: 1 }) });
+    expect((await hook()).status).toBe(403);
+    expect((await hook({ 'x-telegram-bot-api-secret-token': 'guess-guess-guess-guess' })).status).toBe(403);
+    expect(await prisma.inboundWebhookEvent.count({ where: { externalId: '1', provider: 'telegram' } })).toBe(0);
+  });
+
+  it('24. Every request carries a correlation id, and the events it caused keep it', async () => {
+    const id = '7b1e0e5c-1d6e-4c60-9a35-0a1f1f3b2c11';
+    const res = await fetch(`${base}/api/v1/notifications`, { headers: { authorization: `Bearer ${tokens.agent}`, 'x-request-id': id } });
+    expect(res.headers.get('x-request-id')).toBe(id);
+    const generated = await fetch(`${base}/api/v1/notifications`, { headers: { authorization: `Bearer ${tokens.agent}`, 'x-request-id': 'not-a-uuid' } });
+    expect(generated.headers.get('x-request-id')).toMatch(/^[0-9a-f-]{36}$/);
+    expect(generated.headers.get('x-request-id')).not.toBe('not-a-uuid');
+    // a business action made under a known id leaves that id on its event and on the notifications built from it
+    const cid = 'c3f1c8c2-5b0b-4a35-8f3f-6b0c9c9f0a77';
+    const created = await fetch(`${base}/api/v1/customers`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens.agent}`, 'x-request-id': cid }, body: JSON.stringify({ fullName: `${TAG} Correlated`, phone: `+2519${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}` }) });
+    expect(created.status).toBe(201);
+    const newCustomer = (await created.json()) as { id: string };
+    const ev = await prisma.domainEvent.findFirst({ where: { aggregateId: newCustomer.id, type: 'customer.created' } });
+    expect(ev).not.toBeNull();
+    expect(ev!.correlationId).toBe(cid);
+    await prisma.domainEvent.deleteMany({ where: { aggregateId: newCustomer.id } });
+    await prisma.auditLog.deleteMany({ where: { entityId: newCustomer.id } });
+    await prisma.customer.delete({ where: { id: newCustomer.id } });
   });
 });

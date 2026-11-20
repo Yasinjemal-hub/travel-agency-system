@@ -5,6 +5,7 @@ import { QueueModule } from '../queue/queue.module';
 import { IntegrationsCommonModule } from '../integrations/common/integrations-common.module';
 import { ProviderRegistry } from '../integrations/common/provider-registry';
 import { NotificationsController } from './notifications.controller';
+import { DeliveryAdminController } from './admin/delivery-admin.controller';
 import { PreferencesController } from './preferences.controller';
 import { PreferencesService } from './preferences.service';
 import { NOTIFICATION_ADAPTERS, NotificationsService } from './notifications.service';
@@ -24,7 +25,7 @@ import { CustomerMessagesService } from './orchestrator/customer-messages.servic
  */
 @Module({
   imports: [IntegrationsCommonModule, QueueModule],
-  controllers: [PreferencesController, NotificationsController], // preferences first: '/notifications/preferences' must not match ':id'
+  controllers: [PreferencesController, DeliveryAdminController, NotificationsController], // preferences first: '/notifications/preferences' must not match ':id'
   providers: [
     NotificationsService,
     PreferencesService,

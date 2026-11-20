@@ -29,6 +29,7 @@ describe('CustomersService (CUS-01, CUS-02, CUS-06)', () => {
       notification: { deleteMany: jest.fn() },
       incomingMessage: { deleteMany: jest.fn(), updateMany: jest.fn() },
       auditLog: { create: jest.fn().mockResolvedValue({}) },
+      domainEvent: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
     };
     prisma.$transaction = jest.fn((cb: any) => cb(prisma));
 
@@ -60,6 +61,25 @@ describe('CustomersService (CUS-01, CUS-02, CUS-06)', () => {
         before: null,
       });
       expect(res.id).toBe('cust-1');
+    });
+
+    it('records a customer.created event in the same transaction (for the notification pipeline), without contact data', async () => {
+      prisma.customer.findUnique.mockResolvedValue(null);
+      prisma.customer.create.mockResolvedValue({ ...existing, telegramChats: [] });
+
+      await service.create({ fullName: 'Abebe Bikila', phone: '0911223344' }, audit);
+
+      const [{ data }] = prisma.domainEvent.createMany.mock.calls[0];
+      expect(data).toHaveLength(1);
+      expect(data[0]).toMatchObject({ type: 'customer.created', aggregateType: 'customers', aggregateId: 'cust-1', actorId: 'user-1', dedupeKey: 'customer.created:cust-1' });
+      expect(data[0].payload).toEqual({ customerId: 'cust-1', createdBy: 'user-1' }); // ids only: no name, phone or e-mail
+      expect(JSON.stringify(data[0].payload)).not.toMatch(/Abebe|\+251/);
+    });
+
+    it('a duplicate phone records no event (the transaction fails before anything is written)', async () => {
+      prisma.customer.findUnique.mockResolvedValue({ ...existing });
+      await expect(service.create({ fullName: 'X Y', phone: '0911223344' }, audit)).rejects.toBeDefined();
+      expect(prisma.domainEvent.createMany).not.toHaveBeenCalled();
     });
 
     it('serializes BigInt chatId to string', async () => {

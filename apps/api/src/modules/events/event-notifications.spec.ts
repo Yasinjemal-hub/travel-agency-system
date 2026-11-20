@@ -101,3 +101,50 @@ describe('queue runner configuration', () => {
     expect(queueEnabled({} as any)).toBe(false);
   });
 });
+
+describe('rules for the remaining events (customer, inquiry, overdue, delivery failure)', () => {
+  const inquiry = { inquiryId: 'i1', reference: 'INQ-2026-00001', customerId: CUSTOMER, origin: 'ADD', destination: 'DXB', assignedTo: AGENT as string | null, createdBy: ACTOR, nextFollowUpAt: '2026-12-12T08:00:00.000Z' };
+  const overdue = { saleId: 's1', saleReference: 'SAL-2026-00001', customerId: CUSTOMER, salesAgentId: AGENT, outstanding: '900.00', currency: 'ETB', dueDate: '2026-12-10', sequence: 2 };
+
+  it('customer.created -> managers, never the creator', () => {
+    const [n] = notificationsFor(ev(EVENT.CUSTOMER_CREATED, { customerId: CUSTOMER, createdBy: ACTOR }));
+    expect(n).toMatchObject({ type: UserNotificationType.NEW_CUSTOMER, roles: [UserRole.MANAGER], excludeUserIds: [ACTOR], relatedType: 'customers', relatedId: CUSTOMER });
+  });
+
+  it('inquiry.created -> the owner when assigned, otherwise managers', () => {
+    expect(notificationsFor(ev(EVENT.INQUIRY_CREATED, inquiry))[0]).toMatchObject({ type: UserNotificationType.NEW_INQUIRY, userIds: [AGENT] });
+    const open = notificationsFor(ev(EVENT.INQUIRY_CREATED, { ...inquiry, assignedTo: null }))[0];
+    expect(open.roles).toEqual([UserRole.MANAGER]);
+    expect(open.userIds).toBeUndefined();
+  });
+
+  it('inquiry.assigned / follow_up_scheduled / follow_up_due -> the assignee; only the scheduled one excludes the actor', () => {
+    expect(notificationsFor(ev(EVENT.INQUIRY_ASSIGNED, inquiry))[0]).toMatchObject({ type: UserNotificationType.INQUIRY_ASSIGNED, userIds: [AGENT], excludeUserIds: [ACTOR] });
+    expect(notificationsFor(ev(EVENT.INQUIRY_FOLLOW_UP_SCHEDULED, inquiry))[0]).toMatchObject({ type: UserNotificationType.INQUIRY_FOLLOW_UP, userIds: [AGENT] });
+    const due = notificationsFor(ev(EVENT.INQUIRY_FOLLOW_UP_DUE, inquiry, null))[0];
+    expect(due).toMatchObject({ type: UserNotificationType.INQUIRY_FOLLOW_UP, userIds: [AGENT] });
+    expect(due.title).toContain('INQ-2026-00001');
+  });
+
+  it('an unassigned inquiry notifies nobody about assignment', () => {
+    expect(notificationsFor(ev(EVENT.INQUIRY_ASSIGNED, { ...inquiry, assignedTo: null }))[0].userIds).toEqual([]);
+  });
+
+  it('payment.overdue -> the sale agent and finance, naming the reminder number', () => {
+    const [n] = notificationsFor(ev(EVENT.PAYMENT_OVERDUE, overdue, null));
+    expect(n).toMatchObject({ type: UserNotificationType.PAYMENT_OVERDUE, userIds: [AGENT], roles: [UserRole.FINANCE_OFFICER], relatedType: 'sales', relatedId: 's1' });
+    expect(n.excludeUserIds).toBeUndefined(); // a scheduled, actor-less event: nobody is excluded
+    expect(n.message).toContain('900.00 ETB');
+    expect(n.message).toContain('reminder 2 of 3');
+  });
+
+  it('customer_message.failed -> whoever caused it, or managers for an automatic message', () => {
+    const base = { notificationId: 'n1', messageType: 'PRICE_RESPONSE', customerId: CUSTOMER, relatedType: 'inquiry', relatedId: 'i1', failureKind: 'RECIPIENT_UNREACHABLE' };
+    const caused = notificationsFor(ev(EVENT.CUSTOMER_MESSAGE_FAILED, { ...base, createdBy: AGENT }, null))[0];
+    expect(caused).toMatchObject({ type: UserNotificationType.CUSTOMER_MESSAGE_FAILED, userIds: [AGENT] });
+    expect(caused.roles).toBeUndefined();
+    const auto = notificationsFor(ev(EVENT.CUSTOMER_MESSAGE_FAILED, { ...base, createdBy: null }, null))[0];
+    expect(auto.roles).toEqual([UserRole.MANAGER]);
+    expect(auto.message).not.toContain('SECRET'); // only the failure kind, never the customer's message text
+  });
+});

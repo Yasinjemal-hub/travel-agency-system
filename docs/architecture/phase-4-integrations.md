@@ -1,7 +1,23 @@
 # Phase 4 — Integration Architecture
 
-Status: **DESIGN — awaiting approval. Nothing in this document is implemented yet** except the parts marked
-`[BUILT]`, which exist from Phase 4.0 (outbox, dispatcher, pg-boss runner, staff notification inbox).
+Status: **IMPLEMENTED (not deployed).** This began as the design approved for Phase 4; the box below lists where the
+built system differs from it and what is still open. Sections after it are the original design text.
+
+> ## Implementation status (updated after Phase 4 implementation)
+>
+> The design below was implemented incrementally. Differences from the plan, and what is still open:
+>
+> | Area | As built |
+> |---|---|
+> | Queue | One shared `QueueService` (pg-boss). Delivery uses **one** `delivery.process` job for both queues (customer Telegram + staff external copies), not one job per channel. Scheduler jobs: `scheduler.payment_reminders` (hourly), `scheduler.follow_ups` (every 5 min). Telegram inbound: `inbound.telegram`. |
+> | Staff Telegram | Needed a new `staff_telegram_links` table: staff had no Telegram identity anywhere. Linked with the same one-time hashed token mechanism as customers (`staff_` payload prefix). |
+> | Customer message templates | Code-defined plain-text templates (`customer-messages.rules.ts`), not the DB `message_templates` table (the Templates module is still unmounted). Plain text means nothing is ever interpolated into markup. |
+> | `expires_at` / message TTL | Not built. Payment reminders are protected differently: they are re-checked immediately before sending and cancelled when the sale is settled or cancelled. |
+> | Rate limiting | Outbound: per-chat (1/s) and global (~25/s) throttle and a circuit breaker are built. **Inbound API throttling is NOT built** (`@nestjs/throttler` was not approved). The webhook is protected by the secret header; login keeps its existing lockout. |
+> | Dead-letter endpoints | `GET /integrations/status`, `GET /integrations/deliveries/failed`, `POST /integrations/deliveries/customer/:id/retry` (permission area `INTEGRATIONS`). Staff external retries keep the existing admin-only `POST /notifications/:id/retry`. |
+> | Not done | Email bounce handling; per-message TTL; SLA-breach and pre-departure reminder jobs; inbound API rate limiting. |
+> | Telegram mode | Never implied by the token: `TELEGRAM_MODE=off|polling|webhook` must be chosen explicitly (default `off`). |
+>
 
 Audience: backend developers. Scope: events, notifications, Telegram, e-mail, queue, scheduler, workers.
 Out of scope: changing any Phase 3 business module's behaviour. Business modules only ever call

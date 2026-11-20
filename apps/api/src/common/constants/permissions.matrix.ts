@@ -13,7 +13,8 @@ export type ResourceArea =
   | 'BROADCASTS'
   | 'TEMPLATES_SETTINGS'
   | 'REPORTS'
-  | 'USERS_AUDIT';
+  | 'USERS_AUDIT'
+  | 'INTEGRATIONS';
 
 /**
  * Table 3.8a – Permission matrix
@@ -35,6 +36,7 @@ export const PERMISSION_MATRIX: Record<
     TEMPLATES_SETTINGS: ['CREATE', 'READ', 'UPDATE', 'DELETE'],
     REPORTS: ['READ'],
     USERS_AUDIT: ['CREATE', 'READ', 'UPDATE', 'DELETE'],
+    INTEGRATIONS: ['READ', 'UPDATE'], // delivery dead letters, provider status
   },
   MANAGER: {
     CUSTOMERS: ['CREATE', 'READ', 'UPDATE'],
@@ -48,6 +50,7 @@ export const PERMISSION_MATRIX: Record<
     TEMPLATES_SETTINGS: ['READ'],
     REPORTS: ['READ'],
     USERS_AUDIT: ['READ'], // read audit only
+    INTEGRATIONS: ['READ', 'UPDATE'], // may retry failed deliveries
   },
   SALES_AGENT: {
     CUSTOMERS: ['CREATE', 'READ', 'UPDATE'],
@@ -61,6 +64,7 @@ export const PERMISSION_MATRIX: Record<
     TEMPLATES_SETTINGS: [],
     REPORTS: ['READ'], // own activity
     USERS_AUDIT: [],
+    INTEGRATIONS: [],
   },
   SUPPORT_AGENT: {
     CUSTOMERS: ['CREATE', 'READ', 'UPDATE'],
@@ -74,6 +78,7 @@ export const PERMISSION_MATRIX: Record<
     TEMPLATES_SETTINGS: [],
     REPORTS: ['READ'], // support reports
     USERS_AUDIT: [],
+    INTEGRATIONS: [],
   },
   FINANCE_OFFICER: {
     CUSTOMERS: ['READ'],
@@ -87,6 +92,7 @@ export const PERMISSION_MATRIX: Record<
     TEMPLATES_SETTINGS: [],
     REPORTS: ['READ'], // financial reports
     USERS_AUDIT: [],
+    INTEGRATIONS: [],
   },
 };
 
