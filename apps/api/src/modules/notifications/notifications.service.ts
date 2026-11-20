@@ -2,14 +2,22 @@ import { BadRequestException, ConflictException, ForbiddenException, Inject, Inj
 import { NotificationChannel, Prisma, UserNotification, UserNotificationStatus, UserNotificationType, UserRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ListNotificationsQueryDto } from './dto/notification.dto';
-import { backoffMs, MAX_ATTEMPTS, scrubPersonalData, STUCK_SENDING_MS, truncate } from './notification-rules';
+import { MAX_ATTEMPTS, scrubPersonalData, STUCK_SENDING_MS, truncate } from './notification-rules';
+import { currentCorrelationId } from '../../common/correlation/correlation';
+import { safeErrorMessage } from '../../common/logging/redact';
+import { asProviderError } from '../integrations/common/provider-error';
+import { decideRetry } from './delivery/delivery-policy';
 
 export const NOTIFICATION_ADAPTERS = Symbol('NOTIFICATION_ADAPTERS');
 
 /** What an external channel (Telegram bot, e-mail provider...) must implement. It throws on failure. */
 export interface NotificationChannelAdapter {
   channel: NotificationChannel;
-  send(n: { id: string; userId: string; customerId: string | null; type: UserNotificationType; title: string; message: string; relatedType: string | null; relatedId: string | null }): Promise<void>;
+  /** Provider name for the attempt history (optional). */
+  name?: string;
+  /** False while the provider is not configured: rows stay queued instead of failing. Absent = enabled. */
+  isEnabled?(): boolean;
+  send(n: { id: string; userId: string; customerId: string | null; type: UserNotificationType; title: string; message: string; relatedType: string | null; relatedId: string | null }): Promise<{ providerMessageId?: string } | void>;
 }
 
 export interface Viewer {
@@ -31,6 +39,8 @@ export interface PublishInput {
   relatedType?: string;
   relatedId?: string;
   channels?: NotificationChannel[];
+  /** Add the external channels each recipient opted into (default true). Staff always get IN_APP. */
+  respectPreferences?: boolean;
 }
 
 const err = (E: new (b: object) => Error, code: string, message: string) => new E({ code, message });
@@ -64,22 +74,34 @@ export class NotificationsService {
     const users = wanted.size ? await tx.user.findMany({ where: { id: { in: [...wanted] }, isActive: true }, select: { id: true } }) : [];
     const channels = [...new Set(input.channels?.length ? input.channels : [NotificationChannel.IN_APP])];
 
+    // Optional external copies: only where the person opted in (and, for Telegram, has linked a chat).
+    const userIdList = users.map((u) => u.id);
+    const prefs = input.respectPreferences === false || !userIdList.length ? [] : await tx.notificationPreference.findMany({ where: { userId: { in: userIdList }, type: input.type, enabled: true } });
+    const linked = prefs.some((p) => p.channel === NotificationChannel.TELEGRAM)
+      ? new Set((await tx.staffTelegramLink.findMany({ where: { userId: { in: userIdList }, chatId: { not: null } }, select: { userId: true } })).map((l) => l.userId))
+      : new Set<string>();
+    const extra = prefs.filter((p) => p.channel === NotificationChannel.EMAIL || (p.channel === NotificationChannel.TELEGRAM && linked.has(p.userId)));
+
     const now = new Date();
-    const data: Prisma.UserNotificationCreateManyInput[] = users.flatMap((u) =>
-      channels.map((channel) => ({
-        userId: u.id,
-        customerId: input.customerId ?? null,
-        type: input.type,
-        title,
-        message,
-        channel,
-        status: channel === NotificationChannel.IN_APP ? UserNotificationStatus.SENT : UserNotificationStatus.PENDING,
-        sentAt: channel === NotificationChannel.IN_APP ? now : null,
-        eventKey,
-        relatedType: input.relatedType ?? null,
-        relatedId: input.relatedId ?? null,
-      })),
-    );
+    const correlationId = currentCorrelationId() ?? null;
+    const rowFor = (userId: string, channel: NotificationChannel): Prisma.UserNotificationCreateManyInput => ({
+      userId,
+      correlationId,
+      customerId: input.customerId ?? null,
+      type: input.type,
+      title,
+      message,
+      channel,
+      status: channel === NotificationChannel.IN_APP ? UserNotificationStatus.SENT : UserNotificationStatus.PENDING,
+      sentAt: channel === NotificationChannel.IN_APP ? now : null,
+      eventKey,
+      relatedType: input.relatedType ?? null,
+      relatedId: input.relatedId ?? null,
+    });
+    const data: Prisma.UserNotificationCreateManyInput[] = [
+      ...users.flatMap((u) => channels.map((channel) => rowFor(u.id, channel))),
+      ...extra.map((p) => rowFor(p.userId, p.channel)),
+    ];
     if (!data.length) return { created: 0, duplicates: 0, recipients: 0 };
     const { count } = await tx.userNotification.createMany({ data, skipDuplicates: true });
     return { created: count, duplicates: data.length - count, recipients: users.length };
@@ -141,7 +163,7 @@ export class NotificationsService {
   // ───────────── external delivery (a worker calls processDue; adapters do the sending) ─────────────
 
   async processDue(limit = 50, now = new Date()) {
-    const channels = this.adapters.map((a) => a.channel);
+    const channels = this.adapters.filter((a) => a.isEnabled?.() ?? true).map((a) => a.channel);
     if (!channels.length) return { attempted: 0, sent: 0, failed: 0 };
     const due = await this.prisma.userNotification.findMany({
       where: { channel: { in: channels }, OR: this.eligible(now) },
@@ -170,14 +192,14 @@ export class NotificationsService {
       data: { status: UserNotificationStatus.PENDING, attempts: 0, nextAttemptAt: null, lastError: null },
     });
     if (reset.count !== 1) throw err(ConflictException, 'NOT_RETRYABLE', 'Only failed notifications can be retried');
-    if (this.adapters.some((a) => a.channel === n.channel)) await this.deliver(id);
+    if (this.adapters.some((a) => a.channel === n.channel && (a.isEnabled?.() ?? true))) await this.deliver(id);
     return this.view(await this.prisma.userNotification.findUniqueOrThrow({ where: { id } }), true);
   }
 
   /** Claims one row atomically (two workers never send the same one), sends, and records the outcome. */
   private async deliver(id: string, now = new Date()) {
     const row = await this.prisma.userNotification.findUnique({ where: { id } });
-    const adapter = row && this.adapters.find((a) => a.channel === row.channel);
+    const adapter = row && this.adapters.find((a) => a.channel === row.channel && (a.isEnabled?.() ?? true));
     if (!row || !adapter) return null;
 
     const claim = await this.prisma.userNotification.updateMany({
@@ -186,22 +208,44 @@ export class NotificationsService {
     });
     if (claim.count !== 1) return null;
     const attempts = row.attempts + 1;
+    const started = Date.now();
+    const attempt = (outcome: string, extra: { errorKind?: string; errorCode?: string; providerMessageId?: string } = {}) =>
+      this.prisma.deliveryAttempt
+        .create({
+          data: {
+            targetType: 'user_notification',
+            targetId: id,
+            channel: row.channel,
+            provider: adapter.name ?? 'adapter',
+            attemptNo: attempts,
+            outcome,
+            durationMs: Date.now() - started,
+            correlationId: row.correlationId,
+            ...extra,
+          },
+        })
+        .catch(() => undefined); // the history must never break delivery
 
     try {
-      await adapter.send({ id: row.id, userId: row.userId, customerId: row.customerId, type: row.type, title: row.title, message: row.message, relatedType: row.relatedType, relatedId: row.relatedId });
+      const sent = await adapter.send({ id: row.id, userId: row.userId, customerId: row.customerId, type: row.type, title: row.title, message: row.message, relatedType: row.relatedType, relatedId: row.relatedId });
+      await attempt('SENT', { providerMessageId: (sent && sent.providerMessageId) || undefined });
       return await this.prisma.userNotification.update({
         where: { id },
-        data: { status: UserNotificationStatus.SENT, sentAt: new Date(), lastError: null, nextAttemptAt: null },
+        data: { status: UserNotificationStatus.SENT, sentAt: new Date(), lastError: null, failureKind: null, nextAttemptAt: null },
       });
     } catch (e: any) {
-      // The failure is recorded (scrubbed: provider errors can echo addresses); the row waits for its next attempt.
-      const lastError = truncate(scrubPersonalData(String(e?.message ?? e ?? 'delivery failed')), 500);
+      // The failure is recorded (scrubbed: provider errors can echo addresses); the row waits for its next attempt,
+      // unless the error says retrying cannot help (blocked recipient, bad credentials).
+      const pe = asProviderError(e);
+      const decision = decideRetry(pe, attempts, MAX_ATTEMPTS, now);
+      await attempt(decision.action === 'retry' ? 'RETRY' : 'FAILED', { errorKind: pe.kind, errorCode: pe.code });
       return await this.prisma.userNotification.update({
         where: { id },
         data: {
           status: UserNotificationStatus.FAILED,
-          lastError,
-          nextAttemptAt: attempts >= MAX_ATTEMPTS ? null : new Date(now.getTime() + backoffMs(attempts)),
+          lastError: truncate(scrubPersonalData(safeErrorMessage(pe, 500)), 500),
+          failureKind: pe.kind,
+          nextAttemptAt: decision.action === 'retry' ? decision.at : null,
         },
       });
     }

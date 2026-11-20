@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { PrismaModule } from './prisma/prisma.module';
@@ -14,11 +14,15 @@ import { TelegramChatsModule } from './modules/telegram-chats/telegram-chats.mod
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { InquiriesModule } from './modules/inquiries/inquiries.module';
 import { SupportCasesModule } from './modules/support/support-cases.module';
+import { EventsModule } from './modules/events/events.module';
+import { QueueModule } from './modules/queue/queue.module';
+import { correlationMiddleware } from './common/correlation/correlation';
 import { AuditInterceptor } from './common/interceptors/audit.interceptor';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+    QueueModule,
     PrismaModule,
     HealthModule,
     AuthModule,
@@ -32,6 +36,7 @@ import { AuditInterceptor } from './common/interceptors/audit.interceptor';
     TelegramChatsModule,
     NotificationsModule,
     SupportCasesModule,
+    EventsModule,
   ],
   providers: [
     {
@@ -40,4 +45,8 @@ import { AuditInterceptor } from './common/interceptors/audit.interceptor';
     },
   ],
 })
-export class AppModule { }
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer.apply(correlationMiddleware).forRoutes('*'); // one correlation ID per request, echoed as x-request-id
+  }
+}

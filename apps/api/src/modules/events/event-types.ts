@@ -1,0 +1,125 @@
+/**
+ * Domain events: facts that happened in a business module, recorded in the same transaction as the change.
+ * Names follow `entity.action`, like the audit actions and the `payment.confirmed:<id>` notification keys.
+ *
+ * Payloads carry ids and display facts only (references, amounts). Never copy contact details, passport data
+ * or internal notes into an event: payloads are stored, logged and may feed customer-facing messages.
+ */
+export const EVENT = {
+  CUSTOMER_CREATED: 'customer.created',
+  INQUIRY_CREATED: 'inquiry.created',
+  INQUIRY_ASSIGNED: 'inquiry.assigned',
+  INQUIRY_FOLLOW_UP_SCHEDULED: 'inquiry.follow_up_scheduled',
+  INQUIRY_FOLLOW_UP_DUE: 'inquiry.follow_up_due',
+  PAYMENT_OVERDUE: 'payment.overdue',
+  CUSTOMER_MESSAGE_FAILED: 'customer_message.failed',
+  SALE_CREATED: 'sale.created',
+  PAYMENT_RECORDED: 'payment.recorded',
+  PAYMENT_CONFIRMED: 'payment.confirmed',
+  SUPPORT_CASE_CREATED: 'support_case.created',
+  SUPPORT_CASE_ASSIGNED: 'support_case.assigned',
+  SUPPORT_CASE_RESOLVED: 'support_case.resolved',
+} as const;
+
+export type EventType = (typeof EVENT)[keyof typeof EVENT];
+
+export interface CustomerCreatedPayload {
+  customerId: string;
+  createdBy: string | null;
+}
+
+export interface InquiryPayload {
+  inquiryId: string;
+  reference: string;
+  customerId: string;
+  origin: string;
+  destination: string;
+  assignedTo: string | null;
+  createdBy: string | null;
+  /** ISO time; only for the follow-up events. */
+  nextFollowUpAt?: string | null;
+}
+
+export interface PaymentOverduePayload {
+  saleId: string;
+  saleReference: string;
+  customerId: string;
+  salesAgentId: string | null;
+  outstanding: string;
+  currency: string;
+  /** yyyy-mm-dd */
+  dueDate: string;
+  /** which reminder: 1, 2 or 3 */
+  sequence: number;
+}
+
+export interface CustomerMessageFailedPayload {
+  notificationId: string;
+  messageType: string;
+  customerId: string | null;
+  relatedType: string | null;
+  relatedId: string | null;
+  createdBy: string | null;
+  failureKind: string;
+}
+
+export interface SaleCreatedPayload {
+  saleId: string;
+  saleReference: string;
+  customerId: string;
+  salesAgentId: string | null;
+  amountDue: string;
+  currency: string;
+  source: 'direct' | 'inquiry';
+}
+
+export interface PaymentPayload {
+  paymentId: string;
+  paymentReference: string;
+  saleId: string;
+  saleReference: string;
+  customerId: string;
+  salesAgentId: string | null;
+  receivedBy: string | null;
+  amount: string;
+  currency: string;
+  method: string;
+}
+
+export interface SupportCasePayload {
+  caseId: string;
+  caseNumber: string;
+  customerId: string;
+  subject: string;
+  priority: string;
+  createdBy: string | null;
+  assignedTo: string | null;
+  previousAssignee?: string | null;
+}
+
+export interface EventPayloads {
+  'customer.created': CustomerCreatedPayload;
+  'inquiry.created': InquiryPayload;
+  'inquiry.assigned': InquiryPayload;
+  'inquiry.follow_up_scheduled': InquiryPayload;
+  'inquiry.follow_up_due': InquiryPayload;
+  'payment.overdue': PaymentOverduePayload;
+  'customer_message.failed': CustomerMessageFailedPayload;
+  'sale.created': SaleCreatedPayload;
+  'payment.recorded': PaymentPayload;
+  'payment.confirmed': PaymentPayload;
+  'support_case.created': SupportCasePayload;
+  'support_case.assigned': SupportCasePayload;
+  'support_case.resolved': SupportCasePayload;
+}
+
+/** A stored event as the dispatcher sees it. */
+export interface StoredEvent<T extends EventType = EventType> {
+  id: string;
+  type: T;
+  dedupeKey: string;
+  aggregateType: string;
+  aggregateId: string;
+  actorId: string | null;
+  payload: EventPayloads[T];
+}

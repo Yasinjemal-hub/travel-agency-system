@@ -1,6 +1,9 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { PaymentStatus, Prisma, TicketStatus, UserRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { recordEvent } from '../events/record-event';
+import { ledgerBalance } from './sale-balance';
+import { EVENT } from '../events/event-types';
 import { ReferenceService } from '../../common/references/reference.service';
 import { LOCKING_TX } from '../../common/utils/tx-options';
 import { auditTime } from '../../common/utils/audit-time';
@@ -54,13 +57,14 @@ type PaymentRow = Prisma.PaymentGetPayload<{ include: typeof PAYMENT_INCLUDE }>;
 interface LockedSale {
   id: string;
   reference: string;
+  customerId: string;
   salesAgentId: string | null;
   ticketStatus: TicketStatus;
   amountDue: Prisma.Decimal;
   currency: string;
   version: number;
 }
-const SALE_SELECT = { id: true, reference: true, salesAgentId: true, ticketStatus: true, amountDue: true, currency: true, version: true } as const;
+const SALE_SELECT = { id: true, reference: true, customerId: true, salesAgentId: true, ticketStatus: true, amountDue: true, currency: true, version: true } as const;
 
 /** The audit snapshot of a payment: the facts, never anything the client could use to forge one. */
 function snapshot(p: {
@@ -130,24 +134,8 @@ export class PaymentsService {
    * Balance of a sale, always calculated here from the ledger: confirmed money only (see
    * COUNTED_PAYMENTS_WHERE). Nothing the client sends is ever used.
    */
-  private async balanceOf(db: Tx | PrismaService, sale: { id: string; amountDue: Prisma.Decimal.Value }): Promise<SaleBalance> {
-    const [received, refunds, pending] = await Promise.all([
-      db.payment.aggregate({
-        where: { saleId: sale.id, isRefund: false, status: { in: [PaymentStatus.CONFIRMED, PaymentStatus.REFUNDED] } },
-        _sum: { amount: true },
-      }),
-      db.payment.aggregate({
-        where: { saleId: sale.id, isRefund: true, status: PaymentStatus.CONFIRMED },
-        _sum: { amount: true },
-      }),
-      db.payment.aggregate({ where: { saleId: sale.id, isRefund: false, status: PaymentStatus.PENDING }, _sum: { amount: true } }),
-    ]);
-    return computeBalance({
-      amountDue: sale.amountDue,
-      received: received._sum.amount ?? 0,
-      refunded: new D(refunds._sum.amount ?? 0).neg(), // refund rows are negative
-      pending: pending._sum.amount ?? 0,
-    });
+  private balanceOf(db: Tx | PrismaService, sale: { id: string; amountDue: Prisma.Decimal.Value }): Promise<SaleBalance> {
+    return ledgerBalance(db, sale);
   }
 
   private async audit(tx: Tx, actor: PaymentsActor, entityType: 'payments' | 'sales', action: string, entityId: string, before: unknown, after: unknown) {
@@ -296,6 +284,25 @@ export class PaymentsService {
           },
         });
         await this.audit(tx, actor, 'payments', 'RECORD', created.id, null, snapshot(created));
+        await recordEvent(tx, {
+          type: EVENT.PAYMENT_RECORDED,
+          aggregateType: 'payments',
+          aggregateId: created.id,
+          actorId: actor.id,
+          dedupeKey: `payment.recorded:${created.id}`,
+          payload: {
+            paymentId: created.id,
+            paymentReference: created.paymentReference,
+            saleId: sale.id,
+            saleReference: sale.reference,
+            customerId: sale.customerId,
+            salesAgentId: sale.salesAgentId,
+            receivedBy: created.receivedBy,
+            amount: money(created.amount),
+            currency: created.currency,
+            method: created.method,
+          },
+        });
 
         return {
           payment: this.present(await this.reload(tx, created.id)),
@@ -359,7 +366,28 @@ export class PaymentsService {
       );
 
       const balance = await this.balanceOf(tx, sale);
-      if (dto.status === PaymentStatus.CONFIRMED) await this.syncSaleStatus(tx, sale, balance, before, actor);
+      if (dto.status === PaymentStatus.CONFIRMED) {
+        await this.syncSaleStatus(tx, sale, balance, before, actor);
+        await recordEvent(tx, {
+          type: EVENT.PAYMENT_CONFIRMED,
+          aggregateType: 'payments',
+          aggregateId: id,
+          actorId: actor.id,
+          dedupeKey: `payment.confirmed:${id}`,
+          payload: {
+            paymentId: id,
+            paymentReference: before.paymentReference,
+            saleId: sale.id,
+            saleReference: sale.reference,
+            customerId: sale.customerId,
+            salesAgentId: sale.salesAgentId,
+            receivedBy: before.receivedBy,
+            amount: money(before.amount),
+            currency: before.currency,
+            method: before.method,
+          },
+        });
+      }
 
       return { payment: this.present(await this.reload(tx, id)), balance: presentBalance(balance, sale.currency) };
     }, LOCKING_TX);

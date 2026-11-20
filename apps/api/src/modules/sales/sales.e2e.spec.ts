@@ -225,6 +225,7 @@ d('Sales Management API (real PostgreSQL)', () => {
     await prisma.sale.deleteMany({ where: { customerId: { in: customerIds } } }); // segments + passengers cascade
     await prisma.inquiry.deleteMany({ where: { customerId: { in: customerIds } } });
     await prisma.customer.deleteMany({ where: { id: { in: customerIds } } });
+    await prisma.domainEvent.deleteMany({ where: { actorId: { in: userIds } } }); // outbox rows written by the actions above
     await prisma.user.deleteMany({ where: { id: { in: userIds } } });
     await prisma.$disconnect();
   }, 60_000);

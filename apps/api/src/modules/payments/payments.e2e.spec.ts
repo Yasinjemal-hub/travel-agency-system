@@ -169,6 +169,7 @@ d('Payment Management API (real PostgreSQL)', () => {
     await purgePayments(prisma, saleIds);
     await prisma.sale.deleteMany({ where: { customerId } });
     await prisma.customer.deleteMany({ where: { id: customerId } });
+    await prisma.domainEvent.deleteMany({ where: { actorId: { in: userIds } } }); // outbox rows written by the actions above
     await prisma.user.deleteMany({ where: { id: { in: userIds } } });
     await prisma.$disconnect();
   }, 60_000);

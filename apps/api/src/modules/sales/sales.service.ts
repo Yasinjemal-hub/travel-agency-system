@@ -7,6 +7,8 @@ import {
 } from '@nestjs/common';
 import { InquiryStatus, PaymentStatus, Prisma, TicketStatus, UserRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { recordEvent } from '../events/record-event';
+import { EVENT } from '../events/event-types';
 import { ReferenceService } from '../../common/references/reference.service';
 import { hasPermission } from '../../common/constants/permissions.matrix';
 import { SALES_ROLES } from '../../common/constants/sales-roles';
@@ -357,6 +359,22 @@ export class SalesService {
         include: SNAPSHOT_INCLUDE,
       });
       await this.audit(tx, actor, 'sales', 'CREATE', created.id, null, { ...created, source: 'direct' });
+      await recordEvent(tx, {
+        type: EVENT.SALE_CREATED,
+        aggregateType: 'sales',
+        aggregateId: created.id,
+        actorId: actor.id,
+        dedupeKey: `sale.created:${created.id}`,
+        payload: {
+          saleId: created.id,
+          saleReference: created.reference,
+          customerId: created.customerId,
+          salesAgentId: created.salesAgentId,
+          amountDue: String(created.amountDue),
+          currency: created.currency,
+          source: 'direct',
+        },
+      });
       return { id: created.id, warnings };
     });
 
@@ -495,6 +513,22 @@ export class SalesService {
           source: 'inquiry',
           inquiryReference: inquiry.reference,
           optionId: option.id,
+        });
+        await recordEvent(tx, {
+          type: EVENT.SALE_CREATED,
+          aggregateType: 'sales',
+          aggregateId: sale.id,
+          actorId: actor.id,
+          dedupeKey: `sale.created:${sale.id}`,
+          payload: {
+            saleId: sale.id,
+            saleReference: sale.reference,
+            customerId: sale.customerId,
+            salesAgentId: sale.salesAgentId,
+            amountDue: String(sale.amountDue),
+            currency: sale.currency,
+            source: 'inquiry',
+          },
         });
         return sale.id;
       });

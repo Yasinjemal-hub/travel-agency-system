@@ -4,6 +4,8 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { ReferenceService } from '../../common/references/reference.service';
 import { hasPermission } from '../../common/constants/permissions.matrix';
 import { auditTime } from '../../common/utils/audit-time';
+import { recordEvent } from '../events/record-event';
+import { EVENT, SupportCasePayload } from '../events/event-types';
 import { changedFields } from '../customers/customers.service';
 import {
   AssignSupportCaseDto,
@@ -28,6 +30,17 @@ type CaseRow = Prisma.SupportCaseGetPayload<{}>;
 const ENTITY = 'support_cases';
 const DEFAULT_CATEGORY = 'General';
 const HISTORY_LIMIT = 500;
+
+const eventPayload = (c: CaseRow, previousAssignee?: string | null): SupportCasePayload => ({
+  caseId: c.id,
+  caseNumber: c.reference,
+  customerId: c.customerId,
+  subject: c.subject,
+  priority: c.priority,
+  createdBy: c.createdBy,
+  assignedTo: c.assignedTo,
+  ...(previousAssignee !== undefined ? { previousAssignee } : {}),
+});
 
 const bad = (code: string, message: string, fields?: Record<string, unknown>) =>
   new BadRequestException({ code, message, ...(fields ? { fields } : {}) });
@@ -315,6 +328,7 @@ export class SupportCasesService {
         saleId: created.saleId,
         subject: created.subject,
       });
+      await recordEvent(tx, { type: EVENT.SUPPORT_CASE_CREATED, aggregateType: 'support_cases', aggregateId: created.id, actorId: actor.id, dedupeKey: `support_case.created:${created.id}`, payload: eventPayload(created) });
       return created.id;
     });
     return this.findOne(id, actor);
@@ -374,6 +388,8 @@ export class SupportCasesService {
         { assignedTo: before.assignedTo },
         { assignedTo: after.assignedTo },
       );
+      // repeatable (a case can be reassigned many times): every occurrence gets its own key
+      await recordEvent(tx, { type: EVENT.SUPPORT_CASE_ASSIGNED, aggregateType: 'support_cases', aggregateId: id, actorId: actor.id, payload: eventPayload(after, before.assignedTo) });
     });
 
     return this.findOne(id, actor);
@@ -426,6 +442,10 @@ export class SupportCasesService {
           ...(before.resolution && !isFinished(after.status) ? { reopenedFromResolution: before.resolution } : {}),
         },
       );
+      // only a real resolution is announced (closing a duplicate straight from OPEN is not); a reopened case can be resolved again
+      if (after.status === CaseStatus.RESOLVED) {
+        await recordEvent(tx, { type: EVENT.SUPPORT_CASE_RESOLVED, aggregateType: 'support_cases', aggregateId: id, actorId: actor.id, payload: eventPayload(after) });
+      }
     });
 
     return this.findOne(id, actor);

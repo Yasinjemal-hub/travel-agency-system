@@ -38,18 +38,20 @@ model User {
   updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 
   // Relations
-  assignedInquiries Inquiry[]          @relation("AssignedAgent")
-  createdInquiries  Inquiry[]          @relation("InquiryCreator")
-  sales             Sale[]             @relation("SalesAgent")
-  assignedCases     SupportCase[]      @relation("AssignedSupport")
-  escalatedCases    SupportCase[]      @relation("EscalatedTo")
-  receivedPayments  Payment[]          @relation("ReceivedBy")
-  userNotifications UserNotification[]
-  confirmedPayments Payment[]          @relation("ConfirmedBy")
-  refreshTokens     RefreshToken[]
-  auditLogs         AuditLog[]
-  createdCustomers  Customer[]         @relation("CustomerCreator")
-  inquiryNotes      InquiryNote[]      @relation("InquiryNoteAuthor")
+  assignedInquiries       Inquiry[]                @relation("AssignedAgent")
+  createdInquiries        Inquiry[]                @relation("InquiryCreator")
+  sales                   Sale[]                   @relation("SalesAgent")
+  assignedCases           SupportCase[]            @relation("AssignedSupport")
+  escalatedCases          SupportCase[]            @relation("EscalatedTo")
+  receivedPayments        Payment[]                @relation("ReceivedBy")
+  userNotifications       UserNotification[]
+  confirmedPayments       Payment[]                @relation("ConfirmedBy")
+  refreshTokens           RefreshToken[]
+  auditLogs               AuditLog[]
+  createdCustomers        Customer[]               @relation("CustomerCreator")
+  inquiryNotes            InquiryNote[]            @relation("InquiryNoteAuthor")
+  notificationPreferences NotificationPreference[]
+  telegramLink            StaffTelegramLink?
 
   @@map("users")
 }
@@ -303,6 +305,7 @@ model Sale {
   inquiryId          String?      @unique @map("inquiry_id") @db.Uuid
   pnr                String?      @db.VarChar(20)
   ticketStatus       TicketStatus @default(RESERVED) @map("ticket_status")
+  paymentDueDate     DateTime?    @map("payment_due_date") @db.Date // reminders start the day after
   saleDate           DateTime     @default(now()) @map("sale_date") @db.Date
   // Money (SAL-01, SAL-10). Always computed by the server; a CHECK enforces
   // amount_due = subtotal + service_fee - discount + tax_amount.
@@ -326,18 +329,20 @@ model Sale {
   updatedAt          DateTime     @updatedAt @map("updated_at") @db.Timestamptz
 
   // Relations
-  customer     Customer      @relation(fields: [customerId], references: [id])
-  inquiry      Inquiry?      @relation(fields: [inquiryId], references: [id])
-  salesAgent   User?         @relation("SalesAgent", fields: [salesAgentId], references: [id])
-  segments     SaleSegment[]
-  passengers   Passenger[]
-  payments     Payment[]
-  attachments  Attachment[]
-  supportCases SupportCase[]
+  customer         Customer          @relation(fields: [customerId], references: [id])
+  inquiry          Inquiry?          @relation(fields: [inquiryId], references: [id])
+  salesAgent       User?             @relation("SalesAgent", fields: [salesAgentId], references: [id])
+  segments         SaleSegment[]
+  passengers       Passenger[]
+  payments         Payment[]
+  attachments      Attachment[]
+  supportCases     SupportCase[]
+  paymentReminders PaymentReminder[]
 
   @@index([customerId], map: "idx_sales_customer_id")
   @@index([salesAgentId, createdAt], map: "idx_sales_agent_created")
   @@index([ticketStatus, createdAt], map: "idx_sales_status_created")
+  @@index([paymentDueDate], map: "idx_sales_payment_due")
   @@map("sales")
 }
 
@@ -436,7 +441,7 @@ model Payment {
   // RESTRICT: a sale that has payments can never be deleted by accident.
   sale      Sale      @relation(fields: [saleId], references: [id], onDelete: Restrict)
   receiver  User?     @relation("ReceivedBy", fields: [receivedBy], references: [id])
-  confirmer User?     @relation("ConfirmedBy", fields: [confirmedBy], references: [id])
+  confirmer User?     @relation("ConfirmedBy", fields: [confirmedBy], references: [id], onDelete: Restrict)
   refundOf  Payment?  @relation("PaymentRefunds", fields: [refundOfId], references: [id], onDelete: Restrict)
   refunds   Payment[] @relation("PaymentRefunds")
 
@@ -549,6 +554,7 @@ model CaseComment {
 // ─── TPL: Templates (§3.6) ───
 
 enum NotificationType {
+  PAYMENT_REMINDER
   PRICE_RESPONSE
   THANK_YOU
   PRE_DEPARTURE_REMINDER
@@ -600,6 +606,10 @@ model Notification {
   relatedId         String?            @map("related_id") @db.Uuid
   broadcastId       String?            @map("broadcast_id") @db.Uuid
   idempotencyKey    String?            @unique @map("idempotency_key") @db.VarChar(255)
+  correlationId     String?            @map("correlation_id") @db.Uuid
+  nextAttemptAt     DateTime?          @map("next_attempt_at") @db.Timestamptz
+  lockedAt          DateTime?          @map("locked_at") @db.Timestamptz
+  failureKind       String?            @map("failure_kind") @db.VarChar(30)
   createdBy         String?            @map("created_by") @db.Uuid
   createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz
   updatedAt         DateTime           @updatedAt @map("updated_at") @db.Timestamptz
@@ -607,6 +617,7 @@ model Notification {
   customer Customer?        @relation(fields: [customerId], references: [id])
   template MessageTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
 
+  @@index([status, nextAttemptAt], map: "idx_notifications_delivery")
   @@index([status, scheduledFor])
   @@index([customerId, createdAt], map: "idx_notifications_customer_created")
   @@index([templateId], map: "idx_notifications_template")
@@ -629,6 +640,8 @@ enum UserNotificationType {
   SUPPORT_CASE_CREATED
   SUPPORT_CASE_ASSIGNED
   SUPPORT_CASE_RESOLVED
+  PAYMENT_OVERDUE
+  CUSTOMER_MESSAGE_FAILED
 }
 
 enum NotificationChannel {
@@ -662,6 +675,8 @@ model UserNotification {
   relatedId     String?                @map("related_id") @db.VarChar(64)
   attempts      Int                    @default(0)
   lastError     String?                @map("last_error") @db.VarChar(500)
+  failureKind   String?                @map("failure_kind") @db.VarChar(30)
+  correlationId String?                @map("correlation_id") @db.Uuid
   nextAttemptAt DateTime?              @map("next_attempt_at") @db.Timestamptz
   sentAt        DateTime?              @map("sent_at") @db.Timestamptz
   createdAt     DateTime               @default(now()) @map("created_at") @db.Timestamptz
@@ -719,4 +734,133 @@ model ReferenceCounter {
 
   @@id([prefix, year])
   @@map("reference_counters")
+}
+
+// ─── EVT: Domain events (transactional outbox) ───
+// Business services record an event in the SAME transaction as the change; a dispatcher turns it into
+// notifications / deliveries afterwards. No foreign keys: events outlive the users and rows they mention.
+
+enum DomainEventStatus {
+  PENDING
+  PROCESSING
+  DONE
+  FAILED
+}
+
+model DomainEvent {
+  id            String            @id @default(uuid()) @db.Uuid
+  type          String            @db.VarChar(80) // entity.action, e.g. payment.confirmed
+  dedupeKey     String            @unique @map("dedupe_key") @db.VarChar(200)
+  aggregateType String            @map("aggregate_type") @db.VarChar(50)
+  aggregateId   String            @map("aggregate_id") @db.VarChar(64)
+  actorId       String?           @map("actor_id") @db.Uuid
+  payload       Json              @db.JsonB
+  correlationId String?           @map("correlation_id") @db.Uuid
+  schemaVersion Int               @default(1) @map("schema_version") @db.SmallInt
+  status        DomainEventStatus @default(PENDING)
+  attempts      Int               @default(0)
+  lastError     String?           @map("last_error") @db.VarChar(500)
+  nextAttemptAt DateTime          @default(now()) @map("next_attempt_at") @db.Timestamptz
+  lockedAt      DateTime?         @map("locked_at") @db.Timestamptz
+  processedAt   DateTime?         @map("processed_at") @db.Timestamptz
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([status, nextAttemptAt], map: "idx_domain_events_dispatch")
+  @@index([aggregateType, aggregateId], map: "idx_domain_events_aggregate")
+  @@map("domain_events")
+}
+
+// ─── INT: Integrations (Phase 4) ───
+
+/// One row per delivery attempt (staff and customer messages): the history behind the status on the message row.
+model DeliveryAttempt {
+  id                String              @id @default(uuid()) @db.Uuid
+  targetType        String              @map("target_type") @db.VarChar(30) // user_notification | notification
+  targetId          String              @map("target_id") @db.Uuid
+  channel           NotificationChannel
+  provider          String              @db.VarChar(50)
+  attemptNo         Int                 @map("attempt_no")
+  outcome           String              @db.VarChar(20) // SENT | RETRY | FAILED | SKIPPED
+  errorKind         String?             @map("error_kind") @db.VarChar(30)
+  errorCode         String?             @map("error_code") @db.VarChar(100) // vendor code only, never vendor text
+  providerMessageId String?             @map("provider_message_id") @db.VarChar(100)
+  durationMs        Int?                @map("duration_ms")
+  correlationId     String?             @map("correlation_id") @db.Uuid
+  createdAt         DateTime            @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([targetType, targetId, attemptNo], map: "idx_delivery_attempts_target")
+  @@index([createdAt], map: "idx_delivery_attempts_created")
+  @@map("delivery_attempts")
+}
+
+/// Staff opt in to an external copy (Telegram / e-mail) of a notification type. In-app is always on and has no row.
+model NotificationPreference {
+  id        String               @id @default(uuid()) @db.Uuid
+  userId    String               @map("user_id") @db.Uuid
+  type      UserNotificationType
+  channel   NotificationChannel
+  enabled   Boolean              @default(true)
+  updatedAt DateTime             @updatedAt @map("updated_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, type, channel], map: "uq_notification_preferences")
+  @@map("notification_preferences")
+}
+
+/// A staff member's Telegram chat, proven by the bot through a one-time deep-link token (stored hashed).
+model StaffTelegramLink {
+  id             String    @id @default(uuid()) @db.Uuid
+  userId         String    @unique @map("user_id") @db.Uuid
+  chatId         BigInt?   @unique @map("chat_id")
+  telegramUserId BigInt?   @unique @map("telegram_user_id")
+  tokenHash      String?   @unique @map("token_hash") @db.VarChar(64)
+  tokenExpiresAt DateTime? @map("token_expires_at") @db.Timestamptz
+  linkedAt       DateTime? @map("linked_at") @db.Timestamptz
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("staff_telegram_links")
+}
+
+/// Durable inbound work: a provider update is stored first (replays dropped by the unique key), then processed.
+model InboundWebhookEvent {
+  id          String    @id @default(uuid()) @db.Uuid
+  provider    String    @db.VarChar(30)
+  externalId  String    @map("external_id") @db.VarChar(100)
+  status      String    @default("RECEIVED") @db.VarChar(20) // RECEIVED | PROCESSING | PROCESSED | FAILED
+  attempts    Int       @default(0)
+  lastError   String?   @map("last_error") @db.VarChar(500)
+  payload     Json      @db.JsonB
+  receivedAt  DateTime  @default(now()) @map("received_at") @db.Timestamptz
+  lockedAt    DateTime? @map("locked_at") @db.Timestamptz
+  processedAt DateTime? @map("processed_at") @db.Timestamptz
+
+  @@unique([provider, externalId], map: "uq_inbound_webhook_events")
+  @@index([status, receivedAt], map: "idx_inbound_webhook_events_status")
+  @@map("inbound_webhook_events")
+}
+
+/// One row per overdue-payment reminder (max 3 per sale: day +1, +4, +7 after the due date). The unique key makes the
+/// scheduler safe to run twice; delivery status lives on the customer notification identified by `notification_key`.
+model PaymentReminder {
+  id              String   @id @default(uuid()) @db.Uuid
+  saleId          String   @map("sale_id") @db.Uuid
+  sequence        Int      @db.SmallInt // 1..3
+  dueDate         DateTime @map("due_date") @db.Date // the sale's due date when the reminder was made
+  remindOn        DateTime @map("remind_on") @db.Date // the day this reminder became due
+  outstanding     Decimal  @db.Decimal(12, 2) // what was still owed when it was scheduled
+  currency        String   @db.VarChar(3)
+  status          String   @default("SCHEDULED") @db.VarChar(20) // SCHEDULED | SKIPPED
+  skipReason      String?  @map("skip_reason") @db.VarChar(50)
+  notificationKey String   @map("notification_key") @db.VarChar(255)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  sale Sale @relation(fields: [saleId], references: [id], onDelete: Cascade)
+
+  @@unique([saleId, sequence], map: "uq_payment_reminders_sale_sequence")
+  @@index([saleId], map: "idx_payment_reminders_sale")
+  @@map("payment_reminders")
 }

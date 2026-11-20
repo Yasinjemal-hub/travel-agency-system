@@ -188,6 +188,7 @@ d('Inquiry Management API (real PostgreSQL)', () => {
     await prisma.inquiry.deleteMany({ where: { customerId: { in: customerIds } } }); // options + notes cascade
     await prisma.telegramChat.deleteMany({ where: { customerId: { in: customerIds } } });
     await prisma.customer.deleteMany({ where: { id: { in: customerIds } } });
+    await prisma.domainEvent.deleteMany({ where: { actorId: { in: userIds } } }); // outbox rows written by the actions above
     await prisma.user.deleteMany({ where: { id: { in: userIds } } });
     await prisma.$disconnect();
   }, 60_000);

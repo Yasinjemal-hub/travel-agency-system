@@ -1,0 +1,32 @@
+import { NotificationChannel } from '@prisma/client';
+
+/** What a provider is asked to send. The delivery layer has already resolved the address, rendered and escaped the text. */
+export interface OutboundMessage {
+  /** Idempotency handle (also used as the e-mail Message-ID). */
+  deliveryId: string;
+  correlationId?: string | null;
+  channel: NotificationChannel;
+  /** Telegram chat id (as a string) or an e-mail address. */
+  address: string;
+  title?: string;
+  body: string;
+  format: 'text' | 'html';
+}
+
+export interface DeliveryOutcome {
+  providerMessageId?: string;
+}
+
+/**
+ * The port every channel provider implements. Business and orchestration code knows a CHANNEL, never a vendor, so a
+ * provider can be added or replaced without touching them (register it in the ProviderRegistry).
+ */
+export interface DeliveryProvider {
+  readonly channel: NotificationChannel;
+  readonly name: string;
+  /** False when the provider is not configured: messages stay queued, they are never failed for it. */
+  isEnabled(): boolean;
+  /** Resolves on success; throws ProviderError (classified) on failure. */
+  send(message: OutboundMessage, opts?: { signal?: AbortSignal }): Promise<DeliveryOutcome>;
+  health(): Promise<{ ok: boolean; detail?: string }>;
+}

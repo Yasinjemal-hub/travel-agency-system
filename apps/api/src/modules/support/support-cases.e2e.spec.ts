@@ -140,6 +140,7 @@ d('Customer Support API (real PostgreSQL)', () => {
     await prisma.supportCase.deleteMany({ where: { customerId: { in: [customerId, otherCustomerId] } } }); // comments cascade
     await prisma.sale.deleteMany({ where: { customerId: { in: [customerId, otherCustomerId] } } });
     await prisma.customer.deleteMany({ where: { id: { in: [customerId, otherCustomerId] } } });
+    await prisma.domainEvent.deleteMany({ where: { actorId: { in: userIds } } }); // outbox rows written by the actions above
     await prisma.user.deleteMany({ where: { id: { in: userIds } } });
     await prisma.$disconnect();
   }, 60_000);
@@ -277,7 +278,7 @@ d('Customer Support API (real PostgreSQL)', () => {
         ['POST', `/support-cases/${c.id}/notes`],
         ['GET', `/support-cases/${c.id}/history`],
       ]) {
-        expect([m, p, (await call(m, p, null, {})).status]).toEqual([m, p, 403]);
+        expect([m, p, (await call(m, p, null, m === 'GET' ? undefined : {})).status]).toEqual([m, p, 403]);
       }
     });
 
