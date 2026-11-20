@@ -6,6 +6,8 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { recordEvent } from '../events/record-event';
+import { EVENT } from '../events/event-types';
 import { AuditContext } from '../../common/decorators/audit-context.decorator';
 import {
   CreateCustomerDto,
@@ -157,6 +159,14 @@ export class CustomersService {
           include: { telegramChats: TELEGRAM_SUMMARY },
         });
         await this.audit(tx, audit, 'CREATE', customer.id, null, customer);
+        await recordEvent(tx, {
+          type: EVENT.CUSTOMER_CREATED,
+          aggregateType: 'customers',
+          aggregateId: customer.id,
+          actorId: audit?.userId ?? null,
+          dedupeKey: `customer.created:${customer.id}`,
+          payload: { customerId: customer.id, createdBy: audit?.userId ?? null },
+        });
         return customer;
       });
       return serializeChats(created);

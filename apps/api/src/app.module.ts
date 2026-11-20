@@ -18,6 +18,8 @@ import { EventsModule } from './modules/events/events.module';
 import { QueueModule } from './modules/queue/queue.module';
 import { IntegrationsCommonModule } from './modules/integrations/common/integrations-common.module';
 import { TelegramModule } from './modules/integrations/telegram/telegram.module';
+import { EmailModule } from './modules/integrations/email/email.module';
+import { SchedulerModule } from './modules/scheduler/scheduler.module';
 import { correlationMiddleware } from './common/correlation/correlation';
 import { AuditInterceptor } from './common/interceptors/audit.interceptor';
 
@@ -27,6 +29,8 @@ import { AuditInterceptor } from './common/interceptors/audit.interceptor';
     QueueModule,
     IntegrationsCommonModule,
     TelegramModule,
+    EmailModule,
+    SchedulerModule,
     PrismaModule,
     HealthModule,
     AuthModule,

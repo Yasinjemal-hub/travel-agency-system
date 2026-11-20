@@ -7,6 +7,9 @@ import {
 } from '@nestjs/common';
 import { InquiryStatus, Prisma, TripType, UserRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { recordEvent } from '../events/record-event';
+import { EVENT } from '../events/event-types';
+import { createHash } from 'crypto';
 import { ReferenceService } from '../../common/references/reference.service';
 import { hasPermission } from '../../common/constants/permissions.matrix';
 import { SalesService } from '../sales/sales.service';
@@ -437,6 +440,7 @@ export class InquiriesService {
         },
       });
       await this.audit(tx, actor, 'CREATE', created.id, null, created);
+      await recordEvent(tx, { type: EVENT.INQUIRY_CREATED, aggregateType: 'inquiries', aggregateId: created.id, actorId: actor.id, dedupeKey: `inquiry.created:${created.id}`, payload: { inquiryId: created.id, reference: created.reference, customerId: created.customerId, origin: created.origin, destination: created.destination, assignedTo: created.assignedTo, createdBy: created.createdBy } });
       return created.id;
     });
 
@@ -512,6 +516,10 @@ export class InquiriesService {
       const followUpOnly = keys.length === 1 && keys[0] === 'nextFollowUpAt';
       const action = followUpOnly ? (after.nextFollowUpAt ? 'FOLLOW_UP_SCHEDULED' : 'FOLLOW_UP_CLEARED') : 'UPDATE';
       await this.audit(tx, actor, action, id, before, after);
+      // a follow-up was SET (clearing one is not news); repeatable, so every occurrence gets its own key
+      if (keys.includes('nextFollowUpAt') && after.nextFollowUpAt) {
+        await recordEvent(tx, { type: EVENT.INQUIRY_FOLLOW_UP_SCHEDULED, aggregateType: 'inquiries', aggregateId: id, actorId: actor.id, payload: { inquiryId: after.id, reference: after.reference, customerId: after.customerId, origin: after.origin, destination: after.destination, assignedTo: after.assignedTo, createdBy: after.createdBy, nextFollowUpAt: after.nextFollowUpAt.toISOString() } });
+      }
     });
 
     return this.findOne(id, actor);
@@ -548,6 +556,7 @@ export class InquiriesService {
         { assignedTo: after.assignedTo, status: after.status },
       );
       if (status !== before.status) await this.auditStatus(tx, actor, id, before.status, status);
+      await recordEvent(tx, { type: EVENT.INQUIRY_ASSIGNED, aggregateType: 'inquiries', aggregateId: id, actorId: actor.id, payload: { inquiryId: after.id, reference: after.reference, customerId: after.customerId, origin: after.origin, destination: after.destination, assignedTo: after.assignedTo, createdBy: after.createdBy } });
     });
 
     return this.findOne(id, actor);
@@ -739,24 +748,33 @@ export class InquiriesService {
       throw bad('NO_TELEGRAM_CHAT', 'Sending is blocked: the customer has no linked Telegram chat (INQ-05).');
     }
 
+    let alreadyQueued = false;
     await this.prisma.$transaction(async (tx) => {
       const inquiry = await this.lockInquiry(tx, id);
       this.assertCanWork(inquiry, actor);
       validateInquiryTransition(inquiry.status, InquiryStatus.RESPONSE_SENT, actor.role);
 
-      const notification = await tx.notification.create({
-        data: {
-          type: 'PRICE_RESPONSE',
-          customerId: inquiry.customerId,
-          chatId: BigInt(preview.recipientChatId!),
-          body: preview.renderedText,
-          status: 'QUEUED',
-          relatedType: 'inquiry',
-          relatedId: id,
-          createdBy: actor.id,
-        },
-        select: { id: true },
+      // The same options text for the same inquiry is queued once: a double click or a retried request cannot
+      // send the customer the same message twice. Changed options produce different text, so a new message.
+      const idempotencyKey = `inquiry.options:${id}:${createHash('sha256').update(preview.renderedText).digest('hex').slice(0, 16)}`;
+      const queued = await tx.notification.createMany({
+        data: [
+          {
+            type: 'PRICE_RESPONSE',
+            customerId: inquiry.customerId,
+            chatId: BigInt(preview.recipientChatId!),
+            body: preview.renderedText,
+            status: 'QUEUED',
+            relatedType: 'inquiry',
+            relatedId: id,
+            idempotencyKey,
+            createdBy: actor.id,
+          },
+        ],
+        skipDuplicates: true,
       });
+      const notification = await tx.notification.findUniqueOrThrow({ where: { idempotencyKey }, select: { id: true } });
+      alreadyQueued = queued.count === 0;
       if (inquiry.status !== InquiryStatus.RESPONSE_SENT) {
         await tx.inquiry.update({
           where: { id },
@@ -764,9 +782,9 @@ export class InquiriesService {
         });
         await this.auditStatus(tx, actor, id, inquiry.status, InquiryStatus.RESPONSE_SENT, 'Options sent via Telegram');
       }
-      await this.audit(tx, actor, 'OPTIONS_SENT', id, null, { notificationId: notification.id, channel: 'telegram' });
+      if (!alreadyQueued) await this.audit(tx, actor, 'OPTIONS_SENT', id, null, { notificationId: notification.id, channel: 'telegram' });
     });
 
-    return { message: 'Price options queued for Telegram delivery', preview };
+    return { message: alreadyQueued ? 'These options were already queued for Telegram delivery' : 'Price options queued for Telegram delivery', preview };
   }
 }

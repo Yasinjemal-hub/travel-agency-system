@@ -5,6 +5,8 @@ import { QueueModule } from '../queue/queue.module';
 import { IntegrationsCommonModule } from '../integrations/common/integrations-common.module';
 import { ProviderRegistry } from '../integrations/common/provider-registry';
 import { NotificationsController } from './notifications.controller';
+import { PreferencesController } from './preferences.controller';
+import { PreferencesService } from './preferences.service';
 import { NOTIFICATION_ADAPTERS, NotificationsService } from './notifications.service';
 import { StaffChannelAdapter } from './delivery/staff-channel-adapter';
 import { CustomerDeliveryService } from './delivery/customer-delivery.service';
@@ -22,9 +24,10 @@ import { CustomerMessagesService } from './orchestrator/customer-messages.servic
  */
 @Module({
   imports: [IntegrationsCommonModule, QueueModule],
-  controllers: [NotificationsController],
+  controllers: [PreferencesController, NotificationsController], // preferences first: '/notifications/preferences' must not match ':id'
   providers: [
     NotificationsService,
+    PreferencesService,
     {
       provide: NOTIFICATION_ADAPTERS,
       inject: [ProviderRegistry, PrismaService],

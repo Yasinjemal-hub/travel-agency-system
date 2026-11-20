@@ -122,6 +122,11 @@ function assertSaleDate(date: string) {
   if (date.slice(0, 10) > eatToday()) throw bad('SALE_DATE_IN_FUTURE', 'Sale date cannot be in the future');
 }
 
+/** The payment due date cannot precede the sale itself (the database enforces it too). */
+function assertDueDate(due: string | null | undefined, saleDate: string) {
+  if (due && due.slice(0, 10) < saleDate.slice(0, 10)) throw bad('PAYMENT_DUE_BEFORE_SALE', 'The payment due date cannot be before the sale date');
+}
+
 function assertDiscountReason(discount: Prisma.Decimal, reason: string | null | undefined) {
   if (discount.gt(0) && !reason) {
     throw bad('DISCOUNT_REASON_REQUIRED', 'A discount needs a discountReason (it is kept in the audit trail)');
@@ -330,6 +335,7 @@ export class SalesService {
     assertDiscountReason(totals.discount, dto.discountReason);
     const saleDate = dto.saleDate?.slice(0, 10) ?? eatToday();
     assertSaleDate(saleDate);
+    assertDueDate(dto.paymentDueDate, saleDate);
 
     const newSaleId = randomUUID(); // known up front: passport hashes are scoped to it
     const trip = this.passengers.tripDates(segments);
@@ -347,6 +353,7 @@ export class SalesService {
           salesAgentId,
           createdBy: actor.id,
           saleDate: new Date(saleDate),
+          paymentDueDate: dto.paymentDueDate ? new Date(dto.paymentDueDate.slice(0, 10)) : null,
           ticketStatus: TicketStatus.RESERVED,
           pnr: dto.pnr ?? null,
           ...totals,
@@ -424,6 +431,7 @@ export class SalesService {
     }
     const saleDate = dto.saleDate?.slice(0, 10) ?? eatToday();
     assertSaleDate(saleDate);
+    assertDueDate(dto.paymentDueDate, saleDate);
 
     const newSaleId = randomUUID(); // known up front: passport hashes are scoped to it
     let saleId: string;
@@ -476,6 +484,7 @@ export class SalesService {
             salesAgentId,
             createdBy: actor.id,
             saleDate: new Date(saleDate),
+            paymentDueDate: dto.paymentDueDate ? new Date(dto.paymentDueDate.slice(0, 10)) : null,
             ticketStatus: TicketStatus.RESERVED,
             pnr: dto.pnr ?? null,
             ...totals,
@@ -635,6 +644,19 @@ export class SalesService {
         }
         await this.assertSalesUser(tx, dto.salesAgentId);
         data.salesAgentId = dto.salesAgentId;
+      }
+
+      // Payment due date: editable until the sale is closed (it is not a price field, payments do not lock it).
+      if (dto.paymentDueDate !== undefined) {
+        if (CLOSED_SALE_STATUSES.includes(status)) {
+          throw new ConflictException({ code: 'SALE_LOCKED', message: `The payment due date of a ${status} sale cannot change`, fields: { status } });
+        }
+        const effectiveSaleDate = (data.saleDate instanceof Date ? data.saleDate : before.saleDate).toISOString().slice(0, 10);
+        assertDueDate(dto.paymentDueDate, effectiveSaleDate);
+        const next = dto.paymentDueDate ? dto.paymentDueDate.slice(0, 10) : null;
+        if (next !== (before.paymentDueDate ? before.paymentDueDate.toISOString().slice(0, 10) : null)) {
+          data.paymentDueDate = next ? new Date(next) : null;
+        }
       }
 
       const keys = Object.keys(data);

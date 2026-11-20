@@ -23,8 +23,8 @@ export interface ReminderInput {
   today: string;
   /** How many reminders already exist for this sale (sent or queued). */
   existingCount: number;
-  /** The day the latest existing reminder became due, if any. */
-  lastRemindOn: string | null;
+  /** The (agency time zone) day the latest existing reminder was created, if any. */
+  lastSentOn: string | null;
   ticketStatus: TicketStatus;
   /** What is still owed from CONFIRMED payments only. */
   outstanding: number;
@@ -34,7 +34,8 @@ export interface ReminderInput {
 
 export type ReminderDecision =
   | { action: 'send'; sequence: number; remindOn: string }
-  | { action: 'wait' | 'stop'; reason: ReminderStopReason };
+  | { action: 'wait'; reason: ReminderStopReason }
+  | { action: 'stop'; reason: ReminderStopReason };
 
 export type ReminderStopReason =
   | 'NO_DUE_DATE'
@@ -63,7 +64,7 @@ export function evaluateReminder(i: ReminderInput): ReminderDecision {
   const sequence = i.existingCount + 1;
   const remindOn = addDays(i.dueDate, REMINDER_OFFSETS_DAYS[sequence - 1]);
   if (i.today < remindOn) return { action: 'wait', reason: 'NOT_DUE_YET' };
-  if (i.lastRemindOn && i.lastRemindOn >= i.today) return { action: 'wait', reason: 'ALREADY_REMINDED_TODAY' };
+  if (i.lastSentOn && i.lastSentOn >= i.today) return { action: 'wait', reason: 'ALREADY_REMINDED_TODAY' };
   // The customer says they paid and finance has not confirmed yet: never chase them for money already on its way.
   if (i.pending > 0) return { action: 'wait', reason: 'PAYMENT_AWAITING_CONFIRMATION' };
   return { action: 'send', sequence, remindOn };

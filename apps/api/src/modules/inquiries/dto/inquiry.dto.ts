@@ -358,6 +358,11 @@ export class ConvertInquiryToSaleDto {
   @Min(0)
   @Max(MAX_MONEY)
   serviceFee?: number;
+
+  @ApiPropertyOptional({ example: '2026-12-15', description: 'Payment due date for the new sale; overdue reminders start the day after' })
+  @IsOptional()
+  @IsCalendarDate()
+  paymentDueDate?: string;
 }
 
 export const INQUIRY_SORT_FIELDS = ['createdAt', 'updatedAt', 'travelDate', 'nextFollowUpAt'] as const;

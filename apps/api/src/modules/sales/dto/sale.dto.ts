@@ -140,6 +140,11 @@ export class CreateSaleDto extends SalePriceFields {
   @IsCalendarDate()
   saleDate?: string;
 
+  @ApiPropertyOptional({ example: '2026-12-15', description: 'Payment due date. Overdue-payment reminders start the day after (1, 4 and 7 days later). Not before the sale date.' })
+  @IsOptional()
+  @IsCalendarDate()
+  paymentDueDate?: string;
+
   @ApiPropertyOptional({ example: 'AB12CD' })
   @IsOptional()
   @Transform(upperTrim)
@@ -209,6 +214,12 @@ export class UpdateSaleDto extends SalePriceFields {
   @IsOptional()
   @IsCalendarDate()
   saleDate?: string;
+
+  @ApiPropertyOptional({ nullable: true, example: '2026-12-15', description: 'Payment due date, or null to remove it. Not before the sale date.' })
+  @IsOptional()
+  @ValidateIf((o) => o.paymentDueDate !== null)
+  @IsCalendarDate()
+  paymentDueDate?: string | null;
 
   @ApiPropertyOptional({ description: 'Reassign the sale (Manager/Admin only)' })
   @IsOptional()
