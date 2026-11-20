@@ -288,7 +288,7 @@ export class PassengersService {
    */
   defaultLeadPassenger(
     saleId: string,
-    customer: { id: string; fullName: string; passportNo: string | null; passportExpiry: Date | null; nationality: string | null; gender: string | null; dateOfBirth: Date | null },
+    customer: { id: string; fullName: string; passportNoEnc: string | null; passportExpiry: Date | null; nationality: string | null; gender: string | null; dateOfBirth: Date | null },
     trip: TripDates,
   ) {
     const parts = splitFullName(customer.fullName);
@@ -300,9 +300,18 @@ export class PassengersService {
       ...(nationality && /^[A-Z]{3}$/.test(nationality) ? { nationality } : {}),
       ...(customer.dateOfBirth ? { dateOfBirth: ds(customer.dateOfBirth)! } : {}),
     };
+    // The profile keeps the number encrypted (bound to the customer row); decrypt it only to copy it, re-encrypted, onto the passenger.
+    let profilePassport: string | null = null;
+    if (customer.passportNoEnc) {
+      try {
+        profilePassport = this.crypto.decrypt(customer.passportNoEnc, customer.id);
+      } catch {
+        profilePassport = null; // an unreadable value is simply not copied: a sale is never refused because of the profile
+      }
+    }
     const passport: Partial<PassengerInputDto> =
-      customer.passportNo && customer.passportExpiry
-        ? { passportNumber: this.crypto.normalize(customer.passportNo), passportExpiryDate: ds(customer.passportExpiry)! }
+      profilePassport && customer.passportExpiry
+        ? { passportNumber: this.crypto.normalize(profilePassport), passportExpiryDate: ds(customer.passportExpiry)! }
         : {};
 
     for (const attempt of [{ ...base, ...extras, ...passport }, { ...base, ...extras }, base]) {

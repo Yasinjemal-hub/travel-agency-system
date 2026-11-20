@@ -1,3 +1,4 @@
+import { testCrypto } from '../../common/crypto/testing/test-crypto';
 import 'reflect-metadata';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
@@ -66,7 +67,7 @@ describe('CustomersService.findAll (query building)', () => {
         .mockResolvedValueOnce([{ total: 0 }]),
       customer: { findMany: jest.fn().mockResolvedValue([]) },
     };
-    return { prisma, service: new CustomersService(prisma) };
+    return { prisma, service: new CustomersService(prisma, testCrypto()) };
   };
   /** The Prisma.Sql handed to the first $queryRaw call (the id page). */
   const sqlOf = (p: any) => p.$queryRaw.mock.calls[0][0];
@@ -115,7 +116,8 @@ describe('CustomersService.findAll (query building)', () => {
     const { prisma, service } = make();
     await service.findAll({ q: '0911 22' } as any);
     const q = sqlOf(prisma);
-    for (const col of ['full_name', 'phone', 'email', 'passport_no']) expect(q.sql).toContain(`${col} ILIKE`);
+    for (const col of ['full_name', 'phone', 'email']) expect(q.sql).toContain(`${col} ILIKE`);
+    expect(q.sql).not.toContain('passport_no'); // the plaintext column no longer exists
     expect(q.sql).toContain('telegram_chats WHERE username ILIKE');
     expect(q.values).toContain('%0911 22%');
     expect(q.values).toContain('%91122%');
@@ -134,7 +136,7 @@ describe('CustomersService.findAll (query building)', () => {
       $queryRaw: jest.fn().mockResolvedValueOnce([{ id: 'b' }, { id: 'a' }]).mockResolvedValueOnce([{ total: 2 }]),
       customer: { findMany: jest.fn().mockResolvedValue([{ id: 'a', telegramChats: [] }, { id: 'b', telegramChats: [] }]) },
     };
-    const res = await new CustomersService(prisma).findAll({} as any);
+    const res = await new CustomersService(prisma, testCrypto()).findAll({} as any);
     expect(res.data.map((c: any) => c.id)).toEqual(['b', 'a']);
     expect(res.total).toBe(2);
   });

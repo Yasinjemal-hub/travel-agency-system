@@ -72,10 +72,18 @@ d('Phase 3 critical workflow (real app, real JWT, real PostgreSQL)', () => {
     }
     return { status: res.status, body: json };
   };
+  const permanentPw = 'Permanent#5678';
   const login = async (key: string, email: string, password: string) => {
-    const r = await call('POST', '/auth/login', null, { email, password });
+    let r = await call('POST', '/auth/login', null, { email, password });
     expect([key, r.status]).toEqual([key, 200]);
     tokens[key] = r.body.accessToken;
+    if (r.body.user.mustChangePassword) {
+      // a user holding a temporary password can do nothing else until it is replaced (enforced by the guard)
+      expect([key, (await call('POST', '/auth/change-password', key, { currentPassword: password, newPassword: permanentPw })).status]).toEqual([key, 201]);
+      r = await call('POST', '/auth/login', null, { email, password: permanentPw });
+      expect([key, r.status]).toEqual([key, 200]);
+      tokens[key] = r.body.accessToken;
+    }
     return r.body;
   };
 
@@ -150,6 +158,74 @@ d('Phase 3 critical workflow (real app, real JWT, real PostgreSQL)', () => {
     expect(r.status).toBe(403);
   });
 
+  it('1c. A temporary password must be replaced before anything else works; the change ends old sessions; tokens are hashed at rest', async () => {
+    const email = `${TAG}-tmp@test.local`.toUpperCase().replace('@TEST.LOCAL', '@Test.Local'); // mixed case on purpose
+    const created = await call('POST', '/users', 'admin', { name: `${TAG} Temp`, email, temporaryPassword: tempPw, role: 'SALES_AGENT' });
+    expect(created.status).toBe(201);
+    ids.tmp = created.body.id ?? created.body.user?.id;
+    expect(created.body.email).toBe(email.toLowerCase()); // stored the way login looks it up
+    expect((await call('POST', '/users', 'admin', { name: 'dup', email: email.toLowerCase(), temporaryPassword: tempPw, role: 'SALES_AGENT' })).status).toBe(409); // same address, any case
+
+    // first login (any case of the address works)
+    const first = await call('POST', '/auth/login', null, { email, password: tempPw });
+    expect(first.status).toBe(200);
+    expect(first.body.user.mustChangePassword).toBe(true);
+    tokens.tmp = first.body.accessToken;
+    const refresh1 = first.body.refreshToken as string;
+
+    // the refresh token is stored only as a hash
+    const stored = await prisma.refreshToken.findMany({ where: { userId: ids.tmp } });
+    expect(stored).toHaveLength(1);
+    expect(stored[0].token).toMatch(/^[0-9a-f]{64}$/);
+    expect(stored[0].token).not.toBe(refresh1);
+
+    // everything except "change password / who am I / log out" is refused until the password is replaced
+    for (const path of ['/customers', '/inquiries', '/sales', '/notifications', '/notifications/preferences']) {
+      const r = await call('GET', path, 'tmp');
+      expect([path, r.status, r.body.error.code]).toEqual([path, 403, 'PASSWORD_CHANGE_REQUIRED']);
+    }
+    expect((await call('POST', '/customers', 'tmp', { fullName: 'X Y', phone: '+251911000001' })).status).toBe(403);
+    expect((await call('GET', '/auth/me', 'tmp')).status).toBe(200);
+
+    // password rules: letters AND numbers, at least 8, and not the same as the current one
+    expect((await call('POST', '/auth/change-password', 'tmp', { currentPassword: tempPw, newPassword: 'short1' })).status).toBe(400);
+    expect((await call('POST', '/auth/change-password', 'tmp', { currentPassword: tempPw, newPassword: 'onlyletters' })).status).toBe(400);
+    const same = await call('POST', '/auth/change-password', 'tmp', { currentPassword: tempPw, newPassword: tempPw });
+    expect([same.status, same.body.error.code]).toEqual([400, 'NEW_PASSWORD_UNCHANGED']);
+    expect((await call('POST', '/auth/change-password', 'tmp', { currentPassword: 'wrong-current-1', newPassword: permanentPw })).status).toBe(401);
+
+    const changed = await call('POST', '/auth/change-password', 'tmp', { currentPassword: tempPw, newPassword: permanentPw });
+    expect(changed.status).toBe(201);
+    // the same token now works everywhere (the flag is read fresh on every request)
+    expect((await call('GET', '/customers', 'tmp')).status).toBe(200);
+    // ...but the sessions opened with the old password are gone
+    expect(await prisma.refreshToken.count({ where: { userId: ids.tmp } })).toBe(0);
+    const reuse = await call('POST', '/auth/refresh', null, { refreshToken: refresh1 });
+    expect(reuse.status).toBe(401);
+    // and the old (temporary) password no longer logs in
+    expect((await call('POST', '/auth/login', null, { email, password: tempPw })).status).toBe(401);
+    expect((await call('POST', '/auth/login', null, { email, password: permanentPw })).status).toBe(200);
+  });
+
+  it('1d. An administrator resetting a password, or deactivating / re-roling a user, ends that user\'s sessions at once', async () => {
+    const a = await call('POST', '/auth/login', null, { email: `${TAG}-tmp@test.local`, password: permanentPw });
+    expect(a.status).toBe(200);
+    expect(await prisma.refreshToken.count({ where: { userId: ids.tmp } })).toBeGreaterThan(0);
+    expect((await call('POST', `/users/${ids.tmp}/reset-password`, 'admin', { temporaryPassword: 'Reset#Temp99' })).status).toBe(201);
+    expect(await prisma.refreshToken.count({ where: { userId: ids.tmp } })).toBe(0);
+    expect((await call('POST', '/auth/refresh', null, { refreshToken: a.body.refreshToken })).status).toBe(401);
+    // the reset puts them back in "must change password"
+    const again = await call('POST', '/auth/login', null, { email: `${TAG}-tmp@test.local`, password: 'Reset#Temp99' });
+    expect(again.body.user.mustChangePassword).toBe(true);
+    expect(await prisma.refreshToken.count({ where: { userId: ids.tmp } })).toBe(1);
+    expect((await call('PATCH', `/users/${ids.tmp}`, 'admin', { isActive: false })).status).toBe(200);
+    expect(await prisma.refreshToken.count({ where: { userId: ids.tmp } })).toBe(0);
+    // a deactivated user's access token stops working immediately (it is re-checked on every request)
+    expect((await call('GET', '/auth/me', null)).status).toBe(401);
+    const me = await fetch(`${base}/api/v1/auth/me`, { headers: { authorization: `Bearer ${again.body.accessToken}` } });
+    expect(me.status).toBe(401);
+  });
+
   // ───────────── 2 ─────────────
   it('2. Sales agent registers a customer', async () => {
     const r = await call('POST', '/customers', 'agent', {
@@ -163,6 +239,61 @@ d('Phase 3 critical workflow (real app, real JWT, real PostgreSQL)', () => {
     customerId = r.body.id;
     entityIds.add(customerId);
     expect(JSON.stringify(r.body)).not.toContain('EP7654321'); // passport is masked in API output
+  });
+
+  it('2b. The passport number is encrypted in the database, masked in every response, absent from the audit log, and revealed only to roles that sell, with an audit entry', async () => {
+    const NUMBER = 'EP7654321';
+    const row = await prisma.customer.findUniqueOrThrow({ where: { id: customerId } });
+    // at rest: ciphertext and a keyed hash, never the number (the plaintext column no longer exists)
+    expect(row.passportNoEnc).toMatch(/^v1:k1:/);
+    expect(row.passportNoEnc).not.toContain(NUMBER);
+    expect(row.passportHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(Object.keys(row)).not.toContain('passportNo');
+    const columns = await prisma.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'customers' AND column_name = 'passport_no'`;
+    expect(columns[0].n).toBe(0);
+
+    // in the audit log: nothing recoverable, but the change is visible through a short digest
+    const audits = await prisma.auditLog.findMany({ where: { entityId: customerId } });
+    expect(JSON.stringify(audits)).not.toContain(NUMBER);
+    expect(JSON.stringify(audits)).not.toContain(row.passportNoEnc!);
+    expect(JSON.stringify(audits)).not.toContain(row.passportHash!);
+    expect(JSON.parse(audits.find((a) => a.action === 'CREATE')!.after!)).toMatchObject({ hasPassport: true, passportDigest: row.passportHash!.slice(0, 10) });
+
+    // in responses: masked everywhere a customer is returned
+    const masked = '*****4321';
+    const one = await call('GET', `/customers/${customerId}`, 'agent');
+    expect(one.body).toMatchObject({ passportNo: masked, hasPassport: true });
+    expect(one.body).not.toHaveProperty('passportNoEnc');
+    expect(one.body).not.toHaveProperty('passportHash');
+    const list = await call('GET', `/customers?q=${customerId.slice(0, 0)}${TAG}`, 'agent');
+    expect(list.status).toBe(200);
+    expect(JSON.stringify([one.body, list.body])).not.toContain(NUMBER);
+
+    // a client that sends the masked value back (an edit form) does not overwrite the real number
+    const before = (await prisma.customer.findUniqueOrThrow({ where: { id: customerId } })).passportNoEnc;
+    expect((await call('PATCH', `/customers/${customerId}`, 'agent', { notes: 'edited', passportNo: masked })).status).toBe(200);
+    expect((await prisma.customer.findUniqueOrThrow({ where: { id: customerId } })).passportNoEnc).toBe(before);
+
+    // exact-number search works (through the keyed hash); a fragment does not match
+    const exact = await call('GET', `/customers?q=${NUMBER}`, 'agent');
+    expect(exact.body.data.map((c: any) => c.id)).toContain(customerId);
+    expect((await call('GET', `/customers?q=${NUMBER.slice(0, 6)}`, 'agent')).body.data.map((c: any) => c.id)).not.toContain(customerId);
+
+    // reveal: roles that sell, audited; finance refused; unauthenticated refused
+    expect((await call('GET', `/customers/${customerId}?revealPassport=true`, null)).status).toBe(401);
+    const denied = await call('GET', `/customers/${customerId}?revealPassport=true`, 'finance');
+    expect([denied.status, denied.body.error.code]).toEqual([403, 'REVEAL_FORBIDDEN']);
+    expect(await prisma.auditLog.count({ where: { entityId: customerId, action: 'PASSPORT_REVEALED' } })).toBe(0);
+    const shown = await call('GET', `/customers/${customerId}?revealPassport=true`, 'agent');
+    expect(shown.status).toBe(200);
+    expect(shown.body.passportNo).toBe(NUMBER);
+    const revealed = await prisma.auditLog.findMany({ where: { entityId: customerId, action: 'PASSPORT_REVEALED' } });
+    expect(revealed).toHaveLength(1);
+    expect(revealed[0].userId).toBe(ids.agent);
+    expect(JSON.stringify(revealed)).not.toContain(NUMBER);
+    // a plain read afterwards is masked again and writes no reveal entry
+    expect((await call('GET', `/customers/${customerId}`, 'agent')).body.passportNo).toBe(masked);
+    expect(await prisma.auditLog.count({ where: { entityId: customerId, action: 'PASSPORT_REVEALED' } })).toBe(1);
   });
 
   // ───────────── 3, 4 ─────────────
@@ -600,5 +731,37 @@ d('Phase 3 critical workflow (real app, real JWT, real PostgreSQL)', () => {
     await prisma.domainEvent.deleteMany({ where: { aggregateId: newCustomer.id } });
     await prisma.auditLog.deleteMany({ where: { entityId: newCustomer.id } });
     await prisma.customer.delete({ where: { id: newCustomer.id } });
+  });
+
+  it('25. Login is rate limited per client IP (429 + Retry-After), and unknown / wrong credentials look identical', async () => {
+    const { resetRateLimits } = await import('./common/rate-limit/rate-limit.guard');
+    resetRateLimits();
+    const attempt = (email: string) => fetch(`${base}/api/v1/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password: 'Wrong-Pass-1' }) });
+    const unknown = await attempt(`${TAG}-nobody@test.local`);
+    const wrong = await attempt(`${TAG}-admin@test.local`);
+    expect([unknown.status, wrong.status]).toEqual([401, 401]);
+    expect((await unknown.json()).error.message).toBe((await wrong.json()).error.message); // no way to tell which e-mails exist
+
+    let limited: Response | undefined;
+    for (let i = 0; i < 40 && !limited; i++) {
+      const r = await attempt(`${TAG}-nobody${i}@test.local`);
+      if (r.status === 429) limited = r;
+    }
+    expect(limited).toBeDefined();
+    expect(Number(limited!.headers.get('retry-after'))).toBeGreaterThan(0);
+    expect((await limited!.json()).error.code).toBe('RATE_LIMITED');
+    // the real admin is NOT locked out by the attacker's guesses against other accounts, only throttled by IP for a few minutes
+    resetRateLimits();
+    expect((await call('POST', '/auth/login', null, { email: `${TAG}-admin@test.local`, password: adminPw })).status).toBe(200);
+  });
+
+  it('26. An unexpected server error never shows internals to the client', async () => {
+    // a malformed cookie header must not crash or leak anything (it used to throw inside the cookie parser)
+    const res = await fetch(`${base}/api/v1/health`, { headers: { cookie: 'refreshToken=%E0%A4%A' } });
+    expect(res.status).toBeLessThan(500);
+    // an invalid UUID is a clean 400 with the standard shape, not a database error
+    const bad = await call('GET', '/customers/not-a-uuid', 'admin');
+    expect(bad.status).toBe(400);
+    expect(JSON.stringify(bad.body)).not.toMatch(/prisma|postgres|SELECT|stack/i);
   });
 });

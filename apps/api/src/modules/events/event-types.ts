@@ -12,6 +12,7 @@ export const EVENT = {
   INQUIRY_FOLLOW_UP_SCHEDULED: 'inquiry.follow_up_scheduled',
   INQUIRY_FOLLOW_UP_DUE: 'inquiry.follow_up_due',
   PAYMENT_OVERDUE: 'payment.overdue',
+  SALE_DEPARTURE_REMINDER: 'sale.departure_reminder',
   CUSTOMER_MESSAGE_FAILED: 'customer_message.failed',
   SALE_CREATED: 'sale.created',
   PAYMENT_RECORDED: 'payment.recorded',
@@ -51,6 +52,17 @@ export interface PaymentOverduePayload {
   dueDate: string;
   /** which reminder: 1, 2 or 3 */
   sequence: number;
+}
+
+export interface DepartureReminderPayload {
+  saleId: string;
+  saleReference: string;
+  customerId: string;
+  /** ISO time of the first departure this reminder was scheduled for; the delivery guard re-checks it. */
+  departAt: string;
+  route: string;
+  /** hours before departure this reminder is for (e.g. 24) */
+  hoursBefore: number;
 }
 
 export interface CustomerMessageFailedPayload {
@@ -104,6 +116,7 @@ export interface EventPayloads {
   'inquiry.follow_up_scheduled': InquiryPayload;
   'inquiry.follow_up_due': InquiryPayload;
   'payment.overdue': PaymentOverduePayload;
+  'sale.departure_reminder': DepartureReminderPayload;
   'customer_message.failed': CustomerMessageFailedPayload;
   'sale.created': SaleCreatedPayload;
   'payment.recorded': PaymentPayload;

@@ -1,3 +1,4 @@
+import { customerPassportColumns } from '../../common/crypto/testing/test-crypto';
 import 'reflect-metadata';
 import { randomBytes, randomUUID } from 'crypto';
 import { INestApplication, Logger, ValidationPipe, ExecutionContext } from '@nestjs/common';
@@ -103,10 +104,6 @@ d('Passenger Management API (real PostgreSQL)', () => {
     prisma = new PrismaClient({ datasourceUrl: url });
 
     // The app refuses to start without keys, and ConfigService prefers process.env: pin explicit test keys.
-    process.env.PASSPORT_ENCRYPTION_KEY = randomBytes(32).toString('base64');
-    process.env.PASSPORT_INDEX_KEY = randomBytes(32).toString('base64');
-    process.env.PASSPORT_ENCRYPTION_KEY_ID = 'k1';
-    delete process.env.PASSPORT_ENCRYPTION_OLD_KEYS;
 
     const mk = async (key: string, role: UserRole) => {
       const u = await prisma.user.create({
@@ -121,12 +118,17 @@ d('Passenger Management API (real PostgreSQL)', () => {
     await mk('support', UserRole.SUPPORT_AGENT);
     await mk('finance', UserRole.FINANCE_OFFICER);
 
+    // keys first: the fixtures below encrypt with them, and the app under test must read them with the same ones
+    process.env.PASSPORT_ENCRYPTION_KEY = randomBytes(32).toString('base64');
+    process.env.PASSPORT_INDEX_KEY = randomBytes(32).toString('base64');
+    process.env.PASSPORT_ENCRYPTION_KEY_ID = 'k1';
+    delete process.env.PASSPORT_ENCRYPTION_OLD_KEYS;
     const phone = () => `+2519${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`;
     plainCustomer = (await prisma.customer.create({ data: { fullName: 'Abebe Bikila', phone: phone() } })).id;
     passportCustomer = (
-      await prisma.customer.create({ data: { fullName: 'Zed Yilma Tadesse', phone: phone(), passportNo: 'EP1234567', passportExpiry: new Date(future(3650)), nationality: 'eth', gender: 'm' } })
+      await prisma.customer.create({ data: { fullName: 'Zed Yilma Tadesse', phone: phone(), ...customerPassportColumns(randomUUID(), 'EP1234567'), passportExpiry: new Date(future(3650)), nationality: 'eth', gender: 'm' } })
     ).id;
-    expiredCustomer = (await prisma.customer.create({ data: { fullName: 'Old Timer', phone: phone(), passportNo: 'EP7654321', passportExpiry: new Date('2020-01-01') } })).id;
+    expiredCustomer = (await prisma.customer.create({ data: { fullName: 'Old Timer', phone: phone(), ...customerPassportColumns(randomUUID(), 'EP7654321'), passportExpiry: new Date('2020-01-01') } })).id;
 
     const mod = await Test.createTestingModule({
       imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }), PrismaModule, SalesModule, PassengersModule, CustomersModule],

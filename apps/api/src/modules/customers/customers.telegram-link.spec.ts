@@ -1,3 +1,4 @@
+import { testCrypto } from '../../common/crypto/testing/test-crypto';
 import 'reflect-metadata';
 import { CustomersService } from './customers.service';
 
@@ -17,7 +18,7 @@ describe('CustomersService Telegram link codes', () => {
       auditLog: { create: jest.fn().mockResolvedValue({}) },
     };
     const prisma: any = { $transaction: jest.fn((cb: any) => cb(tx)) };
-    const service = new CustomersService(prisma);
+    const service = new CustomersService(prisma, testCrypto());
     jest.spyOn(service, 'findOne').mockImplementation(async (id: string) => ({ id }) as any);
     return { prisma, tx, service };
   };

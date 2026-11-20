@@ -1,3 +1,4 @@
+import { testCrypto } from '../../common/crypto/testing/test-crypto';
 import 'reflect-metadata';
 import { CustomersService } from './customers.service';
 
@@ -7,7 +8,7 @@ describe('CustomersService.findAll isActive filter (CUS-06)', () => {
       $queryRaw: jest.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([{ total: 0 }]),
       customer: { findMany: jest.fn() },
     };
-    await new CustomersService(prisma).findAll({ isActive } as any);
+    await new CustomersService(prisma, testCrypto()).findAll({ isActive } as any);
     return prisma.$queryRaw.mock.calls[0][0] as { sql: string; values: unknown[] };
   };
 

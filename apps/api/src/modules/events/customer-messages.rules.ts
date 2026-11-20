@@ -1,5 +1,5 @@
 import { NotificationType } from '@prisma/client';
-import { EVENT, PaymentOverduePayload, PaymentPayload, StoredEvent, SupportCasePayload } from './event-types';
+import { DepartureReminderPayload, EVENT, PaymentOverduePayload, PaymentPayload, StoredEvent, SupportCasePayload } from './event-types';
 
 /**
  * Which business events send a message to the CUSTOMER (the approved set), and the exact text. Plain text on purpose:
@@ -27,6 +27,10 @@ const fmt = (amount: string, currency: string) => `${amount} ${currency}`;
 /** The notification key of reminder #n for a sale; the scheduler, the history and the delivery guard all derive it here. */
 export const reminderKey = (saleId: string, sequence: number) => `payment-reminder:${saleId}:${sequence}`;
 
+/** The notification key of a pre-departure reminder; derived from the departure time so a changed flight gets a new one. */
+export const departureReminderKey = (saleId: string, hoursBefore: number, departAtMs: number) =>
+  `departure-reminder:${saleId}:${hoursBefore}:${departAtMs}`;
+
 export function customerMessagesFor(event: StoredEvent): CustomerMessageDraft[] {
   switch (event.type) {
     case EVENT.PAYMENT_CONFIRMED: {
@@ -53,6 +57,21 @@ export function customerMessagesFor(event: StoredEvent): CustomerMessageDraft[] 
             `Reminder: a balance of ${fmt(p.outstanding, p.currency)} for booking ${p.saleReference} was due on ${p.dueDate}. ` +
             `Please complete your payment, or contact us if you have already paid.\n\n${AGENCY_SIGNATURE}`,
           idempotencyKey: reminderKey(p.saleId, p.sequence),
+          relatedType: 'sales',
+          relatedId: p.saleId,
+          createdBy: null,
+        },
+      ];
+    }
+    case EVENT.SALE_DEPARTURE_REMINDER: {
+      const p = event.payload as DepartureReminderPayload;
+      const when = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Addis_Ababa' }).format(new Date(p.departAt));
+      return [
+        {
+          customerId: p.customerId,
+          type: NotificationType.PRE_DEPARTURE_REMINDER,
+          body: `Travel reminder: your flight ${p.route} for booking ${p.saleReference} departs on ${when} (Addis Ababa time). Please arrive at the airport in good time with your passport and ticket.\n\n${AGENCY_SIGNATURE}`,
+          idempotencyKey: departureReminderKey(p.saleId, p.hoursBefore, new Date(p.departAt).getTime()),
           relatedType: 'sales',
           relatedId: p.saleId,
           createdBy: null,

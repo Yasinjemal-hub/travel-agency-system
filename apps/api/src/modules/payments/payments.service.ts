@@ -16,18 +16,7 @@ import {
   PaymentSortField,
   RefundPaymentDto,
 } from './dto/payment.dto';
-import {
-  COUNTED_PAYMENTS_WHERE,
-  SaleBalance,
-  assertMethodEnabled,
-  assertReason,
-  computeBalance,
-  money,
-  normalizeTransactionReference,
-  parsePositiveAmount,
-  presentBalance,
-  validatePaymentTransition,
-} from './payment-rules';
+import { COUNTED_PAYMENTS_WHERE, SaleBalance, assertMethodEnabled, assertReason, money, normalizeTransactionReference, parsePositiveAmount, presentBalance, validatePaymentTransition } from './payment-rules';
 
 export interface PaymentsActor {
   id: string;

@@ -4,18 +4,26 @@ import {
   ArgumentsHost,
   HttpException,
   HttpStatus,
+  Logger,
 } from '@nestjs/common';
 import { Response } from 'express';
+import { currentCorrelationId } from '../correlation/correlation';
+import { safeErrorMessage } from '../logging/redact';
+
+/** What a client is told about a failure nobody planned for. The real reason goes to the server log only. */
+export const GENERIC_ERROR_MESSAGE = 'An unexpected error occurred';
 
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
+  private readonly log = new Logger('Exception');
+
   catch(exception: unknown, host: ArgumentsHost) {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<Response>();
 
     let status = HttpStatus.INTERNAL_SERVER_ERROR;
     let code = 'INTERNAL_SERVER_ERROR';
-    let message = 'An unexpected error occurred';
+    let message = GENERIC_ERROR_MESSAGE;
     let fields: Record<string, any> | undefined = undefined;
 
     if (exception instanceof HttpException) {
@@ -36,17 +44,28 @@ export class HttpExceptionFilter implements ExceptionFilter {
           fields = res.fields;
         }
       }
-    } else if (exception instanceof Error) {
-      message = exception.message;
+      if (status >= 500) this.logFailure(exception);
+    } else {
+      // An unexpected failure (a database error, a bug). Its message can name tables, columns, SQL fragments or data, so the
+      // client gets a generic text and a request id; the details stay in the server log under that same id.
+      this.logFailure(exception);
     }
 
+    const requestId = currentCorrelationId();
     response.status(status).json({
       error: {
         code,
         message,
         ...(fields ? { fields } : {}),
+        ...(status >= 500 && requestId ? { requestId } : {}),
       },
     });
+  }
+
+  private logFailure(exception: unknown) {
+    const detail = safeErrorMessage(exception, 500);
+    const stack = exception instanceof Error ? exception.stack?.split('\n').slice(0, 6).join('\n') : undefined;
+    this.log.error(JSON.stringify({ msg: 'request failed', requestId: currentCorrelationId(), error: detail }), stack);
   }
 
   private statusCodeToErrorCode(status: number): string {
@@ -61,4 +80,3 @@ export class HttpExceptionFilter implements ExceptionFilter {
     }
   }
 }
-

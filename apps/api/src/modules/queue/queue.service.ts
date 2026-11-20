@@ -2,6 +2,7 @@ import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import PgBoss = require('pg-boss');
 import { withCorrelation } from '../../common/correlation/correlation';
 import { safeErrorMessage } from '../../common/logging/redact';
+import { JOB_POLICY } from './queue-stats';
 
 /** pg-boss keeps its own tables in a `pgboss` schema; the Prisma `?schema=` option is not a connection parameter. */
 export function connectionStringFor(databaseUrl: string): string {
@@ -31,6 +32,7 @@ export class QueueService implements OnModuleDestroy {
   private boss?: PgBoss;
   private starting?: Promise<boolean>;
   private stopping = false;
+  private readonly registered = new Set<string>();
 
   get isStopping() {
     return this.stopping;
@@ -64,6 +66,7 @@ export class QueueService implements OnModuleDestroy {
   /** Registers a worker. The handler runs with its own correlation ID, and its errors are logged, never thrown into pg-boss. */
   async work(name: string, handler: () => Promise<void>): Promise<void> {
     if (!(await this.start()) || !this.boss) return;
+    this.registered.add(name);
     await this.boss.work(name, () =>
       withCorrelation(async () => {
         try {
@@ -76,9 +79,26 @@ export class QueueService implements OnModuleDestroy {
     );
   }
 
+  /** Schedules a recurring job with the shared timeout + exponential-backoff retry policy. */
   async schedule(name: string, cron: string): Promise<void> {
     if (!(await this.start()) || !this.boss) return;
-    await this.boss.schedule(name, cron);
+    this.registered.add(name);
+    await this.boss.schedule(name, cron, {}, { ...JOB_POLICY });
+  }
+
+  /** Whether the queue is running, and which jobs this process has registered (for the health view). */
+  health() {
+    return { enabled: queueEnabled(), running: !!this.boss && !this.stopping, stopping: this.stopping, jobs: [...this.registered].sort() };
+  }
+
+  /**
+   * Starts one extra run of a registered job now (the safe "retry" for a failed run: every worker is idempotent and
+   * claims its rows with SKIP LOCKED, so an extra run can never double-process). Unknown names are refused, and a
+   * 60 s singleton window stops repeated clicks from piling up runs. Returns the job id, or null when nothing was queued.
+   */
+  async runNow(name: string): Promise<string | null> {
+    if (!this.registered.has(name) || !this.boss) return null;
+    return this.boss.send(name, {}, { singletonSeconds: 60, ...JOB_POLICY });
   }
 
   /**

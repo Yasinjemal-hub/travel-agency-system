@@ -72,8 +72,10 @@ export class UsersService {
   }
 
   async create(dto: CreateUserDto) {
+    // Login looks users up by the lower-cased address, so that is how they must be stored (and compared for duplicates).
+    const email = dto.email.toLowerCase().trim();
     const existing = await this.prisma.user.findUnique({
-      where: { email: dto.email },
+      where: { email },
     });
     if (existing) {
       throw new ConflictException('A user with this email already exists');
@@ -84,7 +86,7 @@ export class UsersService {
     return this.prisma.user.create({
       data: {
         name: dto.name,
-        email: dto.email,
+        email,
         passwordHash,
         role: dto.role,
         isActive: true,
@@ -107,18 +109,24 @@ export class UsersService {
 
     if (dto.email) {
       const emailConflict = await this.prisma.user.findFirst({
-        where: { email: dto.email, NOT: { id } },
+        where: { email: dto.email.toLowerCase().trim(), NOT: { id } },
       });
       if (emailConflict) {
         throw new ConflictException('Email is already taken by another user');
       }
     }
 
+    // A deactivated user or one whose role changed must log in again: existing refresh tokens are revoked.
+    const current = await this.prisma.user.findUnique({ where: { id }, select: { role: true, isActive: true } });
+    if ((dto.isActive === false && current?.isActive) || (dto.role && current && dto.role !== current.role)) {
+      await this.prisma.refreshToken.deleteMany({ where: { userId: id } });
+    }
+
     return this.prisma.user.update({
       where: { id },
       data: {
         ...(dto.name && { name: dto.name }),
-        ...(dto.email && { email: dto.email }),
+        ...(dto.email && { email: dto.email.toLowerCase().trim() }),
         ...(dto.role && { role: dto.role }),
         ...(dto.isActive !== undefined && { isActive: dto.isActive }),
       },
@@ -147,6 +155,7 @@ export class UsersService {
         lockedUntil: null,
       },
     });
+    await this.prisma.refreshToken.deleteMany({ where: { userId: id } }); // the old password's sessions end now
 
     return { message: 'Password reset successfully. User must change it at next login.' };
   }

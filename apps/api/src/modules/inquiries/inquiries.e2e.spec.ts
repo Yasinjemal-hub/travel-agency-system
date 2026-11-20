@@ -1,3 +1,4 @@
+import { customerPassportColumns } from '../../common/crypto/testing/test-crypto';
 import 'reflect-metadata';
 import { randomBytes, randomUUID } from 'crypto';
 import { ConfigModule } from '@nestjs/config';
@@ -137,9 +138,14 @@ d('Inquiry Management API (real PostgreSQL)', () => {
     await mk('finance', UserRole.FINANCE_OFFICER);
     await mk('inactiveAgent', UserRole.SALES_AGENT, false);
 
+    // keys first: the fixtures below encrypt with them, and the app under test must read them with the same ones
+    process.env.PASSPORT_ENCRYPTION_KEY = randomBytes(32).toString('base64');
+    process.env.PASSPORT_INDEX_KEY = randomBytes(32).toString('base64');
+    process.env.PASSPORT_ENCRYPTION_KEY_ID = 'k1';
+    delete process.env.PASSPORT_ENCRYPTION_OLD_KEYS;
     const phone = () => `+2519${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`;
     activeCustomer = (
-      await prisma.customer.create({ data: { fullName: `${TAG} Abebe Bikila`, phone: phone(), passportNo: 'EP1234567', passportExpiry: new Date(future(3650)) } })
+      await prisma.customer.create({ data: { fullName: `${TAG} Abebe Bikila`, phone: phone(), ...customerPassportColumns(randomUUID(), 'EP1234567'), passportExpiry: new Date(future(3650)) } })
     ).id;
     telegramCustomer = (await prisma.customer.create({ data: { fullName: `${TAG} Tirunesh Dibaba`, phone: phone() } })).id;
     inactiveCustomer = (await prisma.customer.create({ data: { fullName: `${TAG} Inactive`, phone: phone(), isActive: false } })).id;
@@ -149,10 +155,6 @@ d('Inquiry Management API (real PostgreSQL)', () => {
 
     // Passenger data is encrypted: the app refuses to start without keys, and ConfigService prefers
     // process.env, so pin explicit test keys rather than relying on the developer's .env.
-    process.env.PASSPORT_ENCRYPTION_KEY = randomBytes(32).toString('base64');
-    process.env.PASSPORT_INDEX_KEY = randomBytes(32).toString('base64');
-    process.env.PASSPORT_ENCRYPTION_KEY_ID = 'k1';
-    delete process.env.PASSPORT_ENCRYPTION_OLD_KEYS;
 
     const mod = await Test.createTestingModule({
       imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }), PrismaModule, InquiriesModule],

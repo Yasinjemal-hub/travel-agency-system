@@ -159,6 +159,18 @@ export class CustomerDeliveryService {
       }
     }
 
+    // 2b. A pre-departure reminder (TG-06 / SAL-08) is only sent for a live sale whose first departure is still the one
+    // it was scheduled for and has not passed: a cancelled, refunded or rescheduled trip must never get it.
+    if (row.type === NotificationType.PRE_DEPARTURE_REMINDER && row.relatedId) {
+      const verdict = await this.departureReminderStillValid(row.relatedId, row.idempotencyKey ?? '', now);
+      if (verdict !== 'OK') {
+        await this.finish(row.id, NotificationStatus.CANCELLED, { error: verdict, failureKind: verdict });
+        await this.attempt(row, provider.name, started, 'SKIPPED', { errorKind: verdict });
+        log('log', 'departure reminder cancelled before sending', { reason: verdict });
+        return 'skipped';
+      }
+    }
+
     // 3. Send (no transaction is open here).
     try {
       await this.throttle.acquire(row.chatId!.toString());
@@ -221,6 +233,20 @@ export class CustomerDeliveryService {
   }
 
   /** OK | POSTPONE (a payment awaits confirmation) | SETTLED | CLOSED_SALE | SALE_GONE */
+  /** The key ends in the departure time (ms) the reminder was scheduled for (see departureReminderKey). */
+  private async departureReminderStillValid(saleId: string, key: string, now: Date): Promise<'OK' | 'SALE_GONE' | 'CLOSED_SALE' | 'DEPARTURE_CHANGED' | 'DEPARTED'> {
+    const sale = await this.prisma.sale.findUnique({
+      where: { id: saleId },
+      select: { ticketStatus: true, segments: { orderBy: { departAt: 'asc' }, take: 1, select: { departAt: true } } },
+    });
+    if (!sale) return 'SALE_GONE';
+    if (CLOSED_SALE_STATUSES.includes(sale.ticketStatus)) return 'CLOSED_SALE';
+    const first = sale.segments[0]?.departAt;
+    if (!first || first.getTime() <= now.getTime()) return 'DEPARTED';
+    if (String(first.getTime()) !== key.split(':').pop()) return 'DEPARTURE_CHANGED';
+    return 'OK';
+  }
+
   private async reminderStillValid(saleId: string): Promise<'OK' | 'POSTPONE' | 'SETTLED' | 'CLOSED_SALE' | 'SALE_GONE'> {
     const sale = await this.prisma.sale.findUnique({ where: { id: saleId }, select: { id: true, amountDue: true, ticketStatus: true } });
     if (!sale) return 'SALE_GONE';

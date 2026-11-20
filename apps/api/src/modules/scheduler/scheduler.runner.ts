@@ -1,10 +1,12 @@
 import { Injectable, OnApplicationBootstrap } from '@nestjs/common';
 import { QueueService } from '../queue/queue.service';
 import { FollowUpsService } from './follow-ups.service';
+import { DepartureRemindersService } from './departure-reminders.service';
 import { PaymentRemindersService } from './payment-reminders.service';
 
 export const JOB_PAYMENT_REMINDERS = 'scheduler.payment_reminders';
 export const JOB_FOLLOW_UPS = 'scheduler.follow_ups';
+export const JOB_DEPARTURE_REMINDERS = 'scheduler.departure_reminders';
 
 /**
  * Time-based facts nobody causes by clicking: they only record events (the same pipeline as everything else).
@@ -17,6 +19,7 @@ export class SchedulerRunner implements OnApplicationBootstrap {
     private readonly queue: QueueService,
     private readonly reminders: PaymentRemindersService,
     private readonly followUps: FollowUpsService,
+    private readonly departures: DepartureRemindersService,
   ) {}
 
   async onApplicationBootstrap() {
@@ -26,8 +29,12 @@ export class SchedulerRunner implements OnApplicationBootstrap {
     await this.queue.work(JOB_FOLLOW_UPS, async () => {
       await this.followUps.runDue();
     });
+    await this.queue.work(JOB_DEPARTURE_REMINDERS, async () => {
+      await this.departures.runDue();
+    });
     // Hourly: reminders are due on a calendar day, and the service itself only acts in the daytime window (08:00-19:00 EAT).
     await this.queue.schedule(JOB_PAYMENT_REMINDERS, '0 * * * *');
     await this.queue.schedule(JOB_FOLLOW_UPS, '*/5 * * * *');
+    await this.queue.schedule(JOB_DEPARTURE_REMINDERS, '*/5 * * * *'); // TG-06: sends within 5 minutes of its time
   }
 }

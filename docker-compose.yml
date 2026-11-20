@@ -7,10 +7,11 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgrespassword
+      # No default: the database image refuses to start without a password. Set it in your shell or secret manager.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       POSTGRES_DB: travel_agency_cms
     ports:
-      - '5432:5432'
+      - '127.0.0.1:5432:5432' # local access only: the database is never published to the network
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -30,8 +31,9 @@ services:
     environment:
       NODE_ENV: production
       PORT: 3000
-      DATABASE_URL: postgresql://postgres:postgrespassword@postgres:5432/travel_agency_cms?schema=public
-      JWT_SECRET: supersecret-jwt-key-replace-in-production-random-64-characters
+      # Secrets are NOT stored in this file. Unset = empty, and the API refuses to start in production (it names the setting).
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-}@postgres:5432/travel_agency_cms?schema=public
+      JWT_SECRET: ${JWT_SECRET:-}
       # Passport encryption keys: 32 random bytes, base64. Set them in your shell or secret manager; they are NOT stored here.
       # Unset = empty: the API refuses to start (it names the missing variable). Not `:?`, which would also break `docker compose up postgres`.
       PASSPORT_ENCRYPTION_KEY: ${PASSPORT_ENCRYPTION_KEY:-}
@@ -42,7 +44,22 @@ services:
       JWT_REFRESH_EXPIRY: 8h
       DEFAULT_CURRENCY: ETB
       TIMEZONE: Africa/Addis_Ababa
-      FRONTEND_URL: http://localhost:5173
+      # The public https address of the web app (CORS and Secure cookies). Required in production.
+      FRONTEND_URL: ${FRONTEND_URL:-}
+      # Number of reverse proxies in front of the API (so the client IP is the real one). Leave empty when none.
+      TRUST_PROXY: ${TRUST_PROXY:-}
+      # Integrations (all optional; see .env.example). Telegram is off unless TELEGRAM_MODE is set.
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_MODE: ${TELEGRAM_MODE:-off}
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
+      TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
+      TELEGRAM_WEBHOOK_URL: ${TELEGRAM_WEBHOOK_URL:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
     depends_on:
       postgres:
         condition: service_healthy

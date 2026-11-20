@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Injectable,
   UnauthorizedException,
   ForbiddenException,
@@ -7,9 +8,16 @@ import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
 import { v4 as uuidv4 } from 'uuid';
+import { createHash } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LoginDto } from './dto/login.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
+
+/** Refresh tokens are stored only as a SHA-256 hash: a leaked database cannot be used to open sessions. */
+export const hashRefreshToken = (token: string) => createHash('sha256').update(token, 'utf8').digest('hex');
+
+/** A valid bcrypt hash of a random value. Compared against when the account does not exist, so "no such user" costs as much time as "wrong password". */
+const DUMMY_PASSWORD_HASH = '$2b$12$jeie3cuHemPlht3lpC7D6eqceCuLAgaeLsn0tuTmsBatD/1FYnvvK';
 
 @Injectable()
 export class AuthService {
@@ -32,6 +40,7 @@ export class AuthService {
     });
 
     if (!user || !user.isActive) {
+      await bcrypt.compare(dto.password, DUMMY_PASSWORD_HASH); // same cost as a real check: response time does not reveal which emails exist
       await this.createAuditLog(null, 'LOGIN_FAILED', 'user', null, ipAddress);
       throw new UnauthorizedException('Invalid email or password');
     }
@@ -105,7 +114,7 @@ export class AuthService {
    */
   async refresh(refreshToken: string) {
     const stored = await this.prisma.refreshToken.findUnique({
-      where: { token: refreshToken },
+      where: { token: hashRefreshToken(refreshToken) },
       include: { user: true },
     });
 
@@ -126,7 +135,7 @@ export class AuthService {
   async logout(refreshToken: string) {
     if (!refreshToken) return;
     await this.prisma.refreshToken.deleteMany({
-      where: { token: refreshToken },
+      where: { token: hashRefreshToken(refreshToken) },
     });
   }
 
@@ -143,6 +152,10 @@ export class AuthService {
       throw new UnauthorizedException('Current password is incorrect');
     }
 
+    if (await bcrypt.compare(dto.newPassword, user.passwordHash)) {
+      throw new BadRequestException({ code: 'NEW_PASSWORD_UNCHANGED', message: 'The new password must be different from the current one' });
+    }
+
     const hash = await bcrypt.hash(dto.newPassword, 12);
     await this.prisma.user.update({
       where: { id: userId },
@@ -151,6 +164,9 @@ export class AuthService {
         mustChangePassword: false,
       },
     });
+    // Whoever knew the old password must not keep a session: every refresh token is revoked.
+    // (The caller's own access token stays valid until it expires, a few minutes.)
+    await this.prisma.refreshToken.deleteMany({ where: { userId } });
 
     await this.createAuditLog(userId, 'PASSWORD_CHANGE', 'user', userId, '');
 
@@ -193,7 +209,7 @@ export class AuthService {
 
     await this.prisma.refreshToken.create({
       data: {
-        token: refreshTokenValue,
+        token: hashRefreshToken(refreshTokenValue), // the client gets the raw value, the database keeps only its hash
         userId,
         expiresAt,
       },

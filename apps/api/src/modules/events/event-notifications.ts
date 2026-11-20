@@ -113,6 +113,9 @@ const RULES: Record<string, Rule> = {
     ];
   },
 
+  // Customer-only message (TG-06): staff do not need an inbox entry for every automatic reminder.
+  [EVENT.SALE_DEPARTURE_REMINDER]: () => [],
+
   [EVENT.CUSTOMER_MESSAGE_FAILED]: (e: StoredEvent<'customer_message.failed'>) => {
     const p: CustomerMessageFailedPayload = e.payload;
     return [

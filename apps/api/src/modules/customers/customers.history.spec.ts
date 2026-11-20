@@ -1,3 +1,4 @@
+import { testCrypto } from '../../common/crypto/testing/test-crypto';
 import 'reflect-metadata';
 import { UserRole } from '@prisma/client';
 import { CustomersService, changedFields } from './customers.service';
@@ -29,7 +30,7 @@ function setup() {
     },
     saleSegment: { findMany: jest.fn().mockResolvedValue([]) },
   };
-  const service = new CustomersService(prisma);
+  const service = new CustomersService(prisma, testCrypto());
   jest.spyOn(service, 'findOne').mockResolvedValue({
     id: ID,
     createdAt: d('2026-01-01'),

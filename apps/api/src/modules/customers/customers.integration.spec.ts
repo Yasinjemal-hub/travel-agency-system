@@ -5,6 +5,8 @@ import { Test } from '@nestjs/testing';
 import { CustomersModule } from './customers.module';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PrismaModule } from '../../prisma/prisma.module';
+import { PassportCryptoService } from '../../common/crypto/passport-crypto.service';
+import { testCrypto } from '../../common/crypto/testing/test-crypto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { HttpExceptionFilter } from '../../common/filters/http-exception.filter';
 import { AuditInterceptor } from '../../common/interceptors/audit.interceptor';
@@ -34,7 +36,7 @@ function createFakePrisma() {
         [...customers.values()].find((c) => c.phone === where.phone && c.id !== where.NOT?.id) ?? null,
       ),
       create: jest.fn(async ({ data }: any) => {
-        const id = `00000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`;
+        const id = data.id ?? `00000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`; // the service now chooses the id (the passport ciphertext is bound to it)
         const row = {
           id, createdAt: new Date(), updatedAt: new Date(), isActive: true,
           telegramChats: [], inquiries: [], sales: [], supportCases: [], notifications: [], ...data,
@@ -108,6 +110,8 @@ describe('Customers API (integration)', () => {
     })
       .overrideProvider(PrismaService)
       .useValue(prisma)
+      .overrideProvider(PassportCryptoService)
+      .useValue(testCrypto())
       .overrideGuard(JwtAuthGuard)
       .useClass(FakeJwtGuard)
       .compile();
@@ -465,11 +469,12 @@ describe('Customers API (integration)', () => {
   describe('review fixes (HTTP level)', () => {
     it('409 never leaks the existing customer’s personal data', async () => {
       const first = await create('0911223344');
-      prisma.customers.get(first.body.id).passportNo = 'EP-SECRET-1';
+      prisma.customers.get(first.body.id).passportNoEnc = 'v1:k1:not-a-real-ciphertext';
+      prisma.customers.get(first.body.id).passportHash = 'f'.repeat(64);
       prisma.customers.get(first.body.id).address = 'Secret Street 9';
       const dup = await create('0911223344');
       expect(dup.status).toBe(409);
-      expect(JSON.stringify(dup.body)).not.toMatch(/EP-SECRET-1|Secret Street/);
+      expect(JSON.stringify(dup.body)).not.toMatch(/not-a-real-ciphertext|ffffffff|Secret Street/);
     });
 
     it('PATCH returns the same shape as POST (customer + telegramChats)', async () => {

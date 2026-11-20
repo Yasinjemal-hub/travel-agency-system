@@ -3,6 +3,8 @@ import { ConflictException, ForbiddenException, NotFoundException } from '@nestj
 import { Prisma, UserRole } from '@prisma/client';
 import { CustomersService } from './customers.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { PassportCryptoService } from '../../common/crypto/passport-crypto.service';
+import { testCrypto } from '../../common/crypto/testing/test-crypto';
 
 describe('CustomersService (CUS-01, CUS-02, CUS-06)', () => {
   let service: CustomersService;
@@ -34,7 +36,7 @@ describe('CustomersService (CUS-01, CUS-02, CUS-06)', () => {
     prisma.$transaction = jest.fn((cb: any) => cb(prisma));
 
     const mod = await Test.createTestingModule({
-      providers: [CustomersService, { provide: PrismaService, useValue: prisma }],
+      providers: [CustomersService, { provide: PrismaService, useValue: prisma }, { provide: PassportCryptoService, useValue: testCrypto() }],
     }).compile();
     service = mod.get(CustomersService);
   });

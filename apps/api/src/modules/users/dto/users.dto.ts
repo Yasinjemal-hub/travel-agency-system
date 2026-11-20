@@ -5,6 +5,7 @@ import {
   IsOptional,
   IsString,
   MinLength,
+  Matches,
   IsBoolean,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -24,6 +25,7 @@ export class CreateUserDto {
   @ApiProperty({ example: 'TempPass123!' })
   @IsString()
   @MinLength(8, { message: 'Temporary password must be at least 8 characters' })
+  @Matches(/^(?=.*[A-Za-z])(?=.*\d).+$/, { message: 'Temporary password must contain both letters and numbers' })
   temporaryPassword!: string;
 
   @ApiProperty({ enum: UserRole, example: UserRole.SALES_AGENT })
@@ -57,6 +59,7 @@ export class ResetPasswordDto {
   @ApiProperty({ example: 'NewTempPass123!' })
   @IsString()
   @MinLength(8, { message: 'Temporary password must be at least 8 characters' })
+  @Matches(/^(?=.*[A-Za-z])(?=.*\d).+$/, { message: 'Temporary password must contain both letters and numbers' })
   temporaryPassword!: string;
 }
 

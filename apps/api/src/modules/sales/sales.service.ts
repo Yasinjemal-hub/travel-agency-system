@@ -153,7 +153,7 @@ export class SalesService {
   private async assertActiveCustomer(tx: Tx, customerId: string) {
     const customer = await tx.customer.findUnique({
       where: { id: customerId },
-      select: { id: true, fullName: true, passportNo: true, passportExpiry: true, nationality: true, gender: true, dateOfBirth: true, isActive: true },
+      select: { id: true, fullName: true, passportNoEnc: true, passportExpiry: true, nationality: true, gender: true, dateOfBirth: true, isActive: true },
     });
     if (!customer) throw new NotFoundException({ code: 'CUSTOMER_NOT_FOUND', message: 'Customer not found' });
     if (!customer.isActive) {

@@ -1,3 +1,4 @@
+import { testCrypto } from '../../common/crypto/testing/test-crypto';
 import 'reflect-metadata';
 import { PrismaClient } from '@prisma/client';
 import { CustomersService } from './customers.service';
@@ -31,21 +32,24 @@ d('customer search on 50,000 rows (real Postgres)', () => {
   beforeAll(async () => {
     if (!/bench/i.test(new URL(url!).pathname)) throw new Error('Refusing: database name must contain "bench"');
     prisma = new PrismaClient({ datasourceUrl: url });
-    service = new CustomersService(prisma as any);
+    const crypto = testCrypto();
+    service = new CustomersService(prisma as any, crypto);
     await prisma.$executeRawUnsafe(
       'TRUNCATE sale_segments, sales, telegram_chats, customers RESTART IDENTITY CASCADE',
     );
     await prisma.$executeRawUnsafe(`
-      INSERT INTO customers (id, full_name, phone, email, passport_no, created_at, updated_at)
+      INSERT INTO customers (id, full_name, phone, email, created_at, updated_at)
       SELECT gen_random_uuid(),
         (ARRAY['Abebe','Almaz','Bekele','Chaltu','Dawit','Eyerusalem','Fikru','Genet','Hana','Kebede'])[i % 10 + 1]
         || ' ' ||
         (ARRAY['Tesfaye','Alemu','Girma','Haile','Mekonnen','Negash','Tadesse','Wolde','Yilma','Zewdu'])[(i / 10) % 10 + 1],
         '+2519' || lpad(i::text, 8, '0'),
         'user' || i || '@example.com',
-        'EP' || lpad(i::text, 7, '0'),
         now() - (i * interval '15 minutes'), now()
       FROM generate_series(1, ${N}) i`);
+    // Passports are encrypted now: give one customer a real passport (hash = what the service computes) to search for.
+    const target = await prisma.$queryRawUnsafe<Array<{ id: string }>>(`SELECT id FROM customers WHERE email = 'user12345@example.com'`);
+    await prisma.$executeRawUnsafe(`UPDATE customers SET passport_no_enc = $1, passport_hash = $2 WHERE id = $3::uuid`, crypto.encrypt('EP0012345', target[0].id), crypto.index('EP0012345', 'customers'), target[0].id);
     // 40% have a Telegram chat (every 10th of those blocked).
     await prisma.$executeRawUnsafe(`
       INSERT INTO telegram_chats (id, chat_id, username, status, customer_id, updated_at)

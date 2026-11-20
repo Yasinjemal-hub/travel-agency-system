@@ -17,6 +17,8 @@ import { LoginDto } from './dto/login.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { RateLimit, RateLimitGuard } from '../../common/rate-limit/rate-limit.guard';
+import { AllowWhilePasswordChangeRequired } from '../../common/decorators/allow-password-change.decorator';
 
 @ApiTags('Auth')
 @Controller('auth')
@@ -24,6 +26,10 @@ export class AuthController {
   constructor(private authService: AuthService) {}
 
   @Post('login')
+  @UseGuards(RateLimitGuard)
+  // Per client IP, in addition to the per-account lockout: stops password guessing across many accounts, and
+  // stops one client from locking other people's accounts out by guessing wrong on purpose.
+  @RateLimit({ scope: 'login', limit: 30, windowSeconds: 300 })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Login with email and password (USR-02)' })
   async login(
@@ -51,6 +57,7 @@ export class AuthController {
   }
 
   @Post('logout')
+  @AllowWhilePasswordChangeRequired()
   @UseGuards(JwtAuthGuard)
   @HttpCode(HttpStatus.OK)
   @ApiBearerAuth()
@@ -76,6 +83,8 @@ export class AuthController {
   }
 
   @Post('refresh')
+  @UseGuards(RateLimitGuard)
+  @RateLimit({ scope: 'refresh', limit: 60, windowSeconds: 300 })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Refresh access token (SEC-02)' })
   @ApiBody({
@@ -117,6 +126,7 @@ export class AuthController {
   }
 
   @Post('change-password')
+  @AllowWhilePasswordChangeRequired()
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Change own password (USR-03, SEC-01)' })
@@ -128,6 +138,7 @@ export class AuthController {
   }
 
   @Get('me')
+  @AllowWhilePasswordChangeRequired()
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Get current user profile (USR-03)' })

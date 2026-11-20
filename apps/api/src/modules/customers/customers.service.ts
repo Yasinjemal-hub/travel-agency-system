@@ -303,7 +303,7 @@ export class CustomersService {
       ];
       // The passport is stored encrypted, so it cannot be substring-searched: an EXACT number matches through its keyed hash.
       const asPassport = this.crypto.normalize(term);
-      if (/^[A-Z0-9]{5,20}$/.test(asPassport)) fields.push(Prisma.sql`passport_hash = ${this.crypto.index(asPassport, CUSTOMER_PASSPORT_SCOPE)}`);
+      if (/^[A-Z0-9]{5,20}$/.test(asPassport) && /\d/.test(asPassport)) fields.push(Prisma.sql`passport_hash = ${this.crypto.index(asPassport, CUSTOMER_PASSPORT_SCOPE)}`);
       // Phones are stored as +251...; let "0911 22-33" and "911" match too.
       const digits = term.replace(/[\s\-()+]/g, '');
       if (/^\d{3,}$/.test(digits)) {
