@@ -659,6 +659,8 @@ enum UserNotificationStatus {
   SENDING
   SENT
   FAILED
+  // Withdrawn before sending (e.g. the user turned that channel off after it was queued). Never retried.
+  CANCELLED
 }
 
 model UserNotification {
@@ -682,6 +684,8 @@ model UserNotification {
   correlationId String?                @map("correlation_id") @db.Uuid
   nextAttemptAt DateTime?              @map("next_attempt_at") @db.Timestamptz
   sentAt        DateTime?              @map("sent_at") @db.Timestamptz
+  // The provider's own message id, set when the provider ACCEPTED the message. Accepted is not the same as delivered.
+  providerMessageId String?            @map("provider_message_id") @db.VarChar(255)
   createdAt     DateTime               @default(now()) @map("created_at") @db.Timestamptz
   updatedAt     DateTime               @updatedAt @map("updated_at") @db.Timestamptz
 

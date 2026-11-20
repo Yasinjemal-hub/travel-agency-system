@@ -16,6 +16,7 @@ built system differs from it and what is still open. Sections after it are the o
 > | Rate limiting | Outbound: per-chat (1/s) and global (~25/s) throttle and a circuit breaker are built. **Inbound API throttling is NOT built** (`@nestjs/throttler` was not approved). The webhook is protected by the secret header; login keeps its existing lockout. |
 > | Dead-letter endpoints | `GET /integrations/status`, `GET /integrations/deliveries/failed`, `POST /integrations/deliveries/customer/:id/retry` (permission area `INTEGRATIONS`). Staff external retries keep the existing admin-only `POST /notifications/:id/retry`. |
 > | Not done | Email bounce handling; per-message TTL; SLA-breach and pre-departure reminder jobs; inbound API rate limiting. |
+> | Phase 4.2 (queue ops) | **Redis/BullMQ deliberately not added** (decision kept; see §8.1): pg-boss already runs every job and the SRS asks for a database-backed queue. Added on pg-boss: a shared job policy (5 min timeout, 2 retries, exponential backoff, `queue/queue-stats.ts`); `GET /integrations/queues` (health + waiting/active/completed/failed per job + recent failed runs, no payloads or errors); `POST /integrations/queues/:name/run` (safe "retry": one extra idempotent run; 60 s de-dup; audited). Both need the `INTEGRATIONS` permission (ADMIN / MANAGER). |
 > | Telegram mode | Never implied by the token: `TELEGRAM_MODE=off|polling|webhook` must be chosen explicitly (default `off`). |
 >
 

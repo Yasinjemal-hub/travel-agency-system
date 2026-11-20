@@ -12,8 +12,9 @@ describe('queue stats', () => {
       { name: 'a.job', state: 'cancelled', count: 2 },
     ]);
     expect(out.map((o) => o.name)).toEqual(['a.job', 'b.job']);
-    expect(out[0]).toEqual({ name: 'a.job', waiting: 0, active: 0, completed: 40, failed: 4, cancelled: 2 });
-    expect(out[1]).toEqual({ name: 'b.job', waiting: 3, active: 1, completed: 0, failed: 0, cancelled: 0 });
+    // expired (killed / timed out mid-run) is reported separately from failed (the job threw)
+    expect(out[0]).toEqual({ name: 'a.job', waiting: 0, active: 0, completed: 40, failed: 3, expired: 1, cancelled: 2 });
+    expect(out[1]).toEqual({ name: 'b.job', waiting: 3, active: 1, completed: 0, failed: 0, expired: 0, cancelled: 0 });
   });
 
   it('hides pg-boss internal queues and handles no rows', () => {

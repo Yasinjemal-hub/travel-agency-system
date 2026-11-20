@@ -202,6 +202,22 @@ export class NotificationsService {
     const adapter = row && this.adapters.find((a) => a.channel === row.channel && (a.isEnabled?.() ?? true));
     if (!row || !adapter) return null;
 
+    // An external copy only goes out while the user still has that channel switched on for this type: switching it
+    // off after the message was queued withdraws it (CANCELLED, never retried). In-app rows are never touched here.
+    if (row.channel !== NotificationChannel.IN_APP) {
+      const optedIn = await this.prisma.notificationPreference.findFirst({
+        where: { userId: row.userId, type: row.type, channel: row.channel, enabled: true },
+        select: { id: true },
+      });
+      if (!optedIn) {
+        await this.prisma.userNotification.updateMany({
+          where: { id, status: { in: [UserNotificationStatus.PENDING, UserNotificationStatus.FAILED] } },
+          data: { status: UserNotificationStatus.CANCELLED, failureKind: 'OPT_OUT', nextAttemptAt: null },
+        });
+        return null;
+      }
+    }
+
     const claim = await this.prisma.userNotification.updateMany({
       where: { id, OR: this.eligible(now) },
       data: { status: UserNotificationStatus.SENDING, attempts: { increment: 1 } },
@@ -231,7 +247,7 @@ export class NotificationsService {
       await attempt('SENT', { providerMessageId: (sent && sent.providerMessageId) || undefined });
       return await this.prisma.userNotification.update({
         where: { id },
-        data: { status: UserNotificationStatus.SENT, sentAt: new Date(), lastError: null, failureKind: null, nextAttemptAt: null },
+        data: { status: UserNotificationStatus.SENT, sentAt: new Date(), lastError: null, failureKind: null, nextAttemptAt: null, providerMessageId: (sent && sent.providerMessageId) || null },
       });
     } catch (e: any) {
       // The failure is recorded (scrubbed: provider errors can echo addresses); the row waits for its next attempt,
@@ -283,7 +299,7 @@ export class NotificationsService {
       relatedType: n.relatedType,
       relatedId: n.relatedId,
       createdAt: n.createdAt,
-      ...(admin ? { attempts: n.attempts, lastError: n.lastError, nextAttemptAt: n.nextAttemptAt, sentAt: n.sentAt, eventKey: n.eventKey } : {}),
+      ...(admin ? { attempts: n.attempts, lastError: n.lastError, nextAttemptAt: n.nextAttemptAt, sentAt: n.sentAt, eventKey: n.eventKey, providerMessageId: n.providerMessageId } : {}),
     };
   }
 }

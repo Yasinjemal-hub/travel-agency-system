@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Post, Put, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Patch, Post, Put, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { SkipAutoAudit } from '../../common/decorators/skip-audit.decorator';
@@ -23,10 +23,18 @@ export class PreferencesController {
     return this.service.get(user.id);
   }
 
+  @Patch()
+  @SkipAutoAudit()
+  @ApiOperation({ summary: 'Turn Telegram / e-mail copies on or off per notification type (only the listed items change)' })
+  update(@CurrentUser() user: any, @Body() dto: UpdatePreferencesDto) {
+    return this.service.update(user.id, dto.preferences);
+  }
+
+  /** Kept so existing clients that use PUT keep working; identical behaviour to PATCH. */
   @Put()
   @SkipAutoAudit()
-  @ApiOperation({ summary: 'Turn Telegram / e-mail copies on or off per notification type' })
-  update(@CurrentUser() user: any, @Body() dto: UpdatePreferencesDto) {
+  @ApiOperation({ summary: 'Same as PATCH (kept for existing clients)', deprecated: true })
+  updateLegacy(@CurrentUser() user: any, @Body() dto: UpdatePreferencesDto) {
     return this.service.update(user.id, dto.preferences);
   }
 

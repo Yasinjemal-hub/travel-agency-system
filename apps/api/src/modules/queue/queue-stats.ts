@@ -11,7 +11,10 @@ export interface QueueCounts {
   waiting: number;
   active: number;
   completed: number;
+  /** The job ran and threw. */
   failed: number;
+  /** The job started and never finished within its timeout (typically the process was restarted or killed mid-run). */
+  expired: number;
   cancelled: number;
 }
 
@@ -23,7 +26,7 @@ export function summarizeJobCounts(rows: JobStateRow[]): QueueCounts[] {
   const byName = new Map<string, QueueCounts>();
   for (const r of rows) {
     if (INTERNAL.test(r.name)) continue;
-    const c = byName.get(r.name) ?? { name: r.name, waiting: 0, active: 0, completed: 0, failed: 0, cancelled: 0 };
+    const c = byName.get(r.name) ?? { name: r.name, waiting: 0, active: 0, completed: 0, failed: 0, expired: 0, cancelled: 0 };
     const n = Number(r.count);
     switch (r.state) {
       case 'created':
@@ -42,9 +45,8 @@ export function summarizeJobCounts(rows: JobStateRow[]): QueueCounts[] {
       case 'cancelled':
         c.cancelled += n;
         break;
-      // 'expired' is a legacy state in older pg-boss versions: counted as failed (it ran out of time)
       case 'expired':
-        c.failed += n;
+        c.expired += n;
         break;
     }
     byName.set(r.name, c);
