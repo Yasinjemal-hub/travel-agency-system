@@ -469,14 +469,13 @@ model Attachment {
 
 enum CasePriority {
   LOW
-  NORMAL
+  MEDIUM
   HIGH
   URGENT
 }
 
 enum CaseStatus {
-  NEW
-  ASSIGNED
+  OPEN
   IN_PROGRESS
   WAITING_FOR_CUSTOMER
   RESOLVED
@@ -500,11 +499,11 @@ model SupportCase {
   customerId      String       @map("customer_id") @db.Uuid
   saleId          String?      @map("sale_id") @db.Uuid
   categoryId      String       @map("category_id") @db.Uuid
-  priority        CasePriority @default(NORMAL)
+  priority        CasePriority @default(MEDIUM)
   subject         String       @db.VarChar(500)
   description     String       @db.Text
   channel         String       @db.VarChar(50)
-  status          CaseStatus   @default(NEW)
+  status          CaseStatus   @default(OPEN)
   assignedTo      String?      @map("assigned_to") @db.Uuid
   escalatedTo     String?      @map("escalated_to") @db.Uuid
   firstResponseAt DateTime?    @map("first_response_at") @db.Timestamptz
@@ -526,6 +525,8 @@ model SupportCase {
   @@index([escalatedTo], map: "idx_support_cases_escalated")
   @@index([categoryId], map: "idx_support_cases_category")
   @@index([saleId], map: "idx_support_cases_sale")
+  @@index([status, createdAt], map: "idx_support_cases_status_created")
+  @@index([createdBy], map: "idx_support_cases_created_by")
   @@map("support_cases")
 }
 
@@ -541,6 +542,7 @@ model CaseComment {
   supportCase SupportCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
 
   @@index([caseId, createdAt], map: "idx_case_comments_case_created")
+  @@index([createdBy], map: "idx_case_comments_created_by")
   @@map("case_comments")
 }
 

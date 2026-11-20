@@ -13,6 +13,7 @@ import { AirportsModule } from './modules/airports/airports.module';
 import { TelegramChatsModule } from './modules/telegram-chats/telegram-chats.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { InquiriesModule } from './modules/inquiries/inquiries.module';
+import { SupportCasesModule } from './modules/support/support-cases.module';
 import { AuditInterceptor } from './common/interceptors/audit.interceptor';
 
 @Module({
@@ -30,6 +31,7 @@ import { AuditInterceptor } from './common/interceptors/audit.interceptor';
     AirportsModule,
     TelegramChatsModule,
     NotificationsModule,
+    SupportCasesModule,
   ],
   providers: [
     {

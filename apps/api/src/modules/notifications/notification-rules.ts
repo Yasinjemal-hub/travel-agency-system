@@ -8,8 +8,10 @@ export const STUCK_SENDING_MS = 10 * 60_000;
 export const backoffMs = (attempts: number) => 2 ** Math.max(1, attempts) * 60_000;
 
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
-// 7+ digits, optionally grouped by spaces, dots, dashes or parentheses, with an optional leading +.
-const PHONE_RE = /\+?\d(?:[\s().-]?\d){6,}/g;
+// A phone-like run: 9+ digits grouped by spaces, dashes or parentheses (an optional leading "(" or "+").
+// Not preceded by a letter/digit/dash, so references such as SAL-2026-00012 are left alone; "." is not a separator,
+// so amounts such as 15000.50 are left alone too. Shorter numbers (dates, ids, amounts) are never touched.
+const PHONE_RE = /(?<![\w-])\(?\+?\d(?:[\s()-]{0,2}\d){8,}/g;
 
 /**
  * Notifications are shown on screens and may travel over Telegram / e-mail, so personal contact data must not be
