@@ -71,8 +71,10 @@ export function loadIntegrationsConfig(env: NodeJS.ProcessEnv = process.env): Lo
     const parsed = telegramSchema.safeParse({
       token: env.TELEGRAM_BOT_TOKEN,
       mode: requested,
-      webhookSecret: env.TELEGRAM_WEBHOOK_SECRET || undefined,
-      webhookUrl: env.TELEGRAM_WEBHOOK_URL || undefined,
+      // The secret and URL only matter in webhook mode: polling (and off) ignore them, so a placeholder left in .env
+      // cannot stop local development from starting.
+      webhookSecret: requested === 'webhook' ? env.TELEGRAM_WEBHOOK_SECRET || undefined : undefined,
+      webhookUrl: requested === 'webhook' ? env.TELEGRAM_WEBHOOK_URL || undefined : undefined,
       botUsername: env.TELEGRAM_BOT_USERNAME || undefined,
     });
     if (!parsed.success) {

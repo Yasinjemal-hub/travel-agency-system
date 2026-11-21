@@ -3,9 +3,28 @@ import { formatCalendarDate, formatDate } from '../../../lib/format';
 import type { CustomerDetail } from '../types';
 import ModuleEmpty from './ModuleEmpty';
 
-const LIMIT = 10; // the profile endpoint returns each customer's 10 most recent records
+const LIMIT = 10;
 const date = formatDate;
 const label = (s: string) => s.replace(/_/g, ' ').toLowerCase();
+
+const STATUS_COLORS: Record<string, string> = {
+  CONVERTED_TO_SALE: 'green',
+  NEW: 'blue',
+  IN_PROGRESS: 'cyan',
+  ASSIGNED: 'geekblue',
+  PRICE_CONFIRMED: 'gold',
+  RESPONSE_SENT: 'purple',
+  CLOSED: 'default',
+  CANCELLED: 'error',
+  PAID: 'success',
+  TICKET_ISSUED: 'green',
+  RESERVED: 'warning',
+  TRAVEL_COMPLETED: 'blue',
+  REFUNDED: 'magenta',
+  OPEN: 'blue',
+  WAITING_FOR_CUSTOMER: 'orange',
+  RESOLVED: 'green',
+};
 
 function RecordTable<T extends { id: string }>({
   rows,
@@ -23,14 +42,18 @@ function RecordTable<T extends { id: string }>({
     <>
       <Table<T>
         rowKey="id"
-        size="small"
+        size="middle"
         dataSource={rows}
         pagination={false}
         scroll={{ x: 'max-content' }}
-        columns={columns.map((c) => ({ title: c.title, key: c.title, render: (_: unknown, r: T) => c.render(r) }))}
+        columns={columns.map((c) => ({
+          title: c.title,
+          key: c.title,
+          render: (_: unknown, r: T) => c.render(r),
+        }))}
       />
       {rows.length >= LIMIT && (
-        <Typography.Text type="secondary" style={{ display: 'block', marginTop: 8 }}>
+        <Typography.Text type="secondary" style={{ display: 'block', marginTop: 12, fontSize: 13 }}>
           Showing the {LIMIT} most recent {noun}.
         </Typography.Text>
       )}
@@ -38,23 +61,40 @@ function RecordTable<T extends { id: string }>({
   );
 }
 
-// Rows arrive newest first from the API (ordered by createdAt desc, scoped to this customer).
-
 export function InquiriesTab({ c }: { c: CustomerDetail }) {
   return (
     <RecordTable
       rows={c.inquiries}
       noun="inquiries"
       empty={{
-        title: 'No inquiries yet',
-        description: 'Inquiry management is not available in the portal yet. Inquiries recorded for this customer will appear here.',
+        title: 'No inquiries recorded',
+        description: 'Flight inquiries registered for this customer will appear here with real-time status tracking.',
       }}
       columns={[
-        { title: 'Reference', render: (r) => r.reference },
-        { title: 'Route', render: (r) => `${r.origin} → ${r.destination}` },
-        { title: 'Travel date', render: (r) => formatCalendarDate(r.travelDate) },
-        { title: 'Status', render: (r) => <Tag>{label(r.status)}</Tag> },
-        { title: 'Created', render: (r) => date(r.createdAt) },
+        {
+          title: 'Reference',
+          render: (r) => (
+            <span style={{ fontWeight: 600, color: '#2563eb' }}>{r.reference}</span>
+          ),
+        },
+        {
+          title: 'Flight Route',
+          render: (r) => (
+            <span style={{ fontWeight: 600 }}>
+              {r.origin} → {r.destination}
+            </span>
+          ),
+        },
+        { title: 'Travel Date', render: (r) => formatCalendarDate(r.travelDate) },
+        {
+          title: 'Status',
+          render: (r) => (
+            <Tag color={STATUS_COLORS[r.status] ?? 'default'} style={{ borderRadius: 12 }}>
+              {label(r.status)}
+            </Tag>
+          ),
+        },
+        { title: 'Logged', render: (r) => date(r.createdAt) },
       ]}
     />
   );
@@ -66,15 +106,41 @@ export function SalesTab({ c }: { c: CustomerDetail }) {
       rows={c.sales}
       noun="sales"
       empty={{
-        title: 'No sales yet',
-        description: 'Sales management is not available in the portal yet. Ticket sales for this customer will appear here.',
+        title: 'No ticket sales yet',
+        description: 'Bookings and issued flight tickets for this customer will be listed here with financial totals.',
       }}
       columns={[
-        { title: 'Reference', render: (r) => r.reference },
-        { title: 'Itinerary', render: (r) => r.segments.map((s) => `${s.origin}→${s.destination}`).join(', ') || '—' },
-        { title: 'Amount', render: (r) => `${r.amountDue} ${r.currency}` },
-        { title: 'Status', render: (r) => <Tag>{label(r.ticketStatus)}</Tag> },
-        { title: 'Created', render: (r) => date(r.createdAt) },
+        {
+          title: 'Reference',
+          render: (r) => (
+            <span style={{ fontWeight: 600, color: '#2563eb' }}>{r.reference}</span>
+          ),
+        },
+        {
+          title: 'Itinerary',
+          render: (r) => (
+            <span style={{ fontWeight: 500 }}>
+              {r.segments.map((s) => `${s.origin}→${s.destination}`).join(', ') || '—'}
+            </span>
+          ),
+        },
+        {
+          title: 'Total Amount',
+          render: (r) => (
+            <span style={{ fontWeight: 700, color: '#0f172a' }}>
+              {r.amountDue} {r.currency}
+            </span>
+          ),
+        },
+        {
+          title: 'Status',
+          render: (r) => (
+            <Tag color={STATUS_COLORS[r.ticketStatus] ?? 'default'} style={{ borderRadius: 12 }}>
+              {label(r.ticketStatus)}
+            </Tag>
+          ),
+        },
+        { title: 'Booked On', render: (r) => date(r.createdAt) },
       ]}
     />
   );
@@ -87,13 +153,43 @@ export function SupportTab({ c }: { c: CustomerDetail }) {
       noun="support cases"
       empty={{
         title: 'No support cases',
-        description: 'Support case management is not available in the portal yet. Cases for this customer will appear here.',
+        description: 'Assistance requests and customer service tickets will appear here with priority levels.',
       }}
       columns={[
-        { title: 'Reference', render: (r) => r.reference },
-        { title: 'Subject', render: (r) => r.subject },
-        { title: 'Priority', render: (r) => <Tag color={r.priority === 'URGENT' || r.priority === 'HIGH' ? 'red' : undefined}>{label(r.priority)}</Tag> },
-        { title: 'Status', render: (r) => <Tag>{label(r.status)}</Tag> },
+        {
+          title: 'Reference',
+          render: (r) => (
+            <span style={{ fontWeight: 600, color: '#2563eb' }}>{r.reference}</span>
+          ),
+        },
+        { title: 'Subject', render: (r) => <span style={{ fontWeight: 500 }}>{r.subject}</span> },
+        {
+          title: 'Priority',
+          render: (r) => (
+            <Tag
+              color={
+                r.priority === 'URGENT'
+                  ? 'error'
+                  : r.priority === 'HIGH'
+                    ? 'warning'
+                    : r.priority === 'MEDIUM'
+                      ? 'processing'
+                      : 'default'
+              }
+              style={{ borderRadius: 12 }}
+            >
+              {label(r.priority)}
+            </Tag>
+          ),
+        },
+        {
+          title: 'Status',
+          render: (r) => (
+            <Tag color={STATUS_COLORS[r.status] ?? 'default'} style={{ borderRadius: 12 }}>
+              {label(r.status)}
+            </Tag>
+          ),
+        },
         { title: 'Opened', render: (r) => date(r.createdAt) },
       ]}
     />

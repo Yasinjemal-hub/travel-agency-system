@@ -25,6 +25,13 @@ describe('integration configuration (validated once, in one place)', () => {
     expect(c.problems).toEqual([]);
   });
 
+  it('polling mode starts even with a placeholder / short webhook secret and URL left in .env (they matter only in webhook mode)', () => {
+    const c = load({ TELEGRAM_BOT_TOKEN: TOKEN, TELEGRAM_MODE: 'polling', TELEGRAM_WEBHOOK_SECRET: 'change-me', TELEGRAM_WEBHOOK_URL: 'http://not-https' });
+    expect(c.problems).toEqual([]);
+    expect(c.telegram).toMatchObject({ enabled: true, mode: 'polling', token: TOKEN });
+    expect(c.telegram.webhookSecret).toBeUndefined(); // not carried over, so the webhook guard stays closed
+  });
+
   it('webhook mode (production) needs the secret and an https URL', () => {
     const ok = load({ TELEGRAM_BOT_TOKEN: TOKEN, TELEGRAM_MODE: 'webhook', TELEGRAM_WEBHOOK_SECRET: SECRET, TELEGRAM_WEBHOOK_URL: 'https://crm.example.com/api/v1/integrations/telegram/webhook' });
     expect(ok.telegram).toMatchObject({ enabled: true, mode: 'webhook' });
