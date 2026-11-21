@@ -20,6 +20,21 @@ services:
       timeout: 5s
       retries: 5
 
+  redis:
+    image: redis:7-alpine
+    container_name: travel_agency_redis
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes'] # the delivery queue survives a restart
+    ports:
+      - '127.0.0.1:6379:6379' # local access only
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
   api:
     build:
       context: .
@@ -60,8 +75,12 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
+      # Notification delivery queue (BullMQ). Unset = staff Telegram / e-mail copies are sent directly from the database.
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     volumes:
       - file_uploads:/app/uploads
@@ -78,6 +97,7 @@ services:
       - api
 
 volumes:
+  redis_data:
   postgres_data:
   file_uploads:
 

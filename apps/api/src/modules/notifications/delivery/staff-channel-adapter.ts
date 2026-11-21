@@ -2,6 +2,7 @@ import { NotificationChannel } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { ProviderError } from '../../integrations/common/provider-error';
 import { ProviderRegistry } from '../../integrations/common/provider-registry';
+import { renderStaffNotification } from '../../integrations/telegram/telegram-templates';
 import type { NotificationChannelAdapter } from '../notifications.service';
 
 /**
@@ -36,6 +37,10 @@ export class StaffChannelAdapter implements NotificationChannelAdapter {
     }
     if (!address) throw new ProviderError('RECIPIENT_UNREACHABLE', `no ${this.channel} address for this user`, { code: 'NO_ADDRESS' });
 
+    // Telegram gets the formatted, escaped template; e-mail keeps the plain title + body.
+    if (this.channel === NotificationChannel.TELEGRAM) {
+      return provider.send({ deliveryId: n.id, channel: this.channel, address, body: renderStaffNotification(n).html, format: 'html' });
+    }
     return provider.send({ deliveryId: n.id, channel: this.channel, address, title: n.title, body: n.message, format: 'text' });
   }
 }

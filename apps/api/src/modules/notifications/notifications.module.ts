@@ -9,6 +9,8 @@ import { DeliveryAdminController } from './admin/delivery-admin.controller';
 import { PreferencesController } from './preferences.controller';
 import { PreferencesService } from './preferences.service';
 import { NOTIFICATION_ADAPTERS, NotificationsService } from './notifications.service';
+import { BullNotificationQueue } from './delivery/bull-notification-queue';
+import { NOTIFICATION_DISPATCH } from './delivery/notification-dispatch';
 import { StaffChannelAdapter } from './delivery/staff-channel-adapter';
 import { CustomerDeliveryService } from './delivery/customer-delivery.service';
 import { DeliveryRunner } from './delivery/delivery.runner';
@@ -21,6 +23,8 @@ import { CustomerMessagesService } from './orchestrator/customer-messages.servic
  *  - Staff: in-app rows are written already SENT; Telegram / e-mail copies (only for people who opted in) are sent by
  *    `NotificationsService.processDue` through the providers registered in the ProviderRegistry.
  *  - Customers: messages are queued in `notifications` and sent by `CustomerDeliveryService`.
+ * Staff external copies go through a BullMQ queue when REDIS_URL is set (the rows are the transactional outbox; a relay
+ * in DeliveryRunner submits them), otherwise they are sent directly from the polling worker.
  * Providers (Telegram, SMTP) live in their own modules and register themselves; nothing here imports a vendor.
  */
 @Module({
@@ -37,6 +41,8 @@ import { CustomerMessagesService } from './orchestrator/customer-messages.servic
         new StaffChannelAdapter(NotificationChannel.EMAIL, registry, prisma),
       ],
     },
+    BullNotificationQueue,
+    { provide: NOTIFICATION_DISPATCH, useExisting: BullNotificationQueue },
     CustomerMessagesService,
     CustomerDeliveryService,
     DeliveryRunner,

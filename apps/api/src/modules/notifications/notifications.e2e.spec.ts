@@ -487,9 +487,9 @@ d('Notification Management API (real PostgreSQL)', () => {
       expect((await rowsFor(key))[0]).toMatchObject({ channel: 'EMAIL', status: 'PENDING', attempts: 0 });
     });
 
-    it('recovers a notification abandoned in SENDING by a crashed worker', async () => {
+    it('recovers a notification abandoned in PROCESSING by a crashed worker', async () => {
       const n = await external();
-      await prisma.userNotification.update({ where: { id: n.id }, data: { status: UserNotificationStatus.SENDING, attempts: 1 } });
+      await prisma.userNotification.update({ where: { id: n.id }, data: { status: UserNotificationStatus.PROCESSING, attempts: 1 } });
       await prisma.$executeRaw`UPDATE user_notifications SET updated_at = now() - interval '30 minutes' WHERE id = ${n.id}::uuid`;
       await svc.processDue(500);
       expect(await row(n.id)).toMatchObject({ status: 'SENT', attempts: 2 });

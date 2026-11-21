@@ -25,6 +25,11 @@ export class DeliveryRunner implements OnApplicationBootstrap {
   /** One pass over both queues; returns how many messages were handled (an idle pass makes the loop wait). */
   async step(): Promise<number> {
     const c = await this.customers.processDue();
+    // Queue mode (Redis): the relay only submits due rows and the BullMQ worker sends them. Otherwise send directly.
+    if (this.staff.queueMode) {
+      const q = await this.staff.enqueueDue();
+      return c.claimed + q.queued;
+    }
     const s = await this.staff.processDue();
     return c.claimed + s.attempted;
   }

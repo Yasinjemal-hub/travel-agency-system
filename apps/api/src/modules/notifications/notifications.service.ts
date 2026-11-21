@@ -1,12 +1,13 @@
-import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { NotificationChannel, Prisma, UserNotification, UserNotificationStatus, UserNotificationType, UserRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ListNotificationsQueryDto } from './dto/notification.dto';
-import { MAX_ATTEMPTS, scrubPersonalData, STUCK_SENDING_MS, truncate } from './notification-rules';
+import { ESSENTIAL_TYPES, MAX_ATTEMPTS, scrubPersonalData, STUCK_QUEUED_MS, STUCK_SENDING_MS, truncate } from './notification-rules';
 import { currentCorrelationId } from '../../common/correlation/correlation';
 import { safeErrorMessage } from '../../common/logging/redact';
 import { asProviderError } from '../integrations/common/provider-error';
 import { decideRetry } from './delivery/delivery-policy';
+import { NO_DISPATCH, NOTIFICATION_DISPATCH, NotificationDispatch } from './delivery/notification-dispatch';
 
 export const NOTIFICATION_ADAPTERS = Symbol('NOTIFICATION_ADAPTERS');
 
@@ -50,7 +51,13 @@ export class NotificationsService {
   constructor(
     private readonly prisma: PrismaService,
     @Inject(NOTIFICATION_ADAPTERS) private readonly adapters: NotificationChannelAdapter[],
+    @Optional() @Inject(NOTIFICATION_DISPATCH) private readonly dispatch: NotificationDispatch = NO_DISPATCH,
   ) {}
+
+  /** True when delivery runs through the queue (Redis configured and reachable at start). */
+  get queueMode() {
+    return this.dispatch.enabled;
+  }
 
   // ───────────── creation (separate from delivery) ─────────────
 
@@ -73,6 +80,13 @@ export class NotificationsService {
     (input.excludeUserIds ?? []).forEach((id) => wanted.delete(id));
     const users = wanted.size ? await tx.user.findMany({ where: { id: { in: [...wanted] }, isActive: true }, select: { id: true } }) : [];
     const channels = [...new Set(input.channels?.length ? input.channels : [NotificationChannel.IN_APP])];
+
+    // A user may switch the in-app copy off for a type (stored as an opt-out row); essential types are never skipped.
+    const inAppOff = new Set<string>();
+    if (channels.includes(NotificationChannel.IN_APP) && users.length && !ESSENTIAL_TYPES.includes(input.type)) {
+      const off = await tx.notificationPreference.findMany({ where: { userId: { in: users.map((u) => u.id) }, type: input.type, channel: NotificationChannel.IN_APP, enabled: false }, select: { userId: true } });
+      off.forEach((p) => inAppOff.add(p.userId));
+    }
 
     // Optional external copies: only where the person opted in (and, for Telegram, has linked a chat).
     const userIdList = users.map((u) => u.id);
@@ -99,7 +113,7 @@ export class NotificationsService {
       relatedId: input.relatedId ?? null,
     });
     const data: Prisma.UserNotificationCreateManyInput[] = [
-      ...users.flatMap((u) => channels.map((channel) => rowFor(u.id, channel))),
+      ...users.flatMap((u) => channels.filter((channel) => channel !== NotificationChannel.IN_APP || !inAppOff.has(u.id)).map((channel) => rowFor(u.id, channel))),
       ...extra.map((p) => rowFor(p.userId, p.channel)),
     ];
     if (!data.length) return { created: 0, duplicates: 0, recipients: 0 };
@@ -162,11 +176,68 @@ export class NotificationsService {
 
   // ───────────── external delivery (a worker calls processDue; adapters do the sending) ─────────────
 
+  /**
+   * Outbox relay (queue mode). The notification rows ARE the outbox: they were committed together with the business
+   * change, so nothing is lost if the process dies before Redis is reached. This moves due rows to QUEUED and
+   * submits them; a QUEUED row nobody picked up (Redis restarted, job lost) is submitted again, which is safe
+   * because a job is identified by (notification, attempt).
+   */
+  async enqueueDue(limit = 100, now = new Date()) {
+    const channels = this.adapters.filter((a) => a.isEnabled?.() ?? true).map((a) => a.channel);
+    if (!this.dispatch.enabled || !channels.length) return { queued: 0, resubmitted: 0 };
+    const stale = new Date(now.getTime() - STUCK_QUEUED_MS);
+    const due = await this.prisma.userNotification.findMany({
+      where: { channel: { in: channels }, OR: [...this.eligible(now, false), { status: UserNotificationStatus.QUEUED, updatedAt: { lt: stale } }] },
+      orderBy: { createdAt: 'asc' },
+      take: limit,
+      select: { id: true, status: true, attempts: true },
+    });
+    let queued = 0, resubmitted = 0;
+    for (const n of due) {
+      if (n.status === UserNotificationStatus.QUEUED) {
+        resubmitted++;
+      } else {
+        // Compare-and-set, so two relays never queue the same row (a stale PROCESSING row is taken over here too).
+        const c = await this.prisma.userNotification.updateMany({ where: { id: n.id, status: n.status, attempts: n.attempts }, data: { status: UserNotificationStatus.QUEUED, nextAttemptAt: null } });
+        if (c.count !== 1) continue;
+        queued++;
+      }
+      try {
+        await this.dispatch.enqueue(n.id, n.attempts + 1);
+      } catch {
+        // The queue is unreachable: put the row back so the next pass tries again; nothing is lost.
+        await this.prisma.userNotification.updateMany({ where: { id: n.id, status: UserNotificationStatus.QUEUED }, data: { status: UserNotificationStatus.PENDING } });
+        if (n.status !== UserNotificationStatus.QUEUED) queued--;
+        break;
+      }
+    }
+    return { queued, resubmitted };
+  }
+
+  /** Called by the queue worker for one job. Does nothing if the row was cancelled, already sent or is held by another worker. */
+  async deliverQueued(id: string) {
+    return this.deliver(id, new Date(), true);
+  }
+
+  /**
+   * Provider evidence that a message reached the person (a delivery receipt). Only a SENT row can become DELIVERED;
+   * "accepted by the provider" is never promoted to "delivered" on its own. Returns whether a row changed.
+   */
+  async recordDeliveryReceipt(channel: NotificationChannel, providerMessageId: string, at = new Date()) {
+    if (!providerMessageId) return false;
+    const r = await this.prisma.userNotification.updateMany({
+      where: { channel, providerMessageId, status: UserNotificationStatus.SENT },
+      data: { status: UserNotificationStatus.DELIVERED, deliveredAt: at },
+    });
+    return r.count > 0;
+  }
+
+  /** Direct (no queue) delivery loop, used when Redis is not configured. */
   async processDue(limit = 50, now = new Date()) {
     const channels = this.adapters.filter((a) => a.isEnabled?.() ?? true).map((a) => a.channel);
     if (!channels.length) return { attempted: 0, sent: 0, failed: 0 };
     const due = await this.prisma.userNotification.findMany({
-      where: { channel: { in: channels }, OR: this.eligible(now) },
+      where: { channel: { in: channels }, OR: this.eligible(now, false) },
       orderBy: { createdAt: 'asc' },
       take: limit,
       select: { id: true },
@@ -192,12 +263,13 @@ export class NotificationsService {
       data: { status: UserNotificationStatus.PENDING, attempts: 0, nextAttemptAt: null, lastError: null },
     });
     if (reset.count !== 1) throw err(ConflictException, 'NOT_RETRYABLE', 'Only failed notifications can be retried');
-    if (this.adapters.some((a) => a.channel === n.channel && (a.isEnabled?.() ?? true))) await this.deliver(id);
+    if (this.dispatch.enabled) await this.enqueueDue(); // queue mode: hand it to the queue (the relay does this every few seconds anyway)
+    else if (this.adapters.some((a) => a.channel === n.channel && (a.isEnabled?.() ?? true))) await this.deliver(id);
     return this.view(await this.prisma.userNotification.findUniqueOrThrow({ where: { id } }), true);
   }
 
   /** Claims one row atomically (two workers never send the same one), sends, and records the outcome. */
-  private async deliver(id: string, now = new Date()) {
+  private async deliver(id: string, now = new Date(), fromQueue = false) {
     const row = await this.prisma.userNotification.findUnique({ where: { id } });
     const adapter = row && this.adapters.find((a) => a.channel === row.channel && (a.isEnabled?.() ?? true));
     if (!row || !adapter) return null;
@@ -211,7 +283,7 @@ export class NotificationsService {
       });
       if (!optedIn) {
         await this.prisma.userNotification.updateMany({
-          where: { id, status: { in: [UserNotificationStatus.PENDING, UserNotificationStatus.FAILED] } },
+          where: { id, status: { in: [UserNotificationStatus.PENDING, UserNotificationStatus.QUEUED, UserNotificationStatus.FAILED] } },
           data: { status: UserNotificationStatus.CANCELLED, failureKind: 'OPT_OUT', nextAttemptAt: null },
         });
         return null;
@@ -219,8 +291,8 @@ export class NotificationsService {
     }
 
     const claim = await this.prisma.userNotification.updateMany({
-      where: { id, OR: this.eligible(now) },
-      data: { status: UserNotificationStatus.SENDING, attempts: { increment: 1 } },
+      where: { id, OR: this.eligible(now, fromQueue) },
+      data: { status: UserNotificationStatus.PROCESSING, attempts: { increment: 1 } },
     });
     if (claim.count !== 1) return null;
     const attempts = row.attempts + 1;
@@ -267,11 +339,13 @@ export class NotificationsService {
     }
   }
 
-  private eligible(now: Date): Prisma.UserNotificationWhereInput[] {
+  /** `includeQueued`: a queue worker may claim QUEUED rows; the direct loop must not take what the queue owns. */
+  private eligible(now: Date, includeQueued: boolean): Prisma.UserNotificationWhereInput[] {
     return [
+      ...(includeQueued ? [{ status: UserNotificationStatus.QUEUED }] : []),
       { status: UserNotificationStatus.PENDING, OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }] },
       { status: UserNotificationStatus.FAILED, attempts: { lt: MAX_ATTEMPTS }, nextAttemptAt: { lte: now } },
-      { status: UserNotificationStatus.SENDING, updatedAt: { lt: new Date(now.getTime() - STUCK_SENDING_MS) } },
+      { status: UserNotificationStatus.PROCESSING, updatedAt: { lt: new Date(now.getTime() - STUCK_SENDING_MS) } },
     ];
   }
 
@@ -299,7 +373,7 @@ export class NotificationsService {
       relatedType: n.relatedType,
       relatedId: n.relatedId,
       createdAt: n.createdAt,
-      ...(admin ? { attempts: n.attempts, lastError: n.lastError, nextAttemptAt: n.nextAttemptAt, sentAt: n.sentAt, eventKey: n.eventKey, providerMessageId: n.providerMessageId } : {}),
+      ...(admin ? { attempts: n.attempts, lastError: n.lastError, nextAttemptAt: n.nextAttemptAt, sentAt: n.sentAt, deliveredAt: n.deliveredAt, eventKey: n.eventKey, providerMessageId: n.providerMessageId } : {}),
     };
   }
 }

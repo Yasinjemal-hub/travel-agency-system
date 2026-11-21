@@ -1,20 +1,23 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import { NotificationChannel, UserNotificationType } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { auditTime } from '../../common/utils/audit-time';
 import { IntegrationsConfig } from '../integrations/common/integrations.config';
 import { StaffTelegramLinkService } from '../integrations/common/staff-telegram-link.service';
 import { PreferenceItemDto } from './dto/preferences.dto';
+import { categoryTypes, ESSENTIAL_TYPES, NOTIFICATION_CATEGORIES } from './notification-rules';
 
 const err = (code: string, message: string) => new ConflictException({ code, message });
+const bad = (code: string, message: string) => new BadRequestException({ code, message });
 
 /** "a***@example.com": the address is shown to its owner only as a hint. */
 export const maskEmail = (email: string) => email.replace(/^(.).*(@.*)$/, '$1***$2');
 
 /**
- * A staff member's own notification settings. In-app is always on; Telegram and e-mail copies are opt-in per
- * notification type. External notifications are never required for the core workflow: with nothing enabled, a user
- * simply sees everything in the in-app inbox.
+ * A staff member's own notification settings, per notification type (or a whole category of types).
+ *  - IN_APP is on by default; switching it off is stored as a row with enabled=false (opt-out), except for essential
+ *    operational types, which stay on.
+ *  - TELEGRAM and EMAIL are opt-in: a row with enabled=true means on, no row means off.
  */
 @Injectable()
 export class PreferencesService {
@@ -31,18 +34,26 @@ export class PreferencesService {
       this.prisma.notificationPreference.findMany({ where: { userId }, orderBy: [{ type: 'asc' }, { channel: 'asc' }] }),
     ]);
     return {
-      inApp: { enabled: true, changeable: false },
+      inApp: { defaultEnabled: true, essentialTypes: ESSENTIAL_TYPES },
       channels: {
         telegram: { available: this.config.telegram.enabled, linked: link.linked, linkedAt: link.linkedAt },
         email: { available: this.config.smtp.enabled, address: maskEmail(user.email) },
       },
       types: Object.values(UserNotificationType),
+      categories: Object.fromEntries(Object.entries(NOTIFICATION_CATEGORIES).map(([k, v]) => [k, [...v]])),
       preferences: rows.map((r) => ({ type: r.type, channel: r.channel, enabled: r.enabled })),
     };
   }
 
-  /** Applies the given settings (enabled = on, disabled = off). Turning TELEGRAM on needs a linked chat. */
-  async update(userId: string, items: PreferenceItemDto[]) {
+  /** Applies the given settings (a type or a category, per channel). Turning TELEGRAM on needs a linked chat. */
+  async update(userId: string, rawItems: PreferenceItemDto[]) {
+    const items = rawItems.flatMap((i) => {
+      if (!!i.type === !!i.category) throw bad('INVALID_PREFERENCE', 'Give exactly one of type or category');
+      return (i.type ? [i.type] : [...categoryTypes(i.category!)]).map((type) => ({ type, channel: i.channel, enabled: i.enabled }));
+    });
+    if (items.some((i) => i.channel === NotificationChannel.IN_APP && !i.enabled && ESSENTIAL_TYPES.includes(i.type))) {
+      throw err('ESSENTIAL_NOTIFICATION', 'Essential operational notifications cannot be switched off in the app');
+    }
     const wantsTelegram = items.some((i) => i.enabled && i.channel === NotificationChannel.TELEGRAM);
     const wantsEmail = items.some((i) => i.enabled && i.channel === NotificationChannel.EMAIL);
     if (wantsTelegram) {
@@ -53,12 +64,13 @@ export class PreferencesService {
 
     await this.prisma.$transaction(async (tx) => {
       for (const i of items) {
-        if (i.enabled) {
-          await tx.notificationPreference.upsert({
-            where: { userId_type_channel: { userId, type: i.type, channel: i.channel } },
-            create: { userId, type: i.type, channel: i.channel, enabled: true },
-            update: { enabled: true },
-          });
+        const where = { userId_type_channel: { userId, type: i.type, channel: i.channel } };
+        if (i.channel === NotificationChannel.IN_APP) {
+          // In-app is on unless a row says otherwise: "on" removes the opt-out row.
+          if (i.enabled) await tx.notificationPreference.deleteMany({ where: { userId, type: i.type, channel: i.channel } });
+          else await tx.notificationPreference.upsert({ where, create: { userId, type: i.type, channel: i.channel, enabled: false }, update: { enabled: false } });
+        } else if (i.enabled) {
+          await tx.notificationPreference.upsert({ where, create: { userId, type: i.type, channel: i.channel, enabled: true }, update: { enabled: true } });
         } else {
           await tx.notificationPreference.deleteMany({ where: { userId, type: i.type, channel: i.channel } });
         }

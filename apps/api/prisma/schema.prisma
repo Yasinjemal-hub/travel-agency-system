@@ -656,8 +656,14 @@ enum NotificationChannel {
 /// Delivery state. IN_APP rows are SENT on creation; external rows start PENDING and are sent by a separate worker.
 enum UserNotificationStatus {
   PENDING
-  SENDING
+  // Handed to the delivery queue (BullMQ) and waiting for a worker.
+  QUEUED
+  // A worker has claimed it and is sending it now.
+  PROCESSING
+  // The provider ACCEPTED the message. This is not proof the person received it.
   SENT
+  // Only set when the provider itself reports delivery (receipt / webhook). Never inferred from acceptance.
+  DELIVERED
   FAILED
   // Withdrawn before sending (e.g. the user turned that channel off after it was queued). Never retried.
   CANCELLED
@@ -686,6 +692,8 @@ model UserNotification {
   sentAt        DateTime?              @map("sent_at") @db.Timestamptz
   // The provider's own message id, set when the provider ACCEPTED the message. Accepted is not the same as delivered.
   providerMessageId String?            @map("provider_message_id") @db.VarChar(255)
+  // Set only from provider evidence (a delivery receipt), never when the provider merely accepted the message.
+  deliveredAt   DateTime?              @map("delivered_at") @db.Timestamptz
   createdAt     DateTime               @default(now()) @map("created_at") @db.Timestamptz
   updatedAt     DateTime               @updatedAt @map("updated_at") @db.Timestamptz
 
