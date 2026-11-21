@@ -1,6 +1,7 @@
 import { Table, Tag, Typography } from 'antd';
 import { formatCalendarDate, formatDate } from '../../../lib/format';
 import type { CustomerDetail } from '../types';
+import { formatAmount, paymentLines } from './paymentSummary';
 import ModuleEmpty from './ModuleEmpty';
 
 const LIMIT = 10;
@@ -193,5 +194,33 @@ export function SupportTab({ c }: { c: CustomerDetail }) {
         { title: 'Opened', render: (r) => date(r.createdAt) },
       ]}
     />
+  );
+}
+
+const PAYMENT_COLORS: Record<string, string> = { CONFIRMED: 'success', PENDING: 'warning', FAILED: 'error', CANCELLED: 'default', REFUNDED: 'magenta' };
+
+export function PaymentsTab({ c }: { c: CustomerDetail }) {
+  const rows = paymentLines(c);
+  return (
+    <>
+      <RecordTable
+        rows={rows}
+        noun="payments"
+        empty={{ title: 'No payments yet', description: 'Payments recorded against this customer’s sales will be listed here.' }}
+        columns={[
+          { title: 'Payment', render: (r) => <span style={{ fontWeight: 600, color: '#123b72' }}>{r.paymentReference}</span> },
+          { title: 'Sale', render: (r) => r.saleReference },
+          { title: 'Amount', render: (r) => <span style={{ fontWeight: 700 }}>{formatAmount(Number(r.amount), r.currency)}</span> },
+          { title: 'Method', render: (r) => label(r.method) },
+          { title: 'Status', render: (r) => <Tag color={PAYMENT_COLORS[r.status] ?? 'default'} style={{ borderRadius: 12 }}>{label(r.status)}{r.isRefund ? ' (refund)' : ''}</Tag> },
+          { title: 'Date', render: (r) => date(r.paidAt) },
+        ]}
+      />
+      {c.sales.length >= LIMIT && (
+        <Typography.Text type="secondary" style={{ display: 'block', marginTop: 12, fontSize: 13 }}>
+          Based on this customer's {LIMIT} most recent sales.
+        </Typography.Text>
+      )}
+    </>
   );
 }

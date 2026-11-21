@@ -23,7 +23,11 @@ export interface Customer {
   updatedAt: string;
 }
 
+export type CustomerType = 'VIP' | 'REGULAR';
+
 export interface CustomerListItem extends Customer {
+  /** Derived by the API from the sales count (VIP at `vipMinSales` or more); not stored. */
+  customerType: CustomerType;
   telegramChats: TelegramChatSummary[];
   _count: { inquiries: number; sales: number; supportCases: number };
 }
@@ -33,6 +37,18 @@ export interface CustomerList {
   total: number;
   page: number;
   pageSize: number;
+  vipMinSales?: number;
+}
+
+export interface PaymentSummaryRow {
+  id: string;
+  paymentReference: string;
+  amount: string;
+  currency: string;
+  method: string;
+  status: 'PENDING' | 'CONFIRMED' | 'FAILED' | 'CANCELLED' | 'REFUNDED';
+  isRefund: boolean;
+  paidAt: string;
 }
 
 export interface CustomerDetail extends Customer {
@@ -55,6 +71,8 @@ export interface CustomerDetail extends Customer {
     currency: string;
     createdAt: string;
     segments: Array<{ id: string; origin: string; destination: string; departAt: string }>;
+    /** Returned with each sale by GET /customers/:id. Amounts are decimal strings; refunds are negative. */
+    payments?: PaymentSummaryRow[];
   }>;
   supportCases: Array<{
     id: string;
@@ -77,6 +95,8 @@ export interface CustomerListParams {
   hasTelegram?: 'true' | 'false';
   hasUpcomingTravel?: 'true' | 'false';
   isActive?: 'true' | 'false'; // true = active only, false = deactivated only
+  nationality?: string; // shown as "Country"
+  customerType?: CustomerType;
   createdFrom?: string; // YYYY-MM-DD
   createdTo?: string; // YYYY-MM-DD
 }

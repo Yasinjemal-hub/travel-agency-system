@@ -6,7 +6,6 @@ import {
   Card,
   Col,
   DatePicker,
-  Divider,
   Form,
   Input,
   Row,
@@ -18,7 +17,6 @@ import {
 } from 'antd';
 import {
   ArrowLeftOutlined,
-  EnvironmentOutlined,
   FileProtectOutlined,
   GlobalOutlined,
   IdcardOutlined,
@@ -263,7 +261,7 @@ export default function CustomerFormPage() {
                 </Form.Item>
               </Col>
               <Col xs={24} md={12}>
-                <Form.Item name="nationality" label="Nationality">
+                <Form.Item name="nationality" label="Country / nationality">
                   <Input
                     prefix={<GlobalOutlined style={{ color: '#94a3b8' }} />}
                     placeholder="e.g. Ethiopian"

@@ -1,6 +1,8 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api';
 import { toApiParams } from './listParams';
+import dayjs from 'dayjs';
+import { eatDayStart } from '../../lib/format';
 import type {
   CreateCustomerPayload,
   Customer,
@@ -101,3 +103,24 @@ export const useDeleteCustomer = (id: string) => {
     onSuccess: () => qc.invalidateQueries({ queryKey: customerKeys.all }),
   });
 };
+
+/**
+ * Headline numbers for the customers page. Each one is a real server-side count (a list request for one row, read for
+ * its `total`), so they stay correct no matter how many pages there are; nothing is estimated from the visible page.
+ */
+export const useCustomerStats = () =>
+  useQuery({
+    queryKey: [...customerKeys.all, 'stats'] as const,
+    queryFn: async ({ signal }) => {
+      const count = (query: Record<string, string>) => apiFetch<CustomerList>('/customers', { query: { pageSize: 1, ...query }, signal });
+      const monthStart = eatDayStart(dayjs().format('YYYY-MM-01'));
+      const [total, active, fresh, vip] = await Promise.all([
+        count({}),
+        count({ isActive: 'true' }),
+        count({ createdFrom: monthStart }),
+        count({ customerType: 'VIP' }),
+      ]);
+      return { total: total.total, active: active.total, newThisMonth: fresh.total, vip: vip.total, vipMinSales: vip.vipMinSales ?? 3 };
+    },
+    staleTime: 30_000,
+  });

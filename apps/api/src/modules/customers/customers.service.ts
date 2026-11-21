@@ -77,6 +77,12 @@ function serializeNotification<T extends { chatId: bigint | null; telegramMessag
   return { ...n, chatId: n.chatId?.toString() ?? null, telegramMessageId: n.telegramMessageId?.toString() ?? null };
 }
 
+/** Sales a customer needs to count as VIP. Configurable; default 3. */
+export const vipMinSales = () => {
+  const n = Number(process.env.CUSTOMER_VIP_MIN_SALES);
+  return Number.isInteger(n) && n >= 1 ? n : 3;
+};
+
 @Injectable()
 export class CustomersService {
   constructor(
@@ -277,6 +283,8 @@ export class CustomersService {
       hasTelegram,
       hasUpcomingTravel,
       isActive,
+      nationality,
+      customerType,
       createdFrom,
       createdTo,
     } = query;
@@ -331,6 +339,15 @@ export class CustomersService {
 
     if (isActive === 'true' || isActive === 'false') conds.push(Prisma.sql`c.is_active = ${isActive === 'true'}`);
 
+    const nat = nationality?.trim();
+    if (nat) conds.push(Prisma.sql`c.nationality ILIKE ${`%${escapeLike(nat)}%`}`);
+
+    // VIP is derived from real sales, not stored: no schema change and it can never drift from the data.
+    if (customerType === 'VIP' || customerType === 'REGULAR') {
+      const vip = Prisma.sql`(SELECT COUNT(*) FROM sales s WHERE s.customer_id = c.id) >= ${vipMinSales()}`;
+      conds.push(customerType === 'VIP' ? vip : Prisma.sql`NOT ${vip}`);
+    }
+
     if (from) conds.push(Prisma.sql`c.created_at >= ${from}`);
     if (to) conds.push(toExclusive ? Prisma.sql`c.created_at < ${to}` : Prisma.sql`c.created_at <= ${to}`);
 
@@ -359,7 +376,9 @@ export class CustomersService {
     const byId = new Map(rows.map((r) => [r.id, r]));
     const data = ids.map((id) => byId.get(id)).filter((r): r is (typeof rows)[number] => !!r);
 
-    return { data: data.map((c) => this.present(c)), total, page, pageSize };
+    const vipAt = vipMinSales();
+    // customerType is derived from the sales count (same rule as the customerType filter); the threshold is returned so the UI can explain it.
+    return { data: data.map((c) => ({ ...this.present(c), customerType: c._count.sales >= vipAt ? 'VIP' : 'REGULAR' })), total, page, pageSize, vipMinSales: vipAt };
   }
 
   /**

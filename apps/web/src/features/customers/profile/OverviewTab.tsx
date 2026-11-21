@@ -1,35 +1,24 @@
 import {
-  Alert,
-  Badge,
   Card,
   Col,
   Descriptions,
-  Divider,
   Row,
   Space,
   Tag,
   Typography,
 } from 'antd';
 import {
-  CalendarOutlined,
-  CompassOutlined,
   EnvironmentOutlined,
   FileProtectOutlined,
-  GlobalOutlined,
-  IdcardOutlined,
   InfoCircleOutlined,
-  MailOutlined,
-  PhoneOutlined,
   RocketOutlined,
   SendOutlined,
   UserOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
-import { formatCalendarDate, formatDate, formatDateTime } from '../../../lib/format';
+import { formatCalendarDate, formatDateTime } from '../../../lib/format';
 import { useTravelHistory } from '../api';
 import type { CustomerDetail } from '../types';
-
-const dash = (v: string | null | undefined) => v || '—';
 
 export default function OverviewTab({ c }: { c: CustomerDetail }) {
   const travel = useTravelHistory(c.id);
@@ -242,7 +231,7 @@ export default function OverviewTab({ c }: { c: CustomerDetail }) {
                 {c.notes}
               </div>
             ) : (
-              <Typography.Text orientation="center" type="secondary">
+              <Typography.Text type="secondary">
                 No internal notes entered for this client.
               </Typography.Text>
             )}

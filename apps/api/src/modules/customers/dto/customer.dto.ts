@@ -295,6 +295,21 @@ export class CustomerFilterDto extends PaginationQueryDto {
   @IsIn(['true', 'false'])
   isActive?: string;
 
+  @ApiPropertyOptional({ description: 'Country / nationality contains this text (case-insensitive)', maxLength: 100 })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @MaxLength(100)
+  nationality?: string;
+
+  @ApiPropertyOptional({
+    enum: ['VIP', 'REGULAR'],
+    description: 'Derived, not stored: VIP = at least CUSTOMER_VIP_MIN_SALES sales (default 3); everyone else is REGULAR',
+  })
+  @IsOptional()
+  @IsIn(['VIP', 'REGULAR'])
+  customerType?: string;
+
   @ApiPropertyOptional({ description: 'Created on/after (ISO date or datetime)' })
   @IsOptional()
   @IsCalendarDate()

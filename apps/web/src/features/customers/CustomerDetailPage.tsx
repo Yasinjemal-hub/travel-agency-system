@@ -9,11 +9,9 @@ import {
   Space,
   Tabs,
   Tag,
-  Tooltip,
   Typography,
 } from 'antd';
 import {
-  ArrowLeftOutlined,
   CalendarOutlined,
   CompassOutlined,
   CustomerServiceOutlined,
@@ -26,13 +24,14 @@ import {
   SendOutlined,
   UserOutlined,
 } from '@ant-design/icons';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../../lib/api';
 import { formatDate } from '../../lib/format';
 import { useCustomer } from './api';
 import CustomerActions from './profile/CustomerActions';
 import OverviewTab from './profile/OverviewTab';
-import { InquiriesTab, SalesTab, SupportTab } from './profile/RecordTabs';
+import { InquiriesTab, PaymentsTab, SalesTab, SupportTab } from './profile/RecordTabs';
+import { formatAmount, paymentLines, totalSpentByCurrency } from './profile/paymentSummary';
 import TelegramTab from './profile/TelegramTab';
 import TimelineTab from './profile/TimelineTab';
 import TravelTab from './profile/TravelTab';
@@ -41,6 +40,7 @@ export const PROFILE_TABS = [
   'overview',
   'inquiries',
   'sales',
+  'payments',
   'travel',
   'support',
   'telegram',
@@ -76,12 +76,12 @@ function getInitials(name: string) {
 
 export default function CustomerDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = parseTab(searchParams.get('tab'));
   const { data: c, isPending, isError, error, refetch } = useCustomer(id);
 
   if (isPending) return <Skeleton active paragraph={{ rows: 12 }} />;
+
 
   if (isError) {
     const status = (error as ApiError).status;
@@ -116,12 +116,16 @@ export default function CustomerDetailPage() {
     );
   }
 
+  const payments = paymentLines(c);
+  const spent = totalSpentByCurrency(payments);
+
   return (
     <Space direction="vertical" size="large" style={{ width: '100%' }}>
       {/* Breadcrumb Navigation */}
       <Breadcrumb
         items={[
-          { title: <Link to="/customers">Customers</Link> },
+          { title: <Link to="/">Home</Link> },
+          { title: <Link to="/customers">Customer Management</Link> },
           { title: c.fullName },
         ]}
       />
@@ -215,6 +219,20 @@ export default function CustomerDetailPage() {
         </div>
       </div>
 
+      {/* Summary strip: money and activity at a glance */}
+      <section aria-label="Customer summary" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 16 }}>
+        <div className="stat-card">
+          <div>
+            <div className="stat-label">Total amount spent</div>
+            {spent.length ? spent.map((t) => <div key={t.currency} className="stat-value" style={{ fontSize: 22 }}>{formatAmount(t.amount, t.currency)}</div>) : <div className="stat-value">–</div>}
+            <div className="stat-hint">Confirmed payments only</div>
+          </div>
+        </div>
+        <div className="stat-card"><div><div className="stat-label">Bookings</div><div className="stat-value">{c.sales.length}</div></div></div>
+        <div className="stat-card"><div><div className="stat-label">Payments</div><div className="stat-value">{payments.length}</div></div></div>
+        <div className="stat-card"><div><div className="stat-label">Inquiries · Support cases</div><div className="stat-value">{c.inquiries.length} · {c.supportCases.length}</div></div></div>
+      </section>
+
       {/* Deactivated Notice */}
       {!c.isActive && (
         <Alert
@@ -260,6 +278,15 @@ export default function CustomerDetailPage() {
                 </span>
               ),
               children: <SalesTab c={c} />,
+            },
+            {
+              key: 'payments',
+              label: (
+                <span>
+                  <DollarOutlined /> Payments {payments.length > 0 && `(${payments.length})`}
+                </span>
+              ),
+              children: <PaymentsTab c={c} />,
             },
             {
               key: 'travel',

@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ConfigProvider } from 'antd';
 import App from './App';
 import { AuthProvider } from './auth/AuthProvider';
+import { antdTheme } from './theme/tokens';
 import './styles.css';
 
 const queryClient = new QueryClient({
@@ -24,44 +25,7 @@ const queryClient = new QueryClient({
 // refresh token twice on page load and log the user out.
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={queryClient}>
-    <ConfigProvider
-      theme={{
-        token: {
-          colorPrimary: '#2563eb',
-          colorSuccess: '#10b981',
-          colorWarning: '#f59e0b',
-          colorError: '#ef4444',
-          colorInfo: '#3b82f6',
-          borderRadius: 8,
-          fontFamily:
-            '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
-          colorBgLayout: '#f8fafc',
-        },
-        components: {
-          Button: {
-            controlHeight: 36,
-            borderRadius: 8,
-            fontWeight: 500,
-          },
-          Card: {
-            borderRadiusLG: 12,
-            boxShadowTertiary: '0 1px 3px 0 rgb(0 0 0 / 0.05), 0 1px 2px -1px rgb(0 0 0 / 0.05)',
-          },
-          Table: {
-            borderRadiusLG: 10,
-            headerBg: '#f8fafc',
-            headerColor: '#475569',
-            headerSplitColor: 'transparent',
-            rowHoverBg: '#f1f5f9',
-          },
-          Tabs: {
-            itemSelectedColor: '#2563eb',
-            inkBarColor: '#2563eb',
-            titleFontSize: 14,
-          },
-        },
-      }}
-    >
+    <ConfigProvider theme={antdTheme}>
       <BrowserRouter>
         <AuthProvider>
           <App />

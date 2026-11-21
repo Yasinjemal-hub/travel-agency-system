@@ -27,6 +27,8 @@ export function parseListParams(sp: URLSearchParams): CustomerListParams {
     hasTelegram: triState(sp.get('hasTelegram')),
     hasUpcomingTravel: triState(sp.get('hasUpcomingTravel')),
     isActive: triState(sp.get('isActive')),
+    nationality: (sp.get('nationality') ?? '').trim().slice(0, 100) || undefined,
+    customerType: sp.get('customerType') === 'VIP' || sp.get('customerType') === 'REGULAR' ? (sp.get('customerType') as 'VIP' | 'REGULAR') : undefined,
     createdFrom: DATE_RE.test(from) ? from : undefined,
     createdTo: DATE_RE.test(to) ? to : undefined,
   };
@@ -42,7 +44,7 @@ export function toSearchParams(p: CustomerListParams): URLSearchParams {
 }
 
 export function hasActiveFilters(p: CustomerListParams): boolean {
-  return !!(p.q || p.hasTelegram || p.hasUpcomingTravel || p.isActive || p.createdFrom || p.createdTo);
+  return !!(p.q || p.hasTelegram || p.hasUpcomingTravel || p.isActive || p.nationality || p.customerType || p.createdFrom || p.createdTo);
 }
 
 /** `sort` param → antd column sort state; unsorted means the server default (newest first). */
