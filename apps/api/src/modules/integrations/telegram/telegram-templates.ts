@@ -109,6 +109,8 @@ const ICONS: Record<UserNotificationType, string> = {
   SUPPORT_CASE_RESOLVED: '✔️',
   PAYMENT_OVERDUE: '⚠️',
   CUSTOMER_MESSAGE_FAILED: '❗',
+  NEW_CUSTOMER_MESSAGE: '💬',
+  CONVERSATION_ASSIGNED: '📌',
 };
 
 /**

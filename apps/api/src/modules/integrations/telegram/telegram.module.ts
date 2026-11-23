@@ -1,7 +1,8 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 import { QueueModule } from '../../queue/queue.module';
 import { TelegramChatsModule } from '../../telegram-chats/telegram-chats.module';
 import { RegistrationCoreModule } from '../../customer-portal/registration-core.module';
+import { ConversationsModule } from '../../conversations/conversations.module';
 import { IntegrationsCommonModule } from '../common/integrations-common.module';
 import { InboundWebhookService } from './inbound-webhook.service';
 import { TelegramConnectionService } from './telegram-connection.service';
@@ -14,7 +15,13 @@ import { TelegramProvider } from './telegram.provider';
  * Depends on integrations/common and on the existing chat-linking service; nothing depends on it.
  */
 @Module({
-  imports: [IntegrationsCommonModule, TelegramChatsModule, QueueModule, RegistrationCoreModule],
+  imports: [
+    IntegrationsCommonModule,
+    TelegramChatsModule,
+    QueueModule,
+    RegistrationCoreModule,
+    forwardRef(() => ConversationsModule),
+  ],
   controllers: [TelegramWebhookController],
   providers: [TelegramProvider, TelegramUpdateHandler, InboundWebhookService, TelegramConnectionService, TelegramWebhookGuard],
   exports: [TelegramProvider],

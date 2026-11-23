@@ -5,6 +5,7 @@ import { Link, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 
 import { ApiError } from '../lib/api';
 import { PortalAuthProvider, usePortalAuth } from './PortalAuthProvider';
 import { portalFetch } from './portalApi';
+import PortalMessagesPage from './PortalMessagesPage';
 
 const dt = (v: string) => new Date(v).toLocaleString();
 
@@ -58,11 +59,15 @@ function RequireCustomer() {
       <Layout.Header style={{ display: 'flex', alignItems: 'center', gap: 24 }}>
         <Typography.Text style={{ color: '#fff', fontWeight: 600 }}>Sky Link Travel Agency</Typography.Text>
         <Menu theme="dark" mode="horizontal" selectedKeys={[location.pathname]} style={{ flex: 1 }}
-          items={[{ key: '/portal/profile', label: <Link to="/portal/profile">My Profile</Link> }, { key: '/portal/trips', label: <Link to="/portal/trips">My Trips</Link> }]} />
+          items={[
+            { key: '/portal/profile', label: <Link to="/portal/profile">My Profile</Link> },
+            { key: '/portal/trips', label: <Link to="/portal/trips">My Trips</Link> },
+            { key: '/portal/messages', label: <Link to="/portal/messages">Messages</Link> },
+          ]} />
         <Typography.Text style={{ color: '#cbd5e1' }}>{customer?.fullName}</Typography.Text>
         <Button onClick={async () => { await logout(); navigate('/portal/login', { replace: true }); }}>Log out</Button>
       </Layout.Header>
-      <Layout.Content style={{ padding: 24, maxWidth: 960, width: '100%', margin: '0 auto' }}>
+      <Layout.Content style={{ padding: 24, maxWidth: 1200, width: '100%', margin: '0 auto' }}>
         <Outlet />
       </Layout.Content>
     </Layout>
@@ -147,6 +152,8 @@ export default function PortalRoutes() {
         <Route element={<RequireCustomer />}>
           <Route path="profile" element={<ProfilePage />} />
           <Route path="trips" element={<TripsPage />} />
+          <Route path="messages" element={<PortalMessagesPage />} />
+          <Route path="messages/:id" element={<PortalMessagesPage />} />
           <Route path="*" element={<Navigate to="/portal/profile" replace />} />
         </Route>
         <Route path="*" element={<Result status="404" title="Page not found" />} />

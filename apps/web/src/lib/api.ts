@@ -25,9 +25,83 @@ let refreshing: Promise<string | null> | null = null;
 export const setAccessToken = (t: string | null) => {
   accessToken = t;
 };
+export const getAccessToken = () => accessToken;
 export const setUnauthorizedHandler = (fn: (() => void) | null) => {
   onUnauthorized = fn;
 };
+
+/**
+ * Authenticated streamed fetch for real-time SSE updates without third-party dependencies.
+ */
+export function streamStaffEvents(
+  path: string,
+  onEvent: (event: any) => void,
+  onError?: (err: any) => void,
+): () => void {
+  const controller = new AbortController();
+  let reconnectTimer: any = null;
+  let isAborted = false;
+
+  const connect = async () => {
+    if (isAborted) return;
+    try {
+      const token = accessToken;
+      const res = await fetch(`${BASE}${path}`, {
+        headers: {
+          Accept: 'text/event-stream',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        credentials: 'include',
+        signal: controller.signal,
+      });
+
+      if (!res.ok || !res.body) {
+        if (!isAborted) reconnectTimer = setTimeout(connect, 3000);
+        return;
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const blocks = buffer.split('\n\n');
+        buffer = blocks.pop() ?? '';
+        for (const block of blocks) {
+          for (const line of block.split('\n')) {
+            if (line.startsWith('data:')) {
+              const jsonStr = line.slice(5).trim();
+              if (jsonStr) {
+                try {
+                  onEvent(JSON.parse(jsonStr));
+                } catch {
+                  /* ignore parse error */
+                }
+              }
+            }
+          }
+        }
+      }
+      if (!isAborted) reconnectTimer = setTimeout(connect, 3000);
+    } catch (e: any) {
+      if (e.name !== 'AbortError' && !isAborted) {
+        onError?.(e);
+        reconnectTimer = setTimeout(connect, 3000);
+      }
+    }
+  };
+
+  connect();
+
+  return () => {
+    isAborted = true;
+    clearTimeout(reconnectTimer);
+    controller.abort();
+  };
+}
 
 type Query = Record<string, string | number | boolean | undefined | null>;
 

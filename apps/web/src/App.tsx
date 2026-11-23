@@ -8,6 +8,7 @@ import AppLayout from './layout/AppLayout';
 import CustomerListPage from './features/customers/CustomerListPage';
 import CustomerFormPage from './features/customers/CustomerFormPage';
 import CustomerDetailPage from './features/customers/CustomerDetailPage';
+import ConversationsInboxPage from './features/conversations/ConversationsInboxPage';
 import PortalRoutes from './portal/PortalPages';
 import RegisterTelegramPage from './portal/RegisterTelegramPage';
 
@@ -47,6 +48,8 @@ export default function App() {
         <Route path="/customers/new" element={<CustomerFormPage />} />
         <Route path="/customers/:id" element={<CustomerDetailPage />} />
         <Route path="/customers/:id/edit" element={<CustomerFormPage />} />
+        <Route path="/inbox" element={<ConversationsInboxPage />} />
+        <Route path="/inbox/:id" element={<ConversationsInboxPage />} />
         <Route
           path="*"
           element={

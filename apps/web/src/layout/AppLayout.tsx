@@ -1,11 +1,14 @@
 import { useState } from 'react';
 import { Avatar, Button, Drawer, Dropdown } from 'antd';
 import type { MenuProps } from 'antd';
-import { ChevronDown, Compass, KeyRound, LogOut, Menu as MenuIcon, Users } from 'lucide-react';
+import { ChevronDown, Compass, KeyRound, LogOut, Menu as MenuIcon, MessageSquare, Users } from 'lucide-react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 
-const NAV = [{ to: '/customers', label: 'Customers', icon: Users }];
+const NAV = [
+  { to: '/customers', label: 'Customers', icon: Users },
+  { to: '/inbox', label: 'Agent Inbox', icon: MessageSquare },
+];
 
 const initials = (name = '') => (name.trim().split(/\s+/).map((p) => p[0]).slice(0, 2).join('') || '?').toUpperCase();
 

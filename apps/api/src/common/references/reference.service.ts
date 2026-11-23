@@ -16,7 +16,7 @@ export type ReferencePrefix = 'INQ' | 'SAL' | 'SUP' | 'PAY' | 'CONV';
  */
 @Injectable()
 export class ReferenceService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService) { }
 
   async next(prefix: ReferencePrefix, tx?: Prisma.TransactionClient): Promise<string> {
     const db = tx ?? this.prisma;

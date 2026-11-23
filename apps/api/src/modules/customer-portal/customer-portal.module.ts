@@ -14,5 +14,6 @@ import { RegistrationCoreModule } from './registration-core.module';
   imports: [PassportModule, RegistrationCoreModule, TelegramModule],
   controllers: [RegistrationController, PortalController],
   providers: [CustomerAuthService, CustomerJwtStrategy, CustomerJwtGuard, PortalDataService],
+  exports: [CustomerJwtGuard, CustomerJwtStrategy],
 })
 export class CustomerPortalModule {}

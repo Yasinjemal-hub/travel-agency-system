@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { structuredLog } from '../../../common/logging/structured-log';
 import { shortHash } from '../../../common/logging/redact';
@@ -8,6 +8,7 @@ import { IntegrationsConfig } from '../common/integrations.config';
 import { STAFF_PAYLOAD_PREFIX, StaffTelegramLinkService } from '../common/staff-telegram-link.service';
 import { TelegramProvider } from './telegram.provider';
 import { TelegramRegistrationService } from '../../customer-portal/telegram-registration.service';
+import { ConversationsService } from '../../conversations/conversations.service';
 
 /** What the bot says. Plain text, no user-controlled content except the customer's own first name, never in markup. */
 export const REPLIES = {
@@ -69,6 +70,7 @@ export class TelegramUpdateHandler {
     private readonly telegram: TelegramProvider,
     private readonly config: IntegrationsConfig,
     private readonly registration: TelegramRegistrationService,
+    @Optional() private readonly conversations?: ConversationsService,
   ) {}
 
   async handle(update: Record<string, any>): Promise<void> {
@@ -87,9 +89,24 @@ export class TelegramUpdateHandler {
       await this.reply(chatId, REPLIES.notLinked);
       return;
     }
+
+    // Store in unified conversation system
+    let isNew = false;
+    if (this.conversations) {
+      try {
+        const convResult = await this.conversations.handleInboundTelegram(chat.customerId, text, m.message_id);
+        isNew = convResult.isNew;
+      } catch (err: any) {
+        this.log.error(`Unified conversation error for incoming message: ${err.message}`);
+      }
+    }
+
     await this.prisma.incomingMessage.create({ data: { chatId, customerId: chat.customerId, text: text.slice(0, 4000) } });
     structuredLog(this.log, 'log', 'incoming customer message stored', { chat: shortHash(chatId), customerId: chat.customerId });
-    await this.reply(chatId, REPLIES.received);
+
+    if (isNew) {
+      await this.reply(chatId, 'Thank you! Your message has been received by our travel team. An agent will reply to you here shortly.');
+    }
   }
 
   private async onStart(m: Record<string, any>, chatId: bigint, payload?: string) {
