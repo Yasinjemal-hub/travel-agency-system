@@ -9,6 +9,7 @@ export type ResourceArea =
   | 'PAYMENTS'
   | 'AIRPORTS'
   | 'SUPPORT'
+  | 'CONVERSATIONS'
   | 'TELEGRAM_SEND'
   | 'BROADCASTS'
   | 'TEMPLATES_SETTINGS'
@@ -31,6 +32,7 @@ export const PERMISSION_MATRIX: Record<
     PAYMENTS: ['CREATE', 'READ', 'UPDATE', 'DELETE'],
     AIRPORTS: ['CREATE', 'READ', 'UPDATE'],
     SUPPORT: ['CREATE', 'READ', 'UPDATE', 'DELETE'],
+    CONVERSATIONS: ['CREATE', 'READ', 'UPDATE', 'DELETE'],
     TELEGRAM_SEND: ['EXECUTE'],
     BROADCASTS: ['EXECUTE'],
     TEMPLATES_SETTINGS: ['CREATE', 'READ', 'UPDATE', 'DELETE'],
@@ -45,6 +47,7 @@ export const PERMISSION_MATRIX: Record<
     PAYMENTS: ['READ'],
     AIRPORTS: ['READ'],
     SUPPORT: ['CREATE', 'READ', 'UPDATE'],
+    CONVERSATIONS: ['CREATE', 'READ', 'UPDATE'],
     TELEGRAM_SEND: ['EXECUTE'],
     BROADCASTS: ['EXECUTE'],
     TEMPLATES_SETTINGS: ['READ'],
@@ -59,6 +62,7 @@ export const PERMISSION_MATRIX: Record<
     PAYMENTS: ['CREATE', 'READ'],
     AIRPORTS: ['READ'],
     SUPPORT: ['CREATE', 'READ'],
+    CONVERSATIONS: ['CREATE', 'READ', 'UPDATE'],
     TELEGRAM_SEND: ['EXECUTE'],
     BROADCASTS: [],
     TEMPLATES_SETTINGS: [],
@@ -72,7 +76,8 @@ export const PERMISSION_MATRIX: Record<
     SALES: ['READ'],
     PAYMENTS: ['READ'],
     AIRPORTS: ['READ'],
-    SUPPORT: ['CREATE', 'READ', 'UPDATE'], // assigned / unassigned
+    SUPPORT: ['CREATE', 'READ', 'UPDATE'],
+    CONVERSATIONS: ['CREATE', 'READ', 'UPDATE'], // assigned / unassigned
     TELEGRAM_SEND: ['EXECUTE'],
     BROADCASTS: [],
     TEMPLATES_SETTINGS: [],
@@ -87,6 +92,7 @@ export const PERMISSION_MATRIX: Record<
     PAYMENTS: ['CREATE', 'READ', 'UPDATE'],
     AIRPORTS: ['READ'],
     SUPPORT: ['READ'],
+    CONVERSATIONS: ['READ'],
     TELEGRAM_SEND: [],
     BROADCASTS: [],
     TEMPLATES_SETTINGS: [],

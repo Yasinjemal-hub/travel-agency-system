@@ -1,0 +1,817 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
+import {
+  Conversation,
+  ConversationStatus,
+  ConversationTopic,
+  Message,
+  MessageChannel,
+  MessageSenderType,
+  Prisma,
+  TelegramDeliveryStatus,
+  UserNotificationType,
+  UserRole,
+} from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+import { ReferenceService } from '../../common/references/reference.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { TelegramProvider } from '../integrations/telegram/telegram.provider';
+import { ConversationEventsService } from './conversation-events.service';
+import {
+  AssignConversationDto,
+  ConversationListQueryDto,
+  CreateCustomerConversationDto,
+  SendMessageDto,
+} from './dto/conversation.dto';
+
+export interface StaffActor {
+  id: string;
+  role: UserRole;
+}
+
+@Injectable()
+export class ConversationsService {
+  private readonly log = new Logger(ConversationsService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly references: ReferenceService,
+    private readonly events: ConversationEventsService,
+    @Optional() private readonly notifications?: NotificationsService,
+    @Optional() private readonly telegram?: TelegramProvider,
+  ) {}
+
+  // ───────────────────────── CUSTOMER PORTAL METHODS ─────────────────────────
+
+  async createCustomerConversation(customerId: string, dto: CreateCustomerConversationDto) {
+    const customer = await this.prisma.customer.findUnique({
+      where: { id: customerId },
+      select: { id: true, fullName: true, isActive: true },
+    });
+    if (!customer || !customer.isActive) {
+      throw new ForbiddenException('Customer account is inactive or not found');
+    }
+
+    // Verify linked sale/inquiry belongs to customer if provided (anti-IDOR)
+    if (dto.saleId) {
+      const sale = await this.prisma.sale.findUnique({
+        where: { id: dto.saleId },
+        select: { customerId: true },
+      });
+      if (!sale || sale.customerId !== customerId) {
+        throw new BadRequestException({ code: 'INVALID_SALE', message: 'Linked booking does not belong to you' });
+      }
+    }
+    if (dto.inquiryId) {
+      const inq = await this.prisma.inquiry.findUnique({
+        where: { id: dto.inquiryId },
+        select: { customerId: true },
+      });
+      if (!inq || inq.customerId !== customerId) {
+        throw new BadRequestException({ code: 'INVALID_INQUIRY', message: 'Linked inquiry does not belong to you' });
+      }
+    }
+
+    const conversation = await this.prisma.$transaction(async (tx) => {
+      const reference = await this.references.next('CONV', tx);
+      const conv = await tx.conversation.create({
+        data: {
+          reference,
+          customerId,
+          topic: dto.topic,
+          subject: dto.subject?.trim() || `${dto.topic.replace(/_/g, ' ')}`,
+          status: ConversationStatus.OPEN,
+          saleId: dto.saleId ?? null,
+          inquiryId: dto.inquiryId ?? null,
+          customerUnreadCount: 0,
+          agentUnreadCount: 1,
+          lastMessageAt: new Date(),
+          lastMessagePreview: dto.message.slice(0, 200).trim(),
+        },
+      });
+
+      const message = await tx.message.create({
+        data: {
+          conversationId: conv.id,
+          senderType: MessageSenderType.CUSTOMER,
+          senderCustomerId: customerId,
+          channel: MessageChannel.PORTAL,
+          body: dto.message.trim(),
+          clientTempId: dto.clientTempId ?? null,
+        },
+      });
+
+      return { ...conv, initialMessage: message };
+    });
+
+    // Publish SSE events
+    this.events.publish({
+      type: 'message.created',
+      conversationId: conversation.id,
+      customerId,
+      data: {
+        conversationId: conversation.id,
+        reference: conversation.reference,
+        message: conversation.initialMessage,
+      },
+      timestamp: new Date().toISOString(),
+    });
+
+    // Notify staff
+    if (this.notifications) {
+      this.notifications.publish({
+        type: UserNotificationType.NEW_CUSTOMER_MESSAGE,
+        title: `New message from ${customer.fullName}`,
+        message: dto.message.slice(0, 300),
+        eventKey: `conversation.created:${conversation.id}`,
+        roles: [UserRole.ADMIN, UserRole.MANAGER, UserRole.SUPPORT_AGENT, UserRole.SALES_AGENT],
+        customerId,
+        relatedType: 'conversation',
+        relatedId: conversation.id,
+      }).catch((err) => this.log.warn(`Notification dispatch error: ${err.message}`));
+    }
+
+    return conversation;
+  }
+
+  async listCustomerConversations(customerId: string) {
+    return this.prisma.conversation.findMany({
+      where: { customerId },
+      orderBy: { lastMessageAt: 'desc' },
+      select: {
+        id: true,
+        reference: true,
+        topic: true,
+        status: true,
+        subject: true,
+        customerUnreadCount: true,
+        lastMessageAt: true,
+        lastMessagePreview: true,
+        createdAt: true,
+        sale: { select: { id: true, reference: true } },
+        inquiry: { select: { id: true, reference: true } },
+        supportCase: { select: { id: true, reference: true } },
+      },
+    });
+  }
+
+  async getCustomerConversation(customerId: string, conversationId: string) {
+    const conv = await this.prisma.conversation.findFirst({
+      where: { id: conversationId, customerId },
+      include: {
+        sale: { select: { id: true, reference: true, ticketStatus: true } },
+        inquiry: { select: { id: true, reference: true, status: true } },
+        supportCase: { select: { id: true, reference: true, status: true } },
+        messages: {
+          orderBy: { createdAt: 'asc' },
+          select: {
+            id: true,
+            senderType: true,
+            channel: true,
+            body: true,
+            telegramDeliveryStatus: true,
+            readAt: true,
+            createdAt: true,
+            clientTempId: true,
+            user: { select: { id: true, name: true, role: true } },
+          },
+        },
+      },
+    });
+
+    if (!conv) {
+      throw new NotFoundException({ code: 'NOT_FOUND', message: 'Conversation not found' });
+    }
+
+    // Reset customer unread count and mark agent messages read
+    if (conv.customerUnreadCount > 0) {
+      await this.prisma.$transaction([
+        this.prisma.conversation.update({
+          where: { id: conversationId },
+          data: { customerUnreadCount: 0 },
+        }),
+        this.prisma.message.updateMany({
+          where: {
+            conversationId,
+            senderType: { not: MessageSenderType.CUSTOMER },
+            readAt: null,
+          },
+          data: { readAt: new Date() },
+        }),
+      ]);
+
+      this.events.publish({
+        type: 'message.read',
+        conversationId,
+        customerId,
+        data: { readBy: 'customer' },
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    return conv;
+  }
+
+  async sendCustomerMessage(
+    customerId: string,
+    conversationId: string,
+    dto: SendMessageDto,
+    channel: MessageChannel = MessageChannel.PORTAL,
+  ) {
+    const conv = await this.prisma.conversation.findFirst({
+      where: { id: conversationId, customerId },
+      include: {
+        customer: { select: { id: true, fullName: true } },
+      },
+    });
+    if (!conv) {
+      throw new NotFoundException({ code: 'NOT_FOUND', message: 'Conversation not found' });
+    }
+
+    // Deduplication check
+    if (dto.clientTempId) {
+      const existing = await this.prisma.message.findFirst({
+        where: { conversationId, clientTempId: dto.clientTempId },
+      });
+      if (existing) return existing;
+    }
+
+    const message = await this.prisma.$transaction(async (tx) => {
+      const msg = await tx.message.create({
+        data: {
+          conversationId,
+          senderType: MessageSenderType.CUSTOMER,
+          senderCustomerId: customerId,
+          channel,
+          body: dto.body.trim(),
+          clientTempId: dto.clientTempId ?? null,
+        },
+      });
+
+      await tx.conversation.update({
+        where: { id: conversationId },
+        data: {
+          status: conv.status === ConversationStatus.RESOLVED || conv.status === ConversationStatus.CLOSED
+            ? ConversationStatus.OPEN
+            : conv.status,
+          agentUnreadCount: { increment: 1 },
+          lastMessageAt: new Date(),
+          lastMessagePreview: dto.body.slice(0, 200).trim(),
+        },
+      });
+
+      return msg;
+    });
+
+    this.events.publish({
+      type: 'message.created',
+      conversationId,
+      customerId,
+      data: {
+        conversationId,
+        message,
+        customerName: conv.customer.fullName,
+      },
+      timestamp: new Date().toISOString(),
+    });
+
+    if (this.notifications) {
+      const targetRoles = [UserRole.ADMIN, UserRole.MANAGER, UserRole.SUPPORT_AGENT];
+      this.notifications.publish({
+        type: UserNotificationType.NEW_CUSTOMER_MESSAGE,
+        title: `Message on ${conv.reference}`,
+        message: dto.body.slice(0, 300),
+        eventKey: `message.created:${message.id}`,
+        userIds: conv.assignedTo ? [conv.assignedTo] : undefined,
+        roles: conv.assignedTo ? undefined : targetRoles,
+        customerId,
+        relatedType: 'conversation',
+        relatedId: conv.id,
+      }).catch((err) => this.log.warn(`Notification error: ${err.message}`));
+    }
+
+    return message;
+  }
+
+  // ───────────────────────── STAFF / AGENT METHODS ─────────────────────────
+
+  async listAgentConversations(actor: StaffActor, query: ConversationListQueryDto) {
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 20;
+    const skip = (page - 1) * limit;
+
+    const where: Prisma.ConversationWhereInput = {};
+
+    if (query.status) {
+      where.status = query.status;
+    }
+
+    if (query.topic) {
+      where.topic = query.topic;
+    }
+
+    if (query.assignedTo) {
+      if (query.assignedTo === 'me') {
+        where.assignedTo = actor.id;
+      } else if (query.assignedTo === 'unassigned') {
+        where.assignedTo = null;
+      } else {
+        where.assignedTo = query.assignedTo;
+      }
+    }
+
+    if (query.customerId) {
+      where.customerId = query.customerId;
+    }
+
+    if (query.search) {
+      const s = query.search.trim();
+      where.OR = [
+        { reference: { contains: s, mode: 'insensitive' } },
+        { subject: { contains: s, mode: 'insensitive' } },
+        { lastMessagePreview: { contains: s, mode: 'insensitive' } },
+        { customer: { fullName: { contains: s, mode: 'insensitive' } } },
+        { customer: { phone: { contains: s, mode: 'insensitive' } } },
+        { customer: { email: { contains: s, mode: 'insensitive' } } },
+      ];
+    }
+
+    const [items, total] = await Promise.all([
+      this.prisma.conversation.findMany({
+        where,
+        orderBy: { lastMessageAt: 'desc' },
+        skip,
+        take: limit,
+        select: {
+          id: true,
+          reference: true,
+          topic: true,
+          status: true,
+          subject: true,
+          assignedTo: true,
+          agentUnreadCount: true,
+          customerUnreadCount: true,
+          lastMessageAt: true,
+          lastMessagePreview: true,
+          createdAt: true,
+          customer: {
+            select: {
+              id: true,
+              fullName: true,
+              phone: true,
+              email: true,
+              telegramChats: {
+                where: { isVerified: true, isActive: true },
+                select: { id: true, username: true, firstName: true },
+                take: 1,
+              },
+            },
+          },
+          assignee: { select: { id: true, name: true, role: true } },
+          sale: { select: { id: true, reference: true, ticketStatus: true } },
+          inquiry: { select: { id: true, reference: true, status: true } },
+          supportCase: { select: { id: true, reference: true, status: true } },
+        },
+      }),
+      this.prisma.conversation.count({ where }),
+    ]);
+
+    return {
+      items,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+    };
+  }
+
+  async getAgentConversation(actor: StaffActor, conversationId: string) {
+    const conv = await this.prisma.conversation.findUnique({
+      where: { id: conversationId },
+      include: {
+        customer: {
+          select: {
+            id: true,
+            fullName: true,
+            phone: true,
+            email: true,
+            nationality: true,
+            registeredAt: true,
+            telegramChats: {
+              where: { isVerified: true, isActive: true },
+              select: { id: true, username: true, firstName: true, lastName: true, linkedAt: true },
+              take: 1,
+            },
+          },
+        },
+        assignee: { select: { id: true, name: true, role: true } },
+        sale: {
+          select: {
+            id: true,
+            reference: true,
+            pnr: true,
+            ticketStatus: true,
+            amountDue: true,
+            currency: true,
+            saleDate: true,
+            segments: {
+              select: { airline: true, flightNo: true, origin: true, destination: true, departAt: true },
+            },
+          },
+        },
+        inquiry: { select: { id: true, reference: true, status: true, origin: true, destination: true, travelDate: true } },
+        supportCase: { select: { id: true, reference: true, status: true, subject: true, priority: true } },
+        assignments: {
+          orderBy: { createdAt: 'desc' },
+          take: 10,
+        },
+        messages: {
+          orderBy: { createdAt: 'asc' },
+          select: {
+            id: true,
+            senderType: true,
+            channel: true,
+            body: true,
+            telegramMessageId: true,
+            telegramDeliveryStatus: true,
+            readAt: true,
+            clientTempId: true,
+            createdAt: true,
+            user: { select: { id: true, name: true, role: true } },
+            customer: { select: { id: true, fullName: true } },
+          },
+        },
+      },
+    });
+
+    if (!conv) {
+      throw new NotFoundException({ code: 'NOT_FOUND', message: 'Conversation not found' });
+    }
+
+    // Reset agent unread count and mark customer messages read
+    if (conv.agentUnreadCount > 0) {
+      await this.prisma.$transaction([
+        this.prisma.conversation.update({
+          where: { id: conversationId },
+          data: { agentUnreadCount: 0 },
+        }),
+        this.prisma.message.updateMany({
+          where: {
+            conversationId,
+            senderType: MessageSenderType.CUSTOMER,
+            readAt: null,
+          },
+          data: { readAt: new Date() },
+        }),
+      ]);
+
+      this.events.publish({
+        type: 'message.read',
+        conversationId,
+        customerId: conv.customerId,
+        data: { readBy: 'agent', agentId: actor.id },
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    return conv;
+  }
+
+  async sendAgentReply(actor: StaffActor, conversationId: string, dto: SendMessageDto) {
+    const conv = await this.prisma.conversation.findUnique({
+      where: { id: conversationId },
+      include: {
+        customer: {
+          include: {
+            telegramChats: {
+              where: { isVerified: true, isActive: true, status: 'active', chatId: { not: null } },
+              take: 1,
+            },
+          },
+        },
+      },
+    });
+
+    if (!conv) {
+      throw new NotFoundException({ code: 'NOT_FOUND', message: 'Conversation not found' });
+    }
+
+    // Deduplication check
+    if (dto.clientTempId) {
+      const existing = await this.prisma.message.findFirst({
+        where: { conversationId, clientTempId: dto.clientTempId },
+        include: { user: { select: { id: true, name: true, role: true } } },
+      });
+      if (existing) return existing;
+    }
+
+    const linkedChat = conv.customer.telegramChats[0];
+    const willSendTelegram = Boolean(linkedChat?.chatId);
+
+    const message = await this.prisma.$transaction(async (tx) => {
+      const msg = await tx.message.create({
+        data: {
+          conversationId,
+          senderType: MessageSenderType.AGENT,
+          senderUserId: actor.id,
+          channel: MessageChannel.PORTAL,
+          body: dto.body.trim(),
+          clientTempId: dto.clientTempId ?? null,
+          telegramDeliveryStatus: willSendTelegram
+            ? TelegramDeliveryStatus.QUEUED
+            : TelegramDeliveryStatus.NOT_APPLICABLE,
+        },
+        include: {
+          user: { select: { id: true, name: true, role: true } },
+        },
+      });
+
+      await tx.conversation.update({
+        where: { id: conversationId },
+        data: {
+          status: conv.status === ConversationStatus.OPEN ? ConversationStatus.PENDING : conv.status,
+          customerUnreadCount: { increment: 1 },
+          lastMessageAt: new Date(),
+          lastMessagePreview: dto.body.slice(0, 200).trim(),
+        },
+      });
+
+      return msg;
+    });
+
+    // Cross-post to Telegram directly if bot is available and customer has linked Telegram
+    if (willSendTelegram && linkedChat?.chatId) {
+      this.crossPostToTelegram(message.id, linkedChat.chatId, dto.body.trim())
+        .catch((err) => this.log.warn(`Telegram reply send error: ${err.message}`));
+    }
+
+    // Publish SSE events
+    this.events.publish({
+      type: 'message.created',
+      conversationId,
+      customerId: conv.customerId,
+      data: {
+        conversationId,
+        message,
+      },
+      timestamp: new Date().toISOString(),
+    });
+
+    return message;
+  }
+
+  private async crossPostToTelegram(messageId: string, chatId: bigint, body: string) {
+    try {
+      if (this.telegram?.api) {
+        const sent = await this.telegram.api.sendMessage(chatId.toString(), body);
+        await this.prisma.message.update({
+          where: { id: messageId },
+          data: {
+            telegramDeliveryStatus: TelegramDeliveryStatus.SENT,
+            telegramMessageId: BigInt(sent.message_id),
+          },
+        });
+      } else {
+        await this.prisma.message.update({
+          where: { id: messageId },
+          data: { telegramDeliveryStatus: TelegramDeliveryStatus.FAILED },
+        });
+      }
+    } catch (e: any) {
+      this.log.error(`Failed to send telegram message for ${messageId}: ${e.message}`);
+      await this.prisma.message.update({
+        where: { id: messageId },
+        data: { telegramDeliveryStatus: TelegramDeliveryStatus.FAILED },
+      });
+    }
+  }
+
+  async assignConversation(actor: StaffActor, conversationId: string, dto: AssignConversationDto) {
+    const conv = await this.prisma.conversation.findUnique({ where: { id: conversationId } });
+    if (!conv) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Conversation not found' });
+
+    let assigneeName: string | null = null;
+    if (dto.assignedTo) {
+      const user = await this.prisma.user.findUnique({
+        where: { id: dto.assignedTo },
+        select: { id: true, name: true, isActive: true },
+      });
+      if (!user || !user.isActive) {
+        throw new BadRequestException({ code: 'INVALID_ASSIGNEE', message: 'Selected assignee is not valid or active' });
+      }
+      assigneeName = user.name;
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const c = await tx.conversation.update({
+        where: { id: conversationId },
+        data: { assignedTo: dto.assignedTo },
+        include: { assignee: { select: { id: true, name: true, role: true } } },
+      });
+
+      await tx.conversationAssignment.create({
+        data: {
+          conversationId,
+          assignedBy: actor.id,
+          assignedTo: dto.assignedTo,
+          note: dto.note?.trim() ?? null,
+        },
+      });
+
+      return c;
+    });
+
+    if (dto.assignedTo && dto.assignedTo !== actor.id && this.notifications) {
+      this.notifications.publish({
+        type: UserNotificationType.CONVERSATION_ASSIGNED,
+        title: `Conversation assigned to you: ${conv.reference}`,
+        message: dto.note ? `Note: ${dto.note}` : `You have been assigned conversation ${conv.reference}.`,
+        eventKey: `conversation.assigned:${conv.id}:${Date.now()}`,
+        userIds: [dto.assignedTo],
+        customerId: conv.customerId,
+        relatedType: 'conversation',
+        relatedId: conv.id,
+      }).catch((err) => this.log.warn(`Notification error: ${err.message}`));
+    }
+
+    this.events.publish({
+      type: 'conversation.updated',
+      conversationId,
+      customerId: conv.customerId,
+      data: { assignedTo: dto.assignedTo, assigneeName },
+      timestamp: new Date().toISOString(),
+    });
+
+    return updated;
+  }
+
+  async changeStatus(actor: StaffActor, conversationId: string, status: ConversationStatus) {
+    const conv = await this.prisma.conversation.findUnique({ where: { id: conversationId } });
+    if (!conv) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Conversation not found' });
+
+    const updated = await this.prisma.conversation.update({
+      where: { id: conversationId },
+      data: { status },
+      include: {
+        assignee: { select: { id: true, name: true, role: true } },
+      },
+    });
+
+    this.events.publish({
+      type: 'conversation.updated',
+      conversationId,
+      customerId: conv.customerId,
+      data: { status },
+      timestamp: new Date().toISOString(),
+    });
+
+    return updated;
+  }
+
+  async linkSupportCase(actor: StaffActor, conversationId: string, supportCaseId: string) {
+    const [conv, sc] = await Promise.all([
+      this.prisma.conversation.findUnique({ where: { id: conversationId } }),
+      this.prisma.supportCase.findUnique({ where: { id: supportCaseId }, select: { id: true, reference: true } }),
+    ]);
+
+    if (!conv) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Conversation not found' });
+    if (!sc) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Support case not found' });
+
+    const updated = await this.prisma.conversation.update({
+      where: { id: conversationId },
+      data: { supportCaseId },
+      include: { supportCase: { select: { id: true, reference: true, status: true } } },
+    });
+
+    this.events.publish({
+      type: 'conversation.updated',
+      conversationId,
+      customerId: conv.customerId,
+      data: { supportCaseId, supportCaseReference: sc.reference },
+      timestamp: new Date().toISOString(),
+    });
+
+    return updated;
+  }
+
+  async getInboxStats(actor: StaffActor) {
+    const [openCount, pendingCount, assignedToMe, unreadTotal] = await Promise.all([
+      this.prisma.conversation.count({ where: { status: ConversationStatus.OPEN } }),
+      this.prisma.conversation.count({ where: { status: ConversationStatus.PENDING } }),
+      this.prisma.conversation.count({
+        where: {
+          assignedTo: actor.id,
+          status: { in: [ConversationStatus.OPEN, ConversationStatus.PENDING] },
+        },
+      }),
+      this.prisma.conversation.aggregate({
+        _sum: { agentUnreadCount: true },
+      }),
+    ]);
+
+    return {
+      openCount,
+      pendingCount,
+      assignedToMe,
+      unreadTotal: unreadTotal._sum.agentUnreadCount ?? 0,
+    };
+  }
+
+  // ───────────────────────── TELEGRAM INBOUND PIPELINE ─────────────────────────
+
+  async handleInboundTelegram(customerId: string, text: string, telegramMessageId?: number | bigint) {
+    // Find active conversation for this customer
+    let conv = await this.prisma.conversation.findFirst({
+      where: {
+        customerId,
+        status: { in: [ConversationStatus.OPEN, ConversationStatus.PENDING] },
+      },
+      orderBy: { lastMessageAt: 'desc' },
+    });
+
+    let isNew = false;
+    if (!conv) {
+      isNew = true;
+      const reference = await this.references.next('CONV');
+      conv = await this.prisma.conversation.create({
+        data: {
+          reference,
+          customerId,
+          topic: ConversationTopic.GENERAL_INQUIRY,
+          subject: 'Telegram Inquiry',
+          status: ConversationStatus.OPEN,
+          customerUnreadCount: 0,
+          agentUnreadCount: 1,
+          lastMessageAt: new Date(),
+          lastMessagePreview: text.slice(0, 200).trim(),
+        },
+      });
+    }
+
+    const message = await this.prisma.$transaction(async (tx) => {
+      const msg = await tx.message.create({
+        data: {
+          conversationId: conv!.id,
+          senderType: MessageSenderType.CUSTOMER,
+          senderCustomerId: customerId,
+          channel: MessageChannel.TELEGRAM,
+          body: text.slice(0, 4000).trim(),
+          telegramMessageId: telegramMessageId ? BigInt(telegramMessageId) : null,
+          telegramDeliveryStatus: TelegramDeliveryStatus.NOT_APPLICABLE,
+        },
+      });
+
+      await tx.conversation.update({
+        where: { id: conv!.id },
+        data: {
+          status: ConversationStatus.OPEN,
+          agentUnreadCount: { increment: 1 },
+          lastMessageAt: new Date(),
+          lastMessagePreview: text.slice(0, 200).trim(),
+        },
+      });
+
+      return msg;
+    });
+
+    // Emit real-time event to agent & customer streams
+    this.events.publish({
+      type: 'message.created',
+      conversationId: conv.id,
+      customerId,
+      data: {
+        conversationId: conv.id,
+        reference: conv.reference,
+        message,
+        isNewConversation: isNew,
+      },
+      timestamp: new Date().toISOString(),
+    });
+
+    // Notify staff
+    if (this.notifications) {
+      const cust = await this.prisma.customer.findUnique({
+        where: { id: customerId },
+        select: { fullName: true },
+      });
+      this.notifications.publish({
+        type: UserNotificationType.NEW_CUSTOMER_MESSAGE,
+        title: `Telegram message from ${cust?.fullName ?? 'Customer'}`,
+        message: text.slice(0, 300),
+        eventKey: `tg.message:${message.id}`,
+        roles: [UserRole.ADMIN, UserRole.MANAGER, UserRole.SUPPORT_AGENT],
+        customerId,
+        relatedType: 'conversation',
+        relatedId: conv.id,
+      }).catch((err) => this.log.warn(`Notification error: ${err.message}`));
+    }
+
+    return { conversation: conv, message, isNew };
+  }
+}

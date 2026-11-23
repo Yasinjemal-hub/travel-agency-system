@@ -52,6 +52,8 @@ model User {
   inquiryNotes            InquiryNote[]            @relation("InquiryNoteAuthor")
   notificationPreferences NotificationPreference[]
   telegramLink            StaffTelegramLink?
+  assignedConversations   Conversation[]           @relation("ConversationAssignee")
+  sentMessages            Message[]
 
   @@map("users")
 }
@@ -115,6 +117,8 @@ model Customer {
   userNotifications UserNotification[]
   refreshTokens     CustomerRefreshToken[]
   registrationTokens TelegramRegistrationToken[]
+  conversations     Conversation[]
+  sentMessages      Message[]
 
   // phone uniqueness is the @unique field above (customers_phone_key).
   @@index([createdAt], map: "idx_customers_created_at")
@@ -251,6 +255,7 @@ model Inquiry {
   options       InquiryOption[]
   internalNotes InquiryNote[]
   sale          Sale?
+  conversations Conversation[]
 
   @@index([status, assignedTo])
   @@index([assignedTo, status], map: "idx_inquiries_assigned_status")
@@ -354,6 +359,7 @@ model Sale {
   attachments      Attachment[]
   supportCases     SupportCase[]
   paymentReminders PaymentReminder[]
+  conversations    Conversation[]
 
   @@index([customerId], map: "idx_sales_customer_id")
   @@index([salesAgentId, createdAt], map: "idx_sales_agent_created")
@@ -539,7 +545,8 @@ model SupportCase {
   assignee  User?           @relation("AssignedSupport", fields: [assignedTo], references: [id])
   escalatee User?           @relation("EscalatedTo", fields: [escalatedTo], references: [id])
   sale      Sale?           @relation(fields: [saleId], references: [id], onDelete: SetNull)
-  comments  CaseComment[]
+  comments      CaseComment[]
+  conversations Conversation[]
 
   @@index([customerId, createdAt], map: "idx_support_cases_customer_created")
   @@index([assignedTo, status], map: "idx_support_cases_assigned_status")
@@ -669,6 +676,8 @@ enum UserNotificationType {
   SUPPORT_CASE_RESOLVED
   PAYMENT_OVERDUE
   CUSTOMER_MESSAGE_FAILED
+  NEW_CUSTOMER_MESSAGE
+  CONVERSATION_ASSIGNED
 }
 
 enum NotificationChannel {
@@ -940,4 +949,112 @@ model TelegramRegistrationToken {
 
   @@index([telegramUserId, createdAt], map: "idx_tg_reg_tokens_user_created")
   @@map("telegram_registration_tokens")
+}
+
+// ─── COM: Customer-Agent Conversations ───
+
+enum ConversationTopic {
+  GENERAL_INQUIRY
+  BOOKING
+  PAYMENT
+  VISA
+  FLIGHT
+  HOTEL
+  SUPPORT
+}
+
+enum ConversationStatus {
+  OPEN
+  PENDING
+  RESOLVED
+  CLOSED
+}
+
+enum MessageSenderType {
+  CUSTOMER
+  AGENT
+  SYSTEM
+}
+
+enum MessageChannel {
+  PORTAL
+  TELEGRAM
+  SYSTEM
+}
+
+enum TelegramDeliveryStatus {
+  NOT_APPLICABLE
+  QUEUED
+  SENT
+  FAILED
+}
+
+model Conversation {
+  id                  String             @id @default(uuid()) @db.Uuid
+  reference           String             @unique @db.VarChar(20) // CONV-YYYY-nnnnn
+  customerId          String             @map("customer_id") @db.Uuid
+  topic               ConversationTopic  @default(GENERAL_INQUIRY)
+  status              ConversationStatus @default(OPEN)
+  subject             String?            @db.VarChar(255)
+  assignedTo          String?            @map("assigned_to") @db.Uuid
+  saleId              String?            @map("sale_id") @db.Uuid
+  inquiryId           String?            @map("inquiry_id") @db.Uuid
+  supportCaseId       String?            @map("support_case_id") @db.Uuid
+  customerUnreadCount Int                @default(0) @map("customer_unread_count")
+  agentUnreadCount    Int                @default(0) @map("agent_unread_count")
+  lastMessageAt       DateTime           @default(now()) @map("last_message_at") @db.Timestamptz
+  lastMessagePreview  String?            @map("last_message_preview") @db.VarChar(255)
+  createdAt           DateTime           @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt           DateTime           @updatedAt @map("updated_at") @db.Timestamptz
+
+  customer            Customer           @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  assignee            User?              @relation("ConversationAssignee", fields: [assignedTo], references: [id], onDelete: SetNull)
+  sale                Sale?              @relation(fields: [saleId], references: [id], onDelete: SetNull)
+  inquiry             Inquiry?           @relation(fields: [inquiryId], references: [id], onDelete: SetNull)
+  supportCase         SupportCase?       @relation(fields: [supportCaseId], references: [id], onDelete: SetNull)
+
+  messages            Message[]
+  assignments         ConversationAssignment[]
+
+  @@index([customerId, lastMessageAt(sort: Desc)], map: "idx_conversations_customer_last_message")
+  @@index([assignedTo, status], map: "idx_conversations_assigned_status")
+  @@index([status, lastMessageAt(sort: Desc)], map: "idx_conversations_status_last_message")
+  @@map("conversations")
+}
+
+model Message {
+  id                     String                 @id @default(uuid()) @db.Uuid
+  conversationId         String                 @map("conversation_id") @db.Uuid
+  senderType             MessageSenderType      @map("sender_type")
+  senderCustomerId       String?                @map("sender_customer_id") @db.Uuid
+  senderUserId           String?                @map("sender_user_id") @db.Uuid
+  channel                MessageChannel         @default(PORTAL)
+  body                   String                 @db.Text
+  telegramMessageId      BigInt?                @map("telegram_message_id")
+  telegramDeliveryStatus TelegramDeliveryStatus @default(NOT_APPLICABLE) @map("telegram_delivery_status")
+  clientTempId           String?                @map("client_temp_id") @db.VarChar(100)
+  readAt                 DateTime?              @map("read_at") @db.Timestamptz
+  createdAt              DateTime               @default(now()) @map("created_at") @db.Timestamptz
+
+  conversation           Conversation           @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  customer               Customer?              @relation(fields: [senderCustomerId], references: [id], onDelete: SetNull)
+  user                   User?                  @relation(fields: [senderUserId], references: [id], onDelete: SetNull)
+
+  @@index([conversationId, createdAt(sort: Asc)], map: "idx_messages_conversation_created")
+  @@index([clientTempId], map: "idx_messages_client_temp_id")
+  @@map("messages")
+}
+
+model ConversationAssignment {
+  id             String       @id @default(uuid()) @db.Uuid
+  conversationId String       @map("conversation_id") @db.Uuid
+  assignedBy     String?      @map("assigned_by") @db.Uuid
+  assignedTo     String?      @map("assigned_to") @db.Uuid
+  note           String?      @db.VarChar(255)
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz
+
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt], map: "idx_conv_assignments_conv_created")
+  @@map("conversation_assignments")
 }
