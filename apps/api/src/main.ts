@@ -8,6 +8,11 @@ import { assertSecureConfig, parseTrustProxy } from './common/config/secure-conf
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { portIsFree, startMemoryWatch } from './common/runtime/process-guard';
 
+// Allow JSON.stringify on BigInt (Prisma returns BigInt for chat_id, telegram_user_id, etc.)
+(BigInt.prototype as any).toJSON = function () {
+  return this.toString();
+};
+
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   const config = app.get(ConfigService);

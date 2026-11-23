@@ -1,6 +1,6 @@
 import { NotificationType } from '@prisma/client';
 import type { EmailTemplateKey } from '../integrations/email/email-templates';
-import { departureReminderKey, reminderKey } from './customer-messages.rules';
+import { departureReminderKey, reminderKey, upcomingReminderKey } from './customer-messages.rules';
 import {
   CustomerCreatedPayload,
   DepartureReminderPayload,
@@ -60,6 +60,10 @@ export function customerEmailsFor(event: StoredEvent): CustomerEmailDraft[] {
     case EVENT.PAYMENT_CONFIRMED: {
       const p = event.payload as PaymentPayload;
       return [{ customerId: p.customerId, type: NotificationType.THANK_YOU, template: 'payment_confirmation', data: { paymentReference: p.paymentReference, saleReference: p.saleReference, amount: p.amount, currency: p.currency }, idempotencyKey: key(`customer:${event.dedupeKey}`), relatedType: 'payments', relatedId: p.paymentId, createdBy: event.actorId }];
+    }
+    case EVENT.PAYMENT_REMINDER_UPCOMING: {
+      const p = event.payload as PaymentOverduePayload;
+      return [{ customerId: p.customerId, type: NotificationType.PAYMENT_REMINDER, template: 'payment_reminder', data: { saleReference: p.saleReference, outstanding: p.outstanding, currency: p.currency, dueDate: p.dueDate, isUpcoming: true }, idempotencyKey: key(upcomingReminderKey(p.saleId, p.dueDate)), relatedType: 'sales', relatedId: p.saleId, createdBy: null }];
     }
     case EVENT.PAYMENT_OVERDUE: {
       const p = event.payload as PaymentOverduePayload;

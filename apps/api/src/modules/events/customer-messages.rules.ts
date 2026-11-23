@@ -26,6 +26,7 @@ const fmt = (amount: string, currency: string) => `${amount} ${currency}`;
 
 /** The notification key of reminder #n for a sale; the scheduler, the history and the delivery guard all derive it here. */
 export const reminderKey = (saleId: string, sequence: number) => `payment-reminder:${saleId}:${sequence}`;
+export const upcomingReminderKey = (saleId: string, dueDate: string) => `upcoming-payment:${saleId}:${dueDate}`;
 
 /** The notification key of a pre-departure reminder; derived from the departure time so a changed flight gets a new one. */
 export const departureReminderKey = (saleId: string, hoursBefore: number, departAtMs: number) =>
@@ -44,6 +45,22 @@ export function customerMessagesFor(event: StoredEvent): CustomerMessageDraft[] 
           relatedType: 'payments',
           relatedId: p.paymentId,
           createdBy: event.actorId,
+        },
+      ];
+    }
+    case EVENT.PAYMENT_REMINDER_UPCOMING: {
+      const p = event.payload as PaymentOverduePayload;
+      return [
+        {
+          customerId: p.customerId,
+          type: NotificationType.PAYMENT_REMINDER,
+          body:
+            `Upcoming payment reminder: a balance of ${fmt(p.outstanding, p.currency)} for booking ${p.saleReference} ` +
+            `is due on ${p.dueDate}. Please arrange your payment before the due date.\n\n${AGENCY_SIGNATURE}`,
+          idempotencyKey: upcomingReminderKey(p.saleId, p.dueDate),
+          relatedType: 'sales',
+          relatedId: p.saleId,
+          createdBy: null,
         },
       ];
     }

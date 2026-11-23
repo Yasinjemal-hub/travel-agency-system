@@ -11,8 +11,10 @@ export const EVENT = {
   INQUIRY_ASSIGNED: 'inquiry.assigned',
   INQUIRY_FOLLOW_UP_SCHEDULED: 'inquiry.follow_up_scheduled',
   INQUIRY_FOLLOW_UP_DUE: 'inquiry.follow_up_due',
+  INQUIRY_OVERDUE: 'inquiry.overdue',
   /** 24 h after submission the inquiry is still unanswered and not converted: the customer gets one follow-up e-mail. */
   INQUIRY_CUSTOMER_FOLLOW_UP: 'inquiry.customer_follow_up',
+  PAYMENT_REMINDER_UPCOMING: 'payment.reminder_upcoming',
   PAYMENT_OVERDUE: 'payment.overdue',
   SALE_DEPARTURE_REMINDER: 'sale.departure_reminder',
   CUSTOMER_MESSAGE_FAILED: 'customer_message.failed',

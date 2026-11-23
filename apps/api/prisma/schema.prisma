@@ -776,7 +776,7 @@ model AuditLog {
 // One counter row per (prefix, year); the SQL function next_reference(prefix) increments it
 // atomically (see migration 20261119090000_database_foundation). Never compute references in app code.
 model ReferenceCounter {
-  prefix    String @db.VarChar(3)
+  prefix    String @db.VarChar(10)
   year      Int
   lastValue Int    @default(0) @map("last_value")
 

@@ -14,7 +14,7 @@ import { PortalConversationsController } from './portal-conversations.controller
     PrismaModule,
     NotificationsModule,
     forwardRef(() => TelegramModule),
-    CustomerPortalModule,
+    forwardRef(() => CustomerPortalModule),
   ],
   controllers: [ConversationsController, PortalConversationsController],
   providers: [ConversationsService, ConversationEventsService, ReferenceService],

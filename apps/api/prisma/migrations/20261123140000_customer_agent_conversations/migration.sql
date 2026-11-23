@@ -1,6 +1,8 @@
 -- Customer-Agent Communication System (Unified Conversation Inbox)
 
--- 1. Extend next_reference() to support CONV (CONV-YYYY-nnnnn)
+-- 1. Extend prefix column and next_reference() to support CONV (CONV-YYYY-nnnnn)
+ALTER TABLE "reference_counters" ALTER COLUMN "prefix" TYPE VARCHAR(10);
+
 CREATE OR REPLACE FUNCTION next_reference(p_prefix TEXT, p_year INTEGER DEFAULT NULL) RETURNS TEXT
 LANGUAGE plpgsql AS $$
 DECLARE

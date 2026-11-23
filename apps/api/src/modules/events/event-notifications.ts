@@ -96,6 +96,40 @@ const RULES: Record<string, Rule> = {
     ];
   },
 
+  [EVENT.INQUIRY_OVERDUE]: (e: StoredEvent<'inquiry.overdue'>) => {
+    const p: InquiryPayload = e.payload;
+    return [
+      {
+        type: UserNotificationType.INQUIRY_FOLLOW_UP,
+        title: `Inquiry overdue: ${p.reference}`,
+        message: `${p.reference} (${p.origin} to ${p.destination}) has passed its response deadline or follow-up time.`,
+        eventKey: e.dedupeKey,
+        userIds: ids(p.assignedTo),
+        roles: [UserRole.MANAGER],
+        customerId: p.customerId,
+        relatedType: 'inquiries',
+        relatedId: p.inquiryId,
+      },
+    ];
+  },
+
+  [EVENT.PAYMENT_REMINDER_UPCOMING]: (e: StoredEvent<'payment.reminder_upcoming'>) => {
+    const p: PaymentOverduePayload = e.payload;
+    return [
+      {
+        type: UserNotificationType.PAYMENT_OVERDUE,
+        title: `Upcoming payment due: ${p.saleReference}`,
+        message: `${p.saleReference}: ${p.outstanding} ${p.currency} is due on ${p.dueDate}.`,
+        eventKey: e.dedupeKey,
+        userIds: ids(p.salesAgentId),
+        roles: [UserRole.FINANCE_OFFICER],
+        customerId: p.customerId,
+        relatedType: 'sales',
+        relatedId: p.saleId,
+      },
+    ];
+  },
+
   [EVENT.PAYMENT_OVERDUE]: (e: StoredEvent<'payment.overdue'>) => {
     const p: PaymentOverduePayload = e.payload;
     return [
