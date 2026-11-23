@@ -116,6 +116,9 @@ const RULES: Record<string, Rule> = {
   // Customer-only message (TG-06): staff do not need an inbox entry for every automatic reminder.
   [EVENT.SALE_DEPARTURE_REMINDER]: () => [],
 
+  // Customer-only: the owner already sees the inquiry as overdue in the list (INQ-08); a failed send is reported via CUSTOMER_MESSAGE_FAILED.
+  [EVENT.INQUIRY_CUSTOMER_FOLLOW_UP]: () => [],
+
   [EVENT.CUSTOMER_MESSAGE_FAILED]: (e: StoredEvent<'customer_message.failed'>) => {
     const p: CustomerMessageFailedPayload = e.payload;
     return [

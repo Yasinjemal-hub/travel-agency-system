@@ -4,7 +4,7 @@ import { TelegramWebhookGuard } from './telegram-webhook.controller';
 const TOKEN43 = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNO12'; // 43 chars: a customer token
 const STAFF_TOKEN = `staff_${TOKEN43}`;
 
-function setup(over: { chat?: any; verify?: jest.Mock; staffVerify?: jest.Mock } = {}) {
+function setup(over: { chat?: any; verify?: jest.Mock; staffVerify?: jest.Mock; onStart?: jest.Mock } = {}) {
   const sent: Array<[string, string]> = [];
   const prisma: any = {
     telegramChat: { findUnique: jest.fn().mockResolvedValue(over.chat ?? null), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
@@ -13,8 +13,9 @@ function setup(over: { chat?: any; verify?: jest.Mock; staffVerify?: jest.Mock }
   const chats: any = { verify: over.verify ?? jest.fn().mockResolvedValue({}) };
   const staffLinks: any = { verify: over.staffVerify ?? jest.fn().mockResolvedValue({ userId: 'u1' }), forgetChat: jest.fn().mockResolvedValue({ count: 1 }) };
   const telegram: any = { api: { sendMessage: jest.fn(async (chat: string, text: string) => sent.push([chat, text])) } };
-  const handler = new TelegramUpdateHandler(prisma, chats, staffLinks, telegram, {} as any);
-  return { handler, prisma, chats, staffLinks, sent };
+  const registration: any = { onStart: over.onStart ?? jest.fn().mockResolvedValue({ kind: 'link', url: 'https://x.test/register/telegram/T', expiresAt: new Date(Date.now() + 30 * 60_000) }) };
+  const handler = new TelegramUpdateHandler(prisma, chats, staffLinks, telegram, {} as any, registration);
+  return { handler, prisma, chats, staffLinks, sent, registration };
 }
 
 const msg = (text: string | undefined, over: Record<string, any> = {}) => ({
@@ -24,12 +25,27 @@ const msg = (text: string | undefined, over: Record<string, any> = {}) => ({
 
 describe('TelegramUpdateHandler', () => {
   describe('/start', () => {
-    it('without a payload: a greeting, nothing is linked', async () => {
-      const { handler, chats, staffLinks, sent } = setup();
-      await handler.handle(msg('/start'));
-      expect(sent).toEqual([['555', REPLIES.greeting]]);
+    it('without a payload: detects the Telegram identity and sends a personal registration link; nothing is linked', async () => {
+      const { handler, chats, staffLinks, sent, registration } = setup();
+      await handler.handle(msg('/start', { from: { id: 777, is_bot: false, username: 'abebe', first_name: 'Abebe', last_name: 'K', language_code: 'am' } }));
+      expect(registration.onStart).toHaveBeenCalledWith({ telegramUserId: 777n, chatId: 555n, username: 'abebe', firstName: 'Abebe', lastName: 'K', languageCode: 'am' });
+      expect(sent).toHaveLength(1);
+      expect(sent[0][1]).toContain('https://x.test/register/telegram/T');
       expect(chats.verify).not.toHaveBeenCalled();
       expect(staffLinks.verify).not.toHaveBeenCalled();
+    });
+
+    it('without a payload, already registered: welcomes back with the portal link and issues no token', async () => {
+      const { handler, sent } = setup({ onStart: jest.fn().mockResolvedValue({ kind: 'registered', portalUrl: 'https://x.test/portal/login' }) });
+      await handler.handle(msg('/start'));
+      expect(sent[0][1]).toContain('already registered');
+      expect(sent[0][1]).toContain('https://x.test/portal/login');
+    });
+
+    it('without a payload, when registration fails: a polite error, no crash', async () => {
+      const { handler, sent } = setup({ onStart: jest.fn().mockRejectedValue(new Error('db down')) });
+      await handler.handle(msg('/start'));
+      expect(sent).toEqual([['555', REPLIES.error]]);
     });
 
     it('with a customer token: runs the EXISTING customer verification as the bot, with the Telegram identity', async () => {

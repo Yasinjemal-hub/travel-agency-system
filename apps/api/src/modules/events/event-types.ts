@@ -11,6 +11,8 @@ export const EVENT = {
   INQUIRY_ASSIGNED: 'inquiry.assigned',
   INQUIRY_FOLLOW_UP_SCHEDULED: 'inquiry.follow_up_scheduled',
   INQUIRY_FOLLOW_UP_DUE: 'inquiry.follow_up_due',
+  /** 24 h after submission the inquiry is still unanswered and not converted: the customer gets one follow-up e-mail. */
+  INQUIRY_CUSTOMER_FOLLOW_UP: 'inquiry.customer_follow_up',
   PAYMENT_OVERDUE: 'payment.overdue',
   SALE_DEPARTURE_REMINDER: 'sale.departure_reminder',
   CUSTOMER_MESSAGE_FAILED: 'customer_message.failed',
@@ -115,6 +117,7 @@ export interface EventPayloads {
   'inquiry.assigned': InquiryPayload;
   'inquiry.follow_up_scheduled': InquiryPayload;
   'inquiry.follow_up_due': InquiryPayload;
+  'inquiry.customer_follow_up': InquiryPayload;
   'payment.overdue': PaymentOverduePayload;
   'sale.departure_reminder': DepartureReminderPayload;
   'customer_message.failed': CustomerMessageFailedPayload;

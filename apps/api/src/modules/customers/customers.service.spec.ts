@@ -140,7 +140,7 @@ describe('CustomersService (CUS-01, CUS-02, CUS-06)', () => {
   describe('findAll', () => {
     it('paginates, filters and returns total', async () => {
       prisma.$queryRaw = jest.fn().mockResolvedValueOnce([{ id: 'a' }]).mockResolvedValueOnce([{ total: 51 }]);
-      prisma.customer.findMany.mockResolvedValue([{ id: 'a', telegramChats: [] }]);
+      prisma.customer.findMany.mockResolvedValue([{ id: 'a', telegramChats: [], _count: { inquiries: 0, sales: 0, supportCases: 0 } }]);
 
       const res = await service.findAll({ page: 3, pageSize: 10, q: 'abe', hasTelegram: 'false' } as any);
 

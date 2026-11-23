@@ -112,7 +112,8 @@ export class CustomersService {
    * was explicitly allowed to reveal it. Everything that returns a customer goes through here.
    */
   private present<T extends { id: string; passportNoEnc?: string | null; passportHash?: string | null; telegramChats?: Array<{ chatId: bigint | null }> }>(c: T, reveal = false) {
-    const { passportNoEnc, passportHash: _hash, ...rest } = c;
+    // passwordHash / login-security columns belong to the customer portal and must never reach the staff API.
+    const { passportNoEnc, passportHash: _hash, passwordHash: _pw, failedLoginAttempts: _fa, lockedUntil: _lu, ...rest } = c as T & { passwordHash?: unknown; failedLoginAttempts?: unknown; lockedUntil?: unknown };
     const plain = this.plainPassport({ id: c.id, passportNoEnc });
     return { ...serializeChats(rest as Omit<T, 'passportNoEnc' | 'passportHash'>), passportNo: plain ? (reveal ? plain : maskPassport(plain)) : null, hasPassport: !!plain };
   }
@@ -137,7 +138,7 @@ export class CustomersService {
     if (!v) return null;
     // The passport number never reaches the audit log: not in clear, not as ciphertext, not as the full search hash.
     // A short keyed digest shows THAT it changed (and lets two entries be compared), never what it is.
-    const { telegramChats: _chats, passportNoEnc, passportHash, passportNo: _legacy, ...columns } = v as Record<string, unknown>;
+    const { telegramChats: _chats, passportNoEnc, passportHash, passportNo: _legacy, passwordHash: _pw, ...columns } = v as Record<string, unknown>;
     return JSON.stringify(
       { ...columns, hasPassport: !!passportNoEnc, passportDigest: typeof passportHash === 'string' ? passportHash.slice(0, 10) : null },
       bigintReplacer,

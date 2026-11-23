@@ -2,7 +2,7 @@ import { Inject, Injectable, OnModuleInit, Optional } from '@nestjs/common';
 import { NotificationChannel } from '@prisma/client';
 import * as nodemailer from 'nodemailer';
 import { DeliveryOutcome, DeliveryProvider, OutboundMessage } from '../common/delivery-provider';
-import { IntegrationsConfig } from '../common/integrations.config';
+import { IntegrationsConfig, recipientAllowed } from '../common/integrations.config';
 import { ProviderError } from '../common/provider-error';
 import { ProviderRegistry } from '../common/provider-registry';
 
@@ -53,6 +53,11 @@ export class SmtpProvider implements DeliveryProvider, OnModuleInit {
     return this.config.smtp.enabled;
   }
 
+  /** E-mail TEST MODE (EMAIL_ALLOWED_RECIPIENTS): only allowlisted addresses may receive e-mail. */
+  allowsRecipient(address: string | null | undefined) {
+    return recipientAllowed(this.config.smtp, address);
+  }
+
   private getTransport(): MailTransport {
     if (!this.transport) {
       const c = this.config.smtp;
@@ -67,9 +72,9 @@ export class SmtpProvider implements DeliveryProvider, OnModuleInit {
           auth: c.user ? { user: c.user, pass: c.password } : undefined,
           pool: true,
           maxConnections: 3,
-          connectionTimeout: 5_000,
-          greetingTimeout: 5_000,
-          socketTimeout: 15_000,
+          connectionTimeout: c.connectionTimeoutMs,
+          greetingTimeout: c.connectionTimeoutMs,
+          socketTimeout: c.socketTimeoutMs,
         }) as unknown as MailTransport);
     }
     return this.transport;
@@ -79,6 +84,9 @@ export class SmtpProvider implements DeliveryProvider, OnModuleInit {
     if (!this.isEnabled()) throw new ProviderError('PERMANENT', 'smtp is not configured', { code: 'NOT_CONFIGURED' });
     const to = oneLine(message.address);
     if (!EMAIL_ADDRESS.test(to)) throw new ProviderError('RECIPIENT_UNREACHABLE', 'invalid e-mail address', { code: 'BAD_ADDRESS' });
+    // Last line of defence for test mode: whatever path called us (customer queue, staff copies), nothing leaves for a
+    // recipient outside the allowlist.
+    if (!this.allowsRecipient(to)) throw new ProviderError('PERMANENT', 'recipient blocked by e-mail test mode', { code: 'TEST_MODE_RECIPIENT_BLOCKED' });
 
     const from = oneLine(this.config.smtp.from!);
     const domain = from.includes('@') ? from.slice(from.lastIndexOf('@') + 1).replace(/[>\s].*$/, '') : 'localhost';
@@ -89,11 +97,14 @@ export class SmtpProvider implements DeliveryProvider, OnModuleInit {
         to,
         subject: oneLine(message.title ?? 'Notification').slice(0, 200),
         text,
-        // The text is escaped, never interpreted as markup.
-        html: `<div style="white-space:pre-wrap;font-family:sans-serif">${escapeHtml(text)}</div>`,
+        // A rendered template (already escaped by the template layer) is sent as is; plain text is escaped, never interpreted as markup.
+        html: message.html ?? `<div style="white-space:pre-wrap;font-family:sans-serif">${escapeHtml(text)}</div>`,
         // Deterministic: a resend after a crash carries the same Message-ID, so mail clients can drop the duplicate.
         messageId: `<${message.deliveryId}@${domain}>`,
-        headers: message.correlationId ? { 'X-Correlation-Id': message.correlationId } : undefined,
+        headers: {
+          'Auto-Submitted': 'auto-generated', // tells auto-responders (out-of-office) not to reply to a system message
+          ...(message.correlationId ? { 'X-Correlation-Id': oneLine(message.correlationId) } : {}),
+        },
       });
       return { providerMessageId: info.messageId };
     } catch (e) {

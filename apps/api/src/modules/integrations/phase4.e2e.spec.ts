@@ -17,6 +17,7 @@ import { PreferencesService } from '../notifications/preferences.service';
 import { MAX_ATTEMPTS_CUSTOMER } from '../notifications/delivery/delivery-policy';
 import { SchedulerModule } from '../scheduler/scheduler.module';
 import { FollowUpsService } from '../scheduler/follow-ups.service';
+import { CustomerFollowUpsService } from '../scheduler/customer-follow-ups.service';
 import { PaymentRemindersService } from '../scheduler/payment-reminders.service';
 import { TelegramChatsService } from '../telegram-chats/telegram-chats.service';
 import { DeliveryProvider, OutboundMessage } from './common/delivery-provider';
@@ -381,7 +382,7 @@ d('Phase 4: notification events, customer delivery, reminders, preferences (real
     it('payment confirmed -> a thank-you queued for the customer\'s linked chat, exactly once', async () => {
       const p = payment();
       await run(EVENT.PAYMENT_CONFIRMED, p.paymentId, p);
-      const rows = await customerMsgs({ relatedId: p.paymentId });
+      const rows = await customerMsgs({ relatedId: p.paymentId, channel: 'TELEGRAM' });
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({ type: 'THANK_YOU', status: 'QUEUED', customerId, chatId, relatedType: 'payments' });
       expect(rows[0].body).toContain('7500.00 ETB');
@@ -389,7 +390,8 @@ d('Phase 4: notification events, customer delivery, reminders, preferences (real
       const ev = (await eventsOf(p.paymentId))[0];
       await prisma.domainEvent.update({ where: { id: ev.id }, data: { status: 'PENDING', processedAt: null, nextAttemptAt: new Date() } });
       await drain();
-      expect(await customerMsgs({ relatedId: p.paymentId })).toHaveLength(1);
+      expect(await customerMsgs({ relatedId: p.paymentId, channel: 'TELEGRAM' })).toHaveLength(1);
+      expect(await customerMsgs({ relatedId: p.paymentId, channel: 'EMAIL' })).toHaveLength(1);
     });
 
     it('a customer with no linked Telegram: the message is recorded as SKIPPED (NO_LINKED_CHAT), never silently dropped, never sent', async () => {
@@ -425,7 +427,9 @@ d('Phase 4: notification events, customer delivery, reminders, preferences (real
       const p = payment();
       await run(EVENT.PAYMENT_RECORDED, p.paymentId, p, u.agent);
       await run(EVENT.SALE_CREATED, p.saleId, { saleId: p.saleId, saleReference: 'SAL-X', customerId, salesAgentId: u.agent, amountDue: '1.00', currency: 'ETB', source: 'direct' }, u.agent);
-      expect(await customerMsgs({ OR: [{ relatedId: p.paymentId }, { relatedId: p.saleId }] })).toHaveLength(0);
+      expect(await customerMsgs({ relatedId: p.paymentId })).toHaveLength(0);
+      // no Telegram message for a new sale; its only customer message is the approved sale-confirmation e-mail
+      expect((await customerMsgs({ relatedId: p.saleId })).map((r) => [r.channel, r.type])).toEqual([['EMAIL', 'SALE_CONFIRMATION']]);
     });
   });
 
@@ -626,7 +630,7 @@ d('Phase 4: notification events, customer delivery, reminders, preferences (real
       return r;
     };
     /** Only this sale's outcome matters; other suites' sales may exist on the database. */
-    const mine = (saleId: string) => customerMsgs({ relatedId: saleId, type: 'PAYMENT_REMINDER' });
+    const mine = (saleId: string) => customerMsgs({ relatedId: saleId, type: 'PAYMENT_REMINDER', channel: 'TELEGRAM' }); // the e-mail copy is checked in customer-email.e2e
 
     it('follows the approved cadence day by day: exactly three reminders, on days +1, +4 and +7', async () => {
       const due = addDays(today, 100);
@@ -906,6 +910,140 @@ d('Phase 4: notification events, customer delivery, reminders, preferences (real
     });
   });
 
+  // ═════════════════════════ customer follow-up e-mail (24 h, unanswered) ═════════════════════════
+
+  describe('inquiry follow-up e-mail to the customer (24 h after submission, still unanswered, not converted)', () => {
+    let custFollowUps: CustomerFollowUpsService;
+    let emailCustomer: string;
+    const mine: string[] = [];
+    const H = 3_600_000;
+    const inquiry = async (createdAt: Date, over: Record<string, unknown> = {}) => {
+      const i = await prisma.inquiry.create({
+        data: { reference: `INQ-F-${randomUUID().slice(0, 8)}`, customerId: emailCustomer, tripType: 'ONE_WAY', origin: 'ADD', destination: 'DXB', travelDate: new Date('2027-01-01'), adults: 1, channel: 'phone', assignedTo: u.agent, createdBy: u.manager, status: 'IN_PROGRESS', createdAt, ...over } as any,
+      });
+      mine.push(i.id);
+      return i;
+    };
+    const followUpRows = (inquiryId: string) => customerMsgs({ relatedId: inquiryId, type: 'INQUIRY_FOLLOW_UP' });
+
+    beforeAll(async () => {
+      custFollowUps = app.get(CustomerFollowUpsService);
+      emailCustomer = (await prisma.customer.create({ data: { fullName: `${TAG} Mail Customer`, phone: phone(), email: `${TAG}-cust@example.com` } })).id;
+    });
+    beforeEach(async () => {
+      await prisma.notification.updateMany({ where: { customerId: emailCustomer, status: { in: ['QUEUED', 'SENDING'] } }, data: { status: 'CANCELLED', lockedAt: null } });
+    });
+    afterAll(async () => {
+      const n = await prisma.notification.findMany({ where: { customerId: emailCustomer }, select: { id: true } });
+      await prisma.deliveryAttempt.deleteMany({ where: { targetId: { in: n.map((x) => x.id) } } });
+      await prisma.notification.deleteMany({ where: { customerId: emailCustomer } });
+      await prisma.$executeRaw`DELETE FROM domain_events WHERE payload->>'customerId' = ${emailCustomer}`;
+      const sales = await prisma.sale.findMany({ where: { customerId: emailCustomer }, select: { id: true } });
+      await prisma.sale.deleteMany({ where: { id: { in: sales.map((s) => s.id) } } });
+      await prisma.inquiry.deleteMany({ where: { id: { in: mine } } });
+      await prisma.telegramChat.deleteMany({ where: { customerId: emailCustomer } });
+      await prisma.customer.delete({ where: { id: emailCustomer } });
+    });
+
+    it('24 h after submission an unanswered inquiry gets ONE follow-up e-mail, however often the job runs', async () => {
+      const now = new Date();
+      const i = await inquiry(new Date(now.getTime() - 25 * H));
+      await custFollowUps.runDue(now);
+      await custFollowUps.runDue(now);
+      await custFollowUps.runDue(new Date(now.getTime() + 5 * 60_000));
+      await drain();
+      await drain();
+      expect(await eventsOf(i.id, EVENT.INQUIRY_CUSTOMER_FOLLOW_UP)).toHaveLength(1);
+      const rows = await followUpRows(i.id);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ channel: 'EMAIL', status: 'QUEUED', emailTemplate: 'inquiry_follow_up', relatedType: 'inquiries' });
+      expect(rows[0].body).toContain(i.reference);
+      expect(rows[0].body).not.toContain('options we shared'); // nobody has answered yet
+      expect((await staffMsgs(u.agent, i.id)).filter((n) => n.type === 'INQUIRY_FOLLOW_UP')).toHaveLength(0); // customer-only
+
+      const r = await delivery.processDue(500, soon());
+      expect(r.sent).toBeGreaterThanOrEqual(1);
+      expect(mail.sent.filter((m) => m.deliveryId === rows[0].id)).toHaveLength(1);
+      expect(mail.sent.find((m) => m.deliveryId === rows[0].id)).toMatchObject({ address: `${TAG}-cust@example.com`, format: 'html' });
+      await delivery.processDue(500, soon());
+      expect(mail.sent.filter((m) => m.deliveryId === rows[0].id)).toHaveLength(1);
+    });
+
+    it('is not sent before 24 h, after the 72 h window, or for an answered, converted, closed or cancelled inquiry', async () => {
+      const now = new Date();
+      const young = await inquiry(new Date(now.getTime() - 23 * H));
+      const old = await inquiry(new Date(now.getTime() - 80 * H));
+      const answered = await inquiry(new Date(now.getTime() - 25 * H), { respondedAt: new Date(now.getTime() - 2 * H) });
+      const responseSent = await inquiry(new Date(now.getTime() - 25 * H), { status: 'RESPONSE_SENT' });
+      const converted = await inquiry(new Date(now.getTime() - 25 * H), { status: 'PRICE_CONFIRMED' });
+      await newSale({ customerId: emailCustomer, inquiryId: converted.id });
+      await prisma.inquiry.update({ where: { id: converted.id }, data: { status: 'CONVERTED_TO_SALE' } });
+      const closed = await inquiry(new Date(now.getTime() - 25 * H), { status: 'CLOSED' });
+      const cancelled = await inquiry(new Date(now.getTime() - 25 * H), { status: 'CANCELLED' });
+      const withSale = await inquiry(new Date(now.getTime() - 25 * H), { status: 'PRICE_CONFIRMED' });
+      await newSale({ customerId: emailCustomer, inquiryId: withSale.id });
+      await custFollowUps.runDue(now);
+      for (const i of [young, old, answered, responseSent, converted, closed, cancelled, withSale]) {
+        expect([i.reference, (await eventsOf(i.id, EVENT.INQUIRY_CUSTOMER_FOLLOW_UP)).length]).toEqual([i.reference, 0]);
+      }
+    });
+
+    it.each([
+      ['answered', { respondedAt: new Date(), status: 'RESPONSE_SENT' }, 'ANSWERED'],
+      ['converted', 'convert', 'CONVERTED'],
+      ['closed', { status: 'CLOSED' }, 'ANSWERED'],
+    ])('an inquiry %s after the e-mail was queued: the e-mail is cancelled, not sent', async (_label, change, reason) => {
+      const now = new Date();
+      const i = await inquiry(new Date(now.getTime() - 25 * H));
+      await custFollowUps.runDue(now);
+      await drain();
+      const [row] = await followUpRows(i.id);
+      expect(row.status).toBe('QUEUED');
+      if (change === 'convert') {
+        await newSale({ customerId: emailCustomer, inquiryId: i.id });
+        await prisma.inquiry.update({ where: { id: i.id }, data: { status: 'CONVERTED_TO_SALE' } });
+      } else await prisma.inquiry.update({ where: { id: i.id }, data: change as any });
+      await delivery.processDue(500, soon());
+      expect(await prisma.notification.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ status: 'CANCELLED', failureKind: reason });
+      expect(mail.sent.filter((m) => m.deliveryId === row.id)).toHaveLength(0);
+    });
+
+    it('while e-mail is not configured, nothing is queued to send (a visible SKIPPED row), so nothing floods out when it is switched on', async () => {
+      const now = new Date();
+      const i = await inquiry(new Date(now.getTime() - 25 * H));
+      mail.enabled = false;
+      await custFollowUps.runDue(now);
+      await drain();
+      const [row] = await followUpRows(i.id);
+      expect(row).toMatchObject({ status: 'SKIPPED', failureKind: 'EMAIL_NOT_CONFIGURED' });
+      mail.enabled = true;
+      await delivery.processDue(500, soon());
+      expect(mail.sent.filter((m) => m.deliveryId === row.id)).toHaveLength(0);
+    });
+
+    it('an e-mail that cannot be rendered does not stop the event: staff notification and Telegram message still go, the event is DONE', async () => {
+      const chat = BigInt(`5${Math.floor(Math.random() * 1e12)}`);
+      await prisma.telegramChat.create({ data: { customerId: emailCustomer, chatId: chat, telegramUserId: chat + 1n, status: 'active', isVerified: true, isActive: true, linkedAt: new Date() } });
+      const templates = await import('./email/email-templates');
+      const spy = jest.spyOn(templates, 'renderEmail').mockImplementation(() => {
+        throw new Error('template exploded');
+      });
+      const paymentId = uuid();
+      try {
+        const p = { paymentId, paymentReference: 'PAY-2026-00091', saleId: uuid(), saleReference: 'SAL-2026-00091', customerId: emailCustomer, salesAgentId: u.agent, receivedBy: u.agent, amount: '100.00', currency: 'ETB', method: 'CASH' };
+        await prisma.$transaction((tx) => recordEvent(tx, { type: EVENT.PAYMENT_CONFIRMED, aggregateType: 'payments', aggregateId: paymentId, actorId: u.finance, payload: p }));
+        await drain();
+      } finally {
+        spy.mockRestore();
+      }
+      const [ev] = await eventsOf(paymentId, EVENT.PAYMENT_CONFIRMED);
+      expect(ev).toMatchObject({ status: 'DONE', attempts: 1 });
+      const rows = await customerMsgs({ relatedId: paymentId });
+      expect(rows.map((r) => `${r.channel}/${r.status}/${r.failureKind ?? ''}`).sort()).toEqual(['EMAIL/SKIPPED/RENDER_FAILED', 'TELEGRAM/QUEUED/']);
+      expect((await staffMsgs(u.agent, paymentId)).length).toBeGreaterThanOrEqual(1);
+    });
+  });
+
   // ═════════════════════════ staff preferences and external channels ═════════════════════════
 
   describe('staff notification preferences', () => {
@@ -924,7 +1062,7 @@ d('Phase 4: notification events, customer delivery, reminders, preferences (real
       expect(r.created).toBe(1);
       expect((await staffMsgs(u.agent, id)).map((n) => [n.channel, n.status])).toEqual([['IN_APP', 'SENT']]);
       const p = await preferences.get(u.agent);
-      expect(p.inApp).toEqual({ enabled: true, changeable: false });
+      expect(p.inApp).toMatchObject({ defaultEnabled: true });
     });
 
     it('can only be turned on when the channel exists and (for Telegram) the account is linked', async () => {
@@ -955,7 +1093,7 @@ d('Phase 4: notification events, customer delivery, reminders, preferences (real
       await notifications.publish({ type: 'PAYMENT_CONFIRMED', title: 'Payment confirmed: PAY-1', message: 'PAY-1: 100 ETB was confirmed.', eventKey: `${TAG}:m:${id}`, userIds: [u.agent], relatedId: id });
       const r = await notifications.processDue(200, soon());
       expect(r.sent).toBeGreaterThanOrEqual(1);
-      expect(mail.sent.at(-1)).toMatchObject({ channel: 'EMAIL', address: `${TAG}-agent@test.local`, title: 'Payment confirmed: PAY-1', body: 'PAY-1: 100 ETB was confirmed.', format: 'text' });
+      expect(mail.sent.at(-1)).toMatchObject({ channel: 'EMAIL', address: `${TAG}-agent@test.local`, title: 'Payment confirmed: PAY-1', body: expect.stringContaining('PAY-1: 100 ETB was confirmed.'), format: 'html' }); // admin-alert template
       const row = (await staffMsgs(u.agent, id)).find((n) => n.channel === 'EMAIL')!;
       expect(row).toMatchObject({ status: 'SENT', attempts: 1 });
       expect(await attemptsOf(row.id)).toEqual([expect.objectContaining({ outcome: 'SENT', channel: 'EMAIL', provider: 'fake' })]);
@@ -1049,7 +1187,7 @@ d('Phase 4: notification events, customer delivery, reminders, preferences (real
       await notifications.publish({ type: 'PAYMENT_RECEIVED', title: 'Awaiting confirmation', message: 'PAY-7', eventKey: `${TAG}:tg:${id}`, userIds: [u.agent], relatedId: id });
       await notifications.processDue(200, soon());
       const link = await prisma.staffTelegramLink.findUniqueOrThrow({ where: { userId: u.agent } });
-      expect(tg.sent.at(-1)).toMatchObject({ channel: 'TELEGRAM', address: link.chatId!.toString(), title: 'Awaiting confirmation' });
+      expect(tg.sent.at(-1)).toMatchObject({ channel: 'TELEGRAM', address: link.chatId!.toString(), body: expect.stringContaining('Awaiting confirmation'), format: 'html' });
 
       await preferences.unlinkTelegram(u.agent);
       expect((await staffLinks.status(u.agent)).linked).toBe(false);

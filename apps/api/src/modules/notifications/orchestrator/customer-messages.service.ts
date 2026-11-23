@@ -1,8 +1,16 @@
-import { Injectable } from '@nestjs/common';
-import { NotificationStatus, Prisma } from '@prisma/client';
+import { Injectable, Logger } from '@nestjs/common';
+import { NotificationChannel, NotificationStatus, Prisma } from '@prisma/client';
 import { currentCorrelationId } from '../../../common/correlation/correlation';
+import { structuredLog } from '../../../common/logging/structured-log';
+import { ProviderRegistry } from '../../integrations/common/provider-registry';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { CustomerMessageDraft } from '../../events/customer-messages.rules';
+import { CustomerEmailDraft } from '../../events/customer-emails.rules';
+import { renderEmail } from '../../integrations/email/email-templates';
+import { portalBaseUrl } from '../../customer-portal/portal-config';
+
+/** Same shape check the SMTP provider applies; an address that fails it is never queued. */
+export const EMAIL_ADDRESS = /^[^\s@<>(),;:\\"]+@[^\s@<>(),;:\\"]+\.[A-Za-z]{2,}$/;
 
 export type EnqueueResult = 'QUEUED' | 'SKIPPED' | 'DUPLICATE';
 
@@ -15,7 +23,12 @@ export type EnqueueResult = 'QUEUED' | 'SKIPPED' | 'DUPLICATE';
  */
 @Injectable()
 export class CustomerMessagesService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly log = new Logger(CustomerMessagesService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly registry: ProviderRegistry,
+  ) {}
 
   async enqueue(tx: Prisma.TransactionClient | PrismaService, draft: CustomerMessageDraft, eventId?: string): Promise<EnqueueResult> {
     const chat = await tx.telegramChat.findFirst({
@@ -46,5 +59,64 @@ export class CustomerMessagesService {
     void eventId;
     if (count === 0) return 'DUPLICATE';
     return chat ? 'QUEUED' : 'SKIPPED';
+  }
+
+  /**
+   * Queues the E-MAIL copy of a customer message (same outbound queue, channel EMAIL). Preferences are honoured here
+   * (a customer who opted out, has no valid address, or is inactive gets a visible SKIPPED row, never a send) and again
+   * when the message is sent. The address itself is never stored on the row: the worker reads the customer's current one.
+   * The unique idempotency key drops a repeat of the same message.
+   *
+   * Two things never put the business event at risk (the staff notifications and Telegram message of the same event
+   * commit in the same transaction):
+   *  - e-mail not configured (no EMAIL_HOST): a SKIPPED row `EMAIL_NOT_CONFIGURED`, so nothing piles up and floods out the
+   *    day e-mail is switched on;
+   *  - the template cannot be rendered: logged, and a SKIPPED row `RENDER_FAILED` (a retry would fail the same way).
+   */
+  async enqueueEmail(tx: Prisma.TransactionClient | PrismaService, draft: CustomerEmailDraft): Promise<EnqueueResult> {
+    const c = await tx.customer.findUnique({ where: { id: draft.customerId }, select: { fullName: true, email: true, isActive: true, emailOptOut: true } });
+    if (!c) return 'SKIPPED'; // the foreign key would refuse a row for a customer that does not exist
+    const provider = this.registry.enabled(NotificationChannel.EMAIL);
+    let skip: string | null = !provider
+      ? 'EMAIL_NOT_CONFIGURED'
+      : !c.isActive ? 'CUSTOMER_INACTIVE' : c.emailOptOut ? 'EMAIL_OPT_OUT' : !c.email || !EMAIL_ADDRESS.test(c.email.trim()) ? 'NO_EMAIL'
+      : provider.allowsRecipient && !provider.allowsRecipient(c.email) ? 'TEST_MODE_RECIPIENT_BLOCKED' // e-mail test mode: never queued to send
+      : null;
+
+    const portalUrl = `${portalBaseUrl()}/portal/${draft.link === 'trips' ? 'trips' : 'login'}`;
+    const data = { ...draft.data, name: c.fullName, portalUrl };
+    let rendered: { subject: string; text: string };
+    try {
+      rendered = renderEmail(draft.template, data as never);
+    } catch (e) {
+      structuredLog(this.log, 'error', 'customer e-mail could not be rendered; skipped', { template: draft.template, type: draft.type, relatedType: draft.relatedType, relatedId: draft.relatedId, error: String((e as Error)?.message ?? e).slice(0, 200) });
+      rendered = { subject: '(not rendered)', text: '(the e-mail template could not be rendered)' };
+      skip = 'RENDER_FAILED';
+    }
+
+    const { count } = await tx.notification.createMany({
+      data: [
+        {
+          type: draft.type,
+          channel: 'EMAIL',
+          customerId: draft.customerId,
+          subject: rendered.subject.slice(0, 200),
+          emailTemplate: draft.template,
+          emailData: data as Prisma.InputJsonValue,
+          body: rendered.text,
+          status: skip ? NotificationStatus.SKIPPED : NotificationStatus.QUEUED,
+          error: skip,
+          failureKind: skip,
+          relatedType: draft.relatedType,
+          relatedId: draft.relatedId,
+          idempotencyKey: draft.idempotencyKey,
+          createdBy: draft.createdBy,
+          correlationId: currentCorrelationId() ?? null,
+        },
+      ],
+      skipDuplicates: true,
+    });
+    if (count === 0) return 'DUPLICATE';
+    return skip ? 'SKIPPED' : 'QUEUED';
   }
 }

@@ -8,6 +8,8 @@ import AppLayout from './layout/AppLayout';
 import CustomerListPage from './features/customers/CustomerListPage';
 import CustomerFormPage from './features/customers/CustomerFormPage';
 import CustomerDetailPage from './features/customers/CustomerDetailPage';
+import PortalRoutes from './portal/PortalPages';
+import RegisterTelegramPage from './portal/RegisterTelegramPage';
 
 function RequireAuth({ children }: { children: JSX.Element }) {
   const { status, user } = useAuth();
@@ -29,6 +31,9 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
+      {/* Customer-facing: public registration link and the portal (own session, separate from staff) */}
+      <Route path="/register/telegram/:token" element={<RegisterTelegramPage />} />
+      <Route path="/portal/*" element={<PortalRoutes />} />
       <Route
         element={
           <RequireAuth>

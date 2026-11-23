@@ -6,7 +6,7 @@ import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { assertSecureConfig, parseTrustProxy } from './common/config/secure-config';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
-import { PrismaService } from './prisma/prisma.service';
+import { portIsFree, startMemoryWatch } from './common/runtime/process-guard';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
@@ -82,11 +82,20 @@ async function bootstrap() {
     SwaggerModule.setup('api/docs', app, document);
   }
 
-  // Prisma shutdown hook
-  const prismaService = app.get(PrismaService);
-  await prismaService.enableShutdownHooks(app);
+  // Ctrl+C / SIGTERM close the app properly: the Telegram poller and the job queue stop, Prisma disconnects.
+  // (A hard kill, e.g. Task Manager "End task", skips this; work in flight is then picked up again safely after a restart.)
+  app.enableShutdownHooks();
 
-  const port = config.get('PORT', 3000);
+  // Refuse to start a second copy BEFORE anything runs: Nest starts the background workers and the Telegram poller in
+  // listen() -> init(), i.e. before the port is bound, so a duplicate process would otherwise poll and process jobs first.
+  const port = Number(config.get('PORT', 3000));
+  if (!(await portIsFree(port))) {
+    console.error(`✖ Port ${port} is already in use: another API instance is probably running. Stop it first (one instance only). Nothing was started.`);
+    await app.close();
+    process.exit(1);
+  }
+
+  startMemoryWatch();
   await app.listen(port);
   console.log(`🚀 Travel Agency CMS API running on http://localhost:${port}`);
   console.log(`📚 API docs: http://localhost:${port}/api/docs`);

@@ -20,6 +20,7 @@ import { IntegrationsCommonModule } from './modules/integrations/common/integrat
 import { TelegramModule } from './modules/integrations/telegram/telegram.module';
 import { EmailModule } from './modules/integrations/email/email.module';
 import { SchedulerModule } from './modules/scheduler/scheduler.module';
+import { CustomerPortalModule } from './modules/customer-portal/customer-portal.module';
 import { correlationMiddleware } from './common/correlation/correlation';
 import { AuditInterceptor } from './common/interceptors/audit.interceptor';
 
@@ -45,6 +46,7 @@ import { AuditInterceptor } from './common/interceptors/audit.interceptor';
     NotificationsModule,
     SupportCasesModule,
     EventsModule,
+    CustomerPortalModule,
   ],
   providers: [
     {

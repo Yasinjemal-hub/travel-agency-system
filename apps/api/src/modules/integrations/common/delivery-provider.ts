@@ -11,6 +11,8 @@ export interface OutboundMessage {
   title?: string;
   body: string;
   format: 'text' | 'html';
+  /** E-mail only: a complete HTML document sent alongside `body` (the plain-text alternative). Other channels ignore it. */
+  html?: string;
 }
 
 export interface DeliveryOutcome {
@@ -26,6 +28,11 @@ export interface DeliveryProvider {
   readonly name: string;
   /** False when the provider is not configured: messages stay queued, they are never failed for it. */
   isEnabled(): boolean;
+  /**
+   * Optional test-mode gate (e-mail): false = this address must not receive anything. Checked when a message is queued,
+   * again when it is sent, and inside send() itself. Providers without it allow every recipient.
+   */
+  allowsRecipient?(address: string | null | undefined): boolean;
   /** Resolves on success; throws ProviderError (classified) on failure. */
   send(message: OutboundMessage, opts?: { signal?: AbortSignal }): Promise<DeliveryOutcome>;
   health(): Promise<{ ok: boolean; detail?: string }>;

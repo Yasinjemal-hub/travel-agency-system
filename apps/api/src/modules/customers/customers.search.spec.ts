@@ -134,7 +134,7 @@ describe('CustomersService.findAll (query building)', () => {
   it('hydrates rows in the id order returned by SQL', async () => {
     const prisma: any = {
       $queryRaw: jest.fn().mockResolvedValueOnce([{ id: 'b' }, { id: 'a' }]).mockResolvedValueOnce([{ total: 2 }]),
-      customer: { findMany: jest.fn().mockResolvedValue([{ id: 'a', telegramChats: [] }, { id: 'b', telegramChats: [] }]) },
+      customer: { findMany: jest.fn().mockResolvedValue([{ id: 'a', telegramChats: [], _count: { inquiries: 0, sales: 0, supportCases: 0 } }, { id: 'b', telegramChats: [], _count: { inquiries: 0, sales: 0, supportCases: 0 } }]) },
     };
     const res = await new CustomersService(prisma, testCrypto()).findAll({} as any);
     expect(res.data.map((c: any) => c.id)).toEqual(['b', 'a']);

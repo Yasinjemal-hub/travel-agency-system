@@ -5,8 +5,8 @@
   "scripts": {
     "dev": "nest start --watch",
     "build": "nest build",
-    "start": "node dist/src/main",
-    "start:prod": "node dist/src/main",
+    "start": "node --max-old-space-size=512 dist/src/main",
+    "start:prod": "node --max-old-space-size=512 dist/src/main",
     "lint": "eslint src --ext .ts",
     "test": "jest",
     "test:cov": "jest --coverage",
@@ -86,6 +86,9 @@
     ],
     "coverageDirectory": "../coverage",
     "testEnvironment": "node",
+    "setupFiles": [
+      "<rootDir>/../test/jest-env.setup.ts"
+    ],
     "testTimeout": 30000
   },
   "prisma": {

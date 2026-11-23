@@ -1,8 +1,8 @@
-import { Injectable, OnModuleInit, INestApplication } from '@nestjs/common';
+import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 
 @Injectable()
-export class PrismaService extends PrismaClient implements OnModuleInit {
+export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
   constructor() {
     // Interactive transactions wait for a pooled connection (maxWait) and may run for a while (timeout). Prisma's defaults
     // (2 s / 5 s) turn a busy moment into "Unable to start a transaction in the given time" (P2028); background workers
@@ -14,10 +14,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit {
     await this.$connect();
   }
 
-  async enableShutdownHooks(app: INestApplication) {
-    process.on('beforeExit', async () => {
-      await app.close();
-    });
+  /** Runs on app.close() (Ctrl+C / SIGTERM via enableShutdownHooks in main.ts): release the connection pool cleanly. */
+  async onModuleDestroy() {
+    await this.$disconnect();
   }
 }
 

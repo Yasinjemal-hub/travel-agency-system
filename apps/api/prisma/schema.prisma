@@ -87,6 +87,17 @@ model Customer {
   address        String?   @db.Text
   notes          String?   @db.Text
   isActive       Boolean   @default(true) @map("is_active")
+  // The customer turned e-mail notifications off (portal preference). Checked when a message is queued AND when it is sent.
+  emailOptOut    Boolean   @default(false) @map("email_opt_out")
+  // Portal login (null for profiles an agent created: they have no portal access until self-registered).
+  passwordHash        String?   @map("password_hash")
+  // Lower-cased, trimmed login e-mail; unique among portal accounts. Agent-created profiles leave it null.
+  emailNormalized     String?   @unique @map("email_normalized") @db.VarChar(255)
+  registeredVia       String?   @map("registered_via") @db.VarChar(20) // TELEGRAM | null
+  registeredAt        DateTime? @map("registered_at") @db.Timestamptz
+  lastLoginAt         DateTime? @map("last_login_at") @db.Timestamptz
+  failedLoginAttempts Int       @default(0) @map("failed_login_attempts")
+  lockedUntil         DateTime? @map("locked_until") @db.Timestamptz
   // created_by matches the rest of the schema. No table stores updated_by.
   createdBy      String?   @map("created_by") @db.Uuid
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
@@ -102,6 +113,8 @@ model Customer {
   supportCases      SupportCase[]
   notifications     Notification[]
   userNotifications UserNotification[]
+  refreshTokens     CustomerRefreshToken[]
+  registrationTokens TelegramRegistrationToken[]
 
   // phone uniqueness is the @unique field above (customers_phone_key).
   @@index([createdAt], map: "idx_customers_created_at")
@@ -563,6 +576,11 @@ enum NotificationType {
   PRE_DEPARTURE_REMINDER
   SUPPORT_RESPONSE
   BROADCAST
+  WELCOME
+  INQUIRY_CONFIRMATION
+  SALE_CONFIRMATION
+  SUPPORT_CONFIRMATION
+  INQUIRY_FOLLOW_UP
 }
 
 model MessageTemplate {
@@ -595,6 +613,12 @@ enum NotificationStatus {
 model Notification {
   id                String             @id @default(uuid()) @db.Uuid
   type              NotificationType
+  // The customer outbound queue serves two channels. TELEGRAM rows carry chatId; EMAIL rows are addressed at delivery
+  // time from the customer's current e-mail (never stored here), rendered from emailTemplate + emailData.
+  channel           NotificationChannel @default(TELEGRAM)
+  subject           String?            @db.VarChar(200)
+  emailTemplate     String?            @map("email_template") @db.VarChar(50)
+  emailData         Json?              @map("email_data") @db.JsonB
   customerId        String?            @map("customer_id") @db.Uuid
   chatId            BigInt?            @map("chat_id")
   templateId        String?            @map("template_id") @db.Uuid
@@ -878,4 +902,42 @@ model PaymentReminder {
   @@unique([saleId, sequence], map: "uq_payment_reminders_sale_sequence")
   @@index([saleId], map: "idx_payment_reminders_sale")
   @@map("payment_reminders")
+}
+
+/// Customer portal sessions. Separate from staff refresh tokens; stored only as a SHA-256 hash.
+model CustomerRefreshToken {
+  id         String   @id @default(uuid()) @db.Uuid
+  token      String   @unique
+  customerId String   @map("customer_id") @db.Uuid
+  expiresAt  DateTime @map("expires_at") @db.Timestamptz
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId], map: "idx_customer_refresh_tokens_customer")
+  @@map("customer_refresh_tokens")
+}
+
+/// One-time personal registration link created when someone sends /start to the bot. Only the SHA-256 of the token is
+/// stored. The Telegram identity (immutable user id, chat id) comes from Telegram, never from the browser.
+/// A partial unique index (see migration) allows at most one ACTIVE (not consumed, not revoked) row per Telegram user.
+model TelegramRegistrationToken {
+  id                   String    @id @default(uuid()) @db.Uuid
+  tokenHash            String    @unique @map("token_hash") @db.VarChar(64)
+  telegramUserId       BigInt    @map("telegram_user_id")
+  chatId               BigInt    @map("chat_id")
+  username             String?   @db.VarChar(255)
+  firstName            String?   @map("first_name") @db.VarChar(255)
+  lastName             String?   @map("last_name") @db.VarChar(255)
+  languageCode         String?   @map("language_code") @db.VarChar(20)
+  expiresAt            DateTime  @map("expires_at") @db.Timestamptz
+  consumedAt           DateTime? @map("consumed_at") @db.Timestamptz
+  revokedAt            DateTime? @map("revoked_at") @db.Timestamptz
+  consumedByCustomerId String?   @map("consumed_by_customer_id") @db.Uuid
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  customer Customer? @relation(fields: [consumedByCustomerId], references: [id], onDelete: SetNull)
+
+  @@index([telegramUserId, createdAt], map: "idx_tg_reg_tokens_user_created")
+  @@map("telegram_registration_tokens")
 }

@@ -6,6 +6,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 import { PermissionsGuard } from '../guards/permissions.guard';
 import { PERMISSION_CHECK_KEY } from '../decorators/require-permission.decorator';
+import { CustomerJwtGuard } from '../../modules/customer-portal/customer-jwt.guard';
 import { TelegramBotGuard } from '../../modules/telegram-chats/telegram-bot.guard';
 import { TelegramWebhookGuard } from '../../modules/integrations/telegram/telegram-webhook.controller';
 
@@ -25,7 +26,15 @@ const PUBLIC: Record<string, string> = {
   'POST integrations/telegram/webhook': 'Telegram secret-token header (constant time); fails closed unless webhook mode is on',
   'POST telegram-chats/verify': 'bot shared secret (TelegramBotGuard); fails closed without it',
   'PATCH telegram-chats/profile': 'bot shared secret (TelegramBotGuard); fails closed without it',
+  'GET register/telegram/:token': 'unguessable single-use registration token (hashed at rest, expiring) + per-IP rate limit; reveals only the Telegram display name',
+  'POST register/telegram/:token': 'unguessable single-use registration token consumed atomically + per-IP rate limit + validation; Telegram identity comes from the token, never the body',
+  'POST portal/auth/login': 'customer credentials + per-IP rate limit + account lockout',
+  'POST portal/auth/refresh': 'a valid customer refresh token (hashed at rest, rotated) + per-IP rate limit',
+  'POST portal/auth/logout': 'the customer refresh cookie only; revokes that session',
 };
+
+/** Customer portal routes: authenticated by the CUSTOMER guard only (never the staff JwtAuthGuard); they read the caller's own rows. */
+const CUSTOMER_PORTAL = new Set(['GET portal/me', 'GET portal/trips', 'PATCH portal/me/preferences']);
 
 /** Logged in, but no role permission: each acts only on the caller's OWN data (the id comes from the token). */
 const SELF_SERVICE = new Set([
@@ -38,6 +47,7 @@ const SELF_SERVICE = new Set([
   'PATCH notifications/:id/read',
   'DELETE notifications/:id',
   'GET notifications/preferences',
+  'PATCH notifications/preferences',
   'PUT notifications/preferences',
   'POST notifications/preferences/telegram-link',
   'DELETE notifications/preferences/telegram-link',
@@ -46,6 +56,7 @@ const SELF_SERVICE = new Set([
 interface RouteInfo {
   key: string;
   authenticated: boolean;
+  customerAuth: boolean;
   permissioned: boolean;
   otherGuards: string[];
 }
@@ -81,6 +92,7 @@ async function collectRoutes(): Promise<RouteInfo[]> {
           routes.push({
             key: `${METHODS[method]} ${joinPath(base, p)}`,
             authenticated: guards.includes(JwtAuthGuard),
+            customerAuth: guards.includes(CustomerJwtGuard),
             permissioned: guards.includes(PermissionsGuard) && !!Reflect.getMetadata(PERMISSION_CHECK_KEY, handler) || (guards.includes(PermissionsGuard) && !!Reflect.getMetadata(PERMISSION_CHECK_KEY, cls)),
             otherGuards: guards.filter((g) => g === TelegramBotGuard || g === TelegramWebhookGuard).map((g) => g.name),
           });
@@ -106,9 +118,15 @@ describe('every route is deliberately protected', () => {
   });
 
   it('no route is reachable without authentication unless it is on the reviewed public list', () => {
-    const open = routes.filter((r) => !r.authenticated).map((r) => r.key);
+    const open = routes.filter((r) => !r.authenticated && !r.customerAuth).map((r) => r.key);
     const unexpected = open.filter((k) => !(k in PUBLIC));
     expect(unexpected).toEqual([]);
+  });
+
+  it('customer portal routes use only the customer guard and are on the reviewed list; staff routes never use it', () => {
+    const customer = routes.filter((r) => r.customerAuth);
+    expect(customer.map((r) => r.key).sort()).toEqual([...CUSTOMER_PORTAL].sort());
+    for (const r of customer) expect([r.key, r.authenticated]).toEqual([r.key, false]);
   });
 
   it('every public route is accounted for, still exists, and (where it relies on a secret) has that guard', () => {

@@ -1,7 +1,7 @@
 import { ProviderRegistry } from '../common/provider-registry';
 import { classifySmtpError, MailTransport, SmtpProvider } from './smtp.provider';
 
-const smtpCfg = { enabled: true, host: 'smtp.example.com', port: 587, secure: false, from: 'Sky Link <no-reply@skylink.example>' };
+const smtpCfg = { enabled: true, host: 'smtp.example.com', port: 587, secure: false, connectionTimeoutMs: 5000, socketTimeoutMs: 15000, from: 'Sky Link <no-reply@skylink.example>' };
 const make = (over: Partial<MailTransport> = {}, enabled = true) => {
   const sent: any[] = [];
   const transport: MailTransport = { sendMail: async (m) => (sent.push(m), { messageId: String(m.messageId) }), verify: async () => true, ...over };
@@ -28,6 +28,13 @@ describe('SmtpProvider', () => {
     expect(sent[0].html).not.toContain('<b>');
   });
 
+  it('sends a rendered HTML template as is, with the plain text as the alternative', async () => {
+    const { provider, sent } = make();
+    await provider.send(msg({ body: 'plain version', html: '<html><body><b>rendered</b></body></html>' }));
+    expect(sent[0].html).toBe('<html><body><b>rendered</b></body></html>');
+    expect(sent[0].text).toBe('plain version');
+  });
+
   it('uses a deterministic Message-ID, so a resend after a crash can be recognised as a duplicate', async () => {
     const { provider, sent } = make();
     await provider.send(msg({ deliveryId: 'abc-123' }));
@@ -39,7 +46,7 @@ describe('SmtpProvider', () => {
   it('carries the correlation id as a header when there is one', async () => {
     const { provider, sent } = make();
     await provider.send(msg({ correlationId: '7b1e0e5c-1d6e-4c60-9a35-0a1f1f3b2c11' }));
-    expect(sent[0].headers).toEqual({ 'X-Correlation-Id': '7b1e0e5c-1d6e-4c60-9a35-0a1f1f3b2c11' });
+    expect(sent[0].headers).toEqual({ 'Auto-Submitted': 'auto-generated', 'X-Correlation-Id': '7b1e0e5c-1d6e-4c60-9a35-0a1f1f3b2c11' });
   });
 
   it('header injection: CR/LF in the subject or address never reach the transport', async () => {
@@ -56,6 +63,22 @@ describe('SmtpProvider', () => {
     const e = await failure(provider.send(msg({ address })));
     expect(e.kind).toBe('RECIPIENT_UNREACHABLE');
     expect(sent).toHaveLength(0);
+  });
+
+  it('test mode: a recipient outside EMAIL_ALLOWED_RECIPIENTS never reaches the transport, whoever calls send()', async () => {
+    const sent: any[] = [];
+    const transport: MailTransport = { sendMail: async (m) => (sent.push(m), { messageId: 'x' }), verify: async () => true };
+    const provider = new SmtpProvider({ smtp: { ...smtpCfg, allowedRecipients: ['owner@gmail.com'] } } as any, new ProviderRegistry(), () => transport);
+    expect(provider.allowsRecipient('Owner@Gmail.com')).toBe(true);
+    expect(provider.allowsRecipient('agent@example.com')).toBe(false);
+    expect(await failure(provider.send(msg({ address: 'agent@example.com' })))).toMatchObject({ kind: 'PERMANENT', code: 'TEST_MODE_RECIPIENT_BLOCKED' });
+    expect(sent).toHaveLength(0);
+    await provider.send(msg({ address: 'owner@gmail.com' }));
+    expect(sent.map((m) => m.to)).toEqual(['owner@gmail.com']);
+  });
+
+  it('without an allowlist every valid recipient is allowed (normal mode)', () => {
+    expect(make().provider.allowsRecipient('anyone@customer.example')).toBe(true);
   });
 
   it('a PERMANENT error (not a retry loop) when used while not configured', async () => {

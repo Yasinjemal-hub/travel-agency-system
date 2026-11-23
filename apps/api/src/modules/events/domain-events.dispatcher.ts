@@ -8,6 +8,7 @@ import { CustomerMessagesService } from '../notifications/orchestrator/customer-
 import { backoffMs, MAX_ATTEMPTS, STUCK_SENDING_MS, truncate } from '../notifications/notification-rules';
 import { ledgerBalance } from '../payments/sale-balance';
 import { customerMessagesFor } from './customer-messages.rules';
+import { customerEmailsFor } from './customer-emails.rules';
 import { notificationsFor } from './event-notifications';
 import { EVENT, PaymentPayload, StoredEvent } from './event-types';
 
@@ -55,6 +56,7 @@ export class DomainEventsDispatcher {
           await this.prisma.$transaction(async (tx) => {
             for (const input of notificationsFor(event)) await this.notifications.publish(input, tx);
             for (const draft of customerMessagesFor(event)) await this.customerMessages.enqueue(tx, draft, event.id);
+            for (const draft of customerEmailsFor(event)) await this.customerMessages.enqueueEmail(tx, draft);
             if (event.type === EVENT.PAYMENT_CONFIRMED) await this.stopRemindersIfSettled(tx, (event.payload as PaymentPayload).saleId);
             await tx.domainEvent.update({
               where: { id: event.id },

@@ -3,6 +3,8 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { ProviderError } from '../../integrations/common/provider-error';
 import { ProviderRegistry } from '../../integrations/common/provider-registry';
 import { renderStaffNotification } from '../../integrations/telegram/telegram-templates';
+import { renderEmail } from '../../integrations/email/email-templates';
+import { portalBaseUrl } from '../../customer-portal/portal-config';
 import type { NotificationChannelAdapter } from '../notifications.service';
 
 /**
@@ -37,10 +39,13 @@ export class StaffChannelAdapter implements NotificationChannelAdapter {
     }
     if (!address) throw new ProviderError('RECIPIENT_UNREACHABLE', `no ${this.channel} address for this user`, { code: 'NO_ADDRESS' });
 
-    // Telegram gets the formatted, escaped template; e-mail keeps the plain title + body.
+    // Telegram gets the formatted, escaped template; e-mail gets the administrative-alert template (HTML + plain text).
     if (this.channel === NotificationChannel.TELEGRAM) {
       return provider.send({ deliveryId: n.id, channel: this.channel, address, body: renderStaffNotification(n).html, format: 'html' });
     }
-    return provider.send({ deliveryId: n.id, channel: this.channel, address, title: n.title, body: n.message, format: 'text' });
+    // The staff web app has customer pages only, so only customer notifications carry a link.
+    const linkUrl = n.relatedType === 'customers' && n.relatedId && /^[0-9a-f-]{36}$/i.test(n.relatedId) ? `${portalBaseUrl()}/customers/${n.relatedId}` : undefined;
+    const mail = renderEmail('admin_alert', { title: n.title, message: n.message, linkUrl });
+    return provider.send({ deliveryId: n.id, channel: this.channel, address, title: mail.subject, body: mail.text, html: mail.html, format: 'html' });
   }
 }

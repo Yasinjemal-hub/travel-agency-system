@@ -7,6 +7,7 @@ import { TOKEN_RE } from '../../telegram-chats/telegram-chat-rules';
 import { IntegrationsConfig } from '../common/integrations.config';
 import { STAFF_PAYLOAD_PREFIX, StaffTelegramLinkService } from '../common/staff-telegram-link.service';
 import { TelegramProvider } from './telegram.provider';
+import { TelegramRegistrationService } from '../../customer-portal/telegram-registration.service';
 
 /** What the bot says. Plain text, no user-controlled content except the customer's own first name, never in markup. */
 export const REPLIES = {
@@ -18,7 +19,31 @@ export const REPLIES = {
   alreadyLinked: 'This Telegram account is already linked. Please contact your travel agent if you need help.',
   notLinked: 'This chat is not linked to a customer account yet. Please open the personal link your travel agent gave you.',
   received: 'Thank you, we received your message and will reply soon.',
+  throttled: 'You have requested several registration links recently. Please wait a while and try again.',
+  linkedWithoutPortal: 'Your Telegram is linked to a customer profile created by the agency. To get customer portal access, please contact your travel agent.',
+  error: 'Sorry, something went wrong. Please try again in a moment.',
 } as const;
+
+export const minutesLeft = (d: Date) => Math.max(1, Math.round((d.getTime() - Date.now()) / 60000));
+
+export const REGISTRATION_INVITE = (url: string, expiresAt: Date) =>
+  `Welcome to Sky Link Travel Agency!
+
+Complete your customer registration using your personal link:
+
+${url}
+
+Your Telegram account will automatically be connected to your customer profile.
+
+This link is personal, can be used once, and expires in ${minutesLeft(expiresAt)} minutes. Send /start again for a new link.`;
+
+export const ALREADY_REGISTERED = (url: string) =>
+  `Welcome back to Sky Link Travel Agency!
+
+Your account is already registered and linked to this Telegram account.
+
+Open your customer portal:
+${url}`;
 
 const mapVerifyError = (e: any): string => {
   const code = e?.response?.code ?? e?.getResponse?.()?.code;
@@ -43,6 +68,7 @@ export class TelegramUpdateHandler {
     private readonly staffLinks: StaffTelegramLinkService,
     private readonly telegram: TelegramProvider,
     private readonly config: IntegrationsConfig,
+    private readonly registration: TelegramRegistrationService,
   ) {}
 
   async handle(update: Record<string, any>): Promise<void> {
@@ -67,7 +93,7 @@ export class TelegramUpdateHandler {
   }
 
   private async onStart(m: Record<string, any>, chatId: bigint, payload?: string) {
-    if (!payload) return this.reply(chatId, REPLIES.greeting);
+    if (!payload) return this.onBareStart(m, chatId);
     if (!TOKEN_RE.test(payload) && !(payload.startsWith(STAFF_PAYLOAD_PREFIX) && payload.length <= 64)) return this.reply(chatId, REPLIES.invalidLink);
 
     const telegramUserId = BigInt(m.from.id);
@@ -86,6 +112,29 @@ export class TelegramUpdateHandler {
     } catch (e) {
       structuredLog(this.log, 'warn', 'telegram link refused', { chat: shortHash(chatId), code: (e as any)?.response?.code });
       return this.reply(chatId, mapVerifyError(e));
+    }
+  }
+
+  /** Bare /start: detect who this is (ids come from Telegram, never from a user-typed value) and send the right message. */
+  private async onBareStart(m: Record<string, any>, chatId: bigint) {
+    try {
+      const out = await this.registration.onStart({
+        telegramUserId: BigInt(m.from.id),
+        chatId,
+        username: m.from.username,
+        firstName: m.from.first_name,
+        lastName: m.from.last_name,
+        languageCode: m.from.language_code,
+      });
+      switch (out.kind) {
+        case 'registered': return this.reply(chatId, ALREADY_REGISTERED(out.portalUrl));
+        case 'linked-without-portal': return this.reply(chatId, REPLIES.linkedWithoutPortal);
+        case 'throttled': return this.reply(chatId, REPLIES.throttled);
+        case 'link': return this.reply(chatId, REGISTRATION_INVITE(out.url, out.expiresAt));
+      }
+    } catch (e) {
+      structuredLog(this.log, 'error', 'registration start failed', { chat: shortHash(chatId), message: (e as Error).message });
+      return this.reply(chatId, REPLIES.error);
     }
   }
 

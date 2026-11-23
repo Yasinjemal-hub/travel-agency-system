@@ -61,7 +61,7 @@ d('Domain events outbox and dispatcher (real PostgreSQL)', () => {
   const drain = async () => {
     let total = { claimed: 0, done: 0, retried: 0, failed: 0 };
     for (let i = 0; i < 20; i++) {
-      const r = await dispatcher.processDue(200);
+      const r = await dispatcher.processDue(200, new Date(Date.now() + 1000)); // created_at has microseconds, Date() only ms: look a moment ahead
       total = { claimed: total.claimed + r.claimed, done: total.done + r.done, retried: total.retried + r.retried, failed: total.failed + r.failed };
       if (!r.claimed) break;
     }

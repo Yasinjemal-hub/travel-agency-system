@@ -11,7 +11,10 @@ import { z } from 'zod';
  *   TELEGRAM_WEBHOOK_SECRET   16-256 chars [A-Za-z0-9_-]          (required in webhook mode)
  *   TELEGRAM_WEBHOOK_URL      public https URL of POST /api/v1/integrations/telegram/webhook (required in webhook mode)
  *   TELEGRAM_BOT_USERNAME     used to build deep links
- *   SMTP_HOST SMTP_PORT SMTP_SECURE SMTP_USER SMTP_PASSWORD SMTP_FROM   (enables e-mail)
+ *   EMAIL_PROVIDER EMAIL_HOST EMAIL_PORT EMAIL_SECURE EMAIL_USERNAME EMAIL_PASSWORD EMAIL_FROM EMAIL_FROM_NAME   (enables e-mail)
+ *   EMAIL_CONNECTION_TIMEOUT_MS EMAIL_SOCKET_TIMEOUT_MS                                                   (optional timeouts)
+ *   The older SMTP_HOST / SMTP_PORT / SMTP_SECURE / SMTP_USER / SMTP_PASSWORD / SMTP_FROM names still work
+ *   (EMAIL_* wins when both are set).
  *   QUEUE_ENABLED=false       turns the background workers off
  */
 
@@ -32,6 +35,8 @@ const smtpSchema = z.object({
   user: z.string().optional(),
   password: z.string().optional(),
   from: z.string().min(3),
+  connectionTimeoutMs: z.number().int().min(1000).max(120_000),
+  socketTimeoutMs: z.number().int().min(1000).max(300_000),
 });
 
 export interface TelegramConfig {
@@ -52,6 +57,22 @@ export interface SmtpConfig {
   user?: string;
   password?: string;
   from?: string;
+  connectionTimeoutMs: number;
+  socketTimeoutMs: number;
+  /**
+   * E-mail TEST MODE (EMAIL_ALLOWED_RECIPIENTS): when non-empty, e-mail is sent ONLY to these addresses (lower case, whole
+   * address); every other recipient is skipped, never sent. Empty = normal delivery.
+   */
+  allowedRecipients: string[];
+  /** EMAIL_DELIVERY_MODE as validated: `test` (allowlist only) or `live` (production only). Undefined = not chosen. */
+  deliveryMode?: 'test' | 'live';
+}
+
+/** Whole-address, case-insensitive match against the test-mode allowlist. An empty list allows everyone (normal mode). */
+export function recipientAllowed(cfg: Partial<Pick<SmtpConfig, 'allowedRecipients'>>, address: string | null | undefined): boolean {
+  const list = cfg.allowedRecipients ?? [];
+  if (!list.length) return true;
+  return !!address && list.includes(address.trim().toLowerCase());
 }
 
 export interface LoadedConfig {
@@ -89,24 +110,64 @@ export function loadIntegrationsConfig(env: NodeJS.ProcessEnv = process.env): Lo
     }
   }
 
-  // ── SMTP ──
-  let smtp: SmtpConfig = { enabled: false, port: 587, secure: false };
-  if (env.SMTP_HOST) {
-    const secure = bool(env.SMTP_SECURE, Number(env.SMTP_PORT) === 465);
+  // ── E-mail (SMTP) ──  EMAIL_* names, with the older SMTP_* names as a fallback
+  const pick = (a: string, b: string) => env[a] || env[b] || undefined;
+  const allowRaw = (env.EMAIL_ALLOWED_RECIPIENTS ?? '').trim();
+  const allowedRecipients = allowRaw ? [...new Set(allowRaw.split(/[\s,;]+/).map((a) => a.trim().toLowerCase()).filter(Boolean))] : [];
+  const badAllowed = allowedRecipients.filter((a) => !/^[^\s@<>(),;:\"]+@[^\s@<>(),;:\"]+\.[a-z]{2,}$/.test(a));
+  if (badAllowed.length) problems.push(`E-mail (SMTP): EMAIL_ALLOWED_RECIPIENTS has ${badAllowed.length} invalid address(es)`);
+  let smtp: SmtpConfig = { enabled: false, port: 587, secure: false, connectionTimeoutMs: 5_000, socketTimeoutMs: 15_000, allowedRecipients };
+  const provider = (env.EMAIL_PROVIDER || 'smtp').toLowerCase();
+  const host = pick('EMAIL_HOST', 'SMTP_HOST');
+  if (!['smtp', 'off', 'none'].includes(provider)) {
+    problems.push(`E-mail (SMTP): EMAIL_PROVIDER "${provider.slice(0, 20)}" is not supported (use "smtp": every provider offers an SMTP relay)`);
+  } else if (host && provider === 'smtp') {
+    const portRaw = pick('EMAIL_PORT', 'SMTP_PORT');
+    const secure = bool(pick('EMAIL_SECURE', 'SMTP_SECURE'), Number(portRaw) === 465);
+    const rawFrom = pick('EMAIL_FROM', 'SMTP_FROM');
+    // "Sky Link" + no-reply@x.com  ->  "Sky Link" <no-reply@x.com>.  CR/LF/quotes/angle brackets are removed from the name.
+    const fromName = (env.EMAIL_FROM_NAME || '').replace(/[\r\n"<>]+/g, ' ').trim().slice(0, 100);
+    const from = rawFrom && fromName && !rawFrom.includes('<') ? `"${fromName}" <${rawFrom.trim()}>` : rawFrom;
     const parsed = smtpSchema.safeParse({
-      host: env.SMTP_HOST,
-      port: env.SMTP_PORT ? Number(env.SMTP_PORT) : secure ? 465 : 587,
+      host,
+      port: portRaw ? Number(portRaw) : secure ? 465 : 587,
       secure,
-      user: env.SMTP_USER || undefined,
-      password: env.SMTP_PASSWORD || undefined,
-      from: env.SMTP_FROM,
+      user: pick('EMAIL_USERNAME', 'SMTP_USER'),
+      password: pick('EMAIL_PASSWORD', 'SMTP_PASSWORD'),
+      from,
+      connectionTimeoutMs: env.EMAIL_CONNECTION_TIMEOUT_MS ? Number(env.EMAIL_CONNECTION_TIMEOUT_MS) : 5_000,
+      socketTimeoutMs: env.EMAIL_SOCKET_TIMEOUT_MS ? Number(env.EMAIL_SOCKET_TIMEOUT_MS) : 15_000,
     });
     if (!parsed.success) {
-      for (const i of parsed.error.issues) problems.push(`SMTP: ${i.path.join('.') || 'config'} ${i.message}`);
+      for (const i of parsed.error.issues) problems.push(`E-mail (SMTP): ${i.path.join('.') || 'config'} ${i.message}`);
     } else if (!!parsed.data.user !== !!parsed.data.password) {
-      problems.push('SMTP: SMTP_USER and SMTP_PASSWORD must be set together');
+      problems.push('E-mail (SMTP): EMAIL_USERNAME and EMAIL_PASSWORD must be set together');
     } else {
-      smtp = { enabled: true, ...parsed.data };
+      // Delivery must be chosen EXPLICITLY, and unrestricted delivery needs two independent settings to agree:
+      //   EMAIL_DELIVERY_MODE=test  -> only EMAIL_ALLOWED_RECIPIENTS (required, all valid) ever receive mail
+      //   EMAIL_DELIVERY_MODE=live  -> every recipient, ONLY with NODE_ENV=production and no allowlist
+      // Anything else (missing / unknown mode, live outside production, a missing or invalid allowlist) fails CLOSED:
+      // the settings are kept so they can be checked, but nothing is sent. There is no override.
+      const deliveryMode = (env.EMAIL_DELIVERY_MODE ?? '').trim().toLowerCase();
+      const reason =
+        deliveryMode !== 'test' && deliveryMode !== 'live'
+          ? 'EMAIL_DELIVERY_MODE must be set to "test" (allowlisted recipients only) or "live" (production only)'
+          : badAllowed.length
+            ? 'EMAIL_ALLOWED_RECIPIENTS contains an invalid address'
+            : deliveryMode === 'test' && !allowedRecipients.length
+              ? 'EMAIL_DELIVERY_MODE=test needs EMAIL_ALLOWED_RECIPIENTS (your own address(es))'
+              : deliveryMode === 'live' && env.NODE_ENV !== 'production'
+                ? `EMAIL_DELIVERY_MODE=live is only allowed with NODE_ENV=production (NODE_ENV is "${(env.NODE_ENV || 'unset').slice(0, 20)}")`
+                : deliveryMode === 'live' && allowedRecipients.length
+                  ? 'EMAIL_DELIVERY_MODE=live must not have EMAIL_ALLOWED_RECIPIENTS (use test mode to restrict recipients)'
+                  : null;
+      const mode = deliveryMode === 'test' || deliveryMode === 'live' ? deliveryMode : undefined;
+      if (reason) {
+        smtp = { enabled: false, ...parsed.data, allowedRecipients, deliveryMode: mode };
+        problems.push(`E-mail (SMTP): DISABLED - ${reason}`);
+      } else {
+        smtp = { enabled: true, ...parsed.data, allowedRecipients, deliveryMode: mode };
+      }
     }
   }
 
@@ -134,5 +195,10 @@ export class IntegrationsConfig {
     this.smtp = cfg.smtp;
     this.problems = cfg.problems;
     for (const p of cfg.problems) this.log.warn(p);
+    if (this.smtp.enabled) {
+      const n = this.smtp.allowedRecipients.length;
+      if (n) this.log.warn(`E-mail TEST MODE: e-mail is sent ONLY to ${n} allowed recipient(s) (EMAIL_ALLOWED_RECIPIENTS); every other recipient is skipped`);
+      else this.log.warn('E-mail LIVE delivery (EMAIL_DELIVERY_MODE=live, NODE_ENV=production): every customer can receive e-mail');
+    }
   }
 }

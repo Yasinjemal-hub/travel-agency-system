@@ -36,7 +36,7 @@ function setup() {
         store.set(where.id, row);
         return row;
       }),
-      findMany: jest.fn(async () => [...store.values()]),
+      findMany: jest.fn(async () => [...store.values()].map((r) => ({ ...r, _count: { inquiries: 0, sales: 0, supportCases: 0 } }))),
     },
     auditLog: { create: jest.fn(async ({ data }: any) => void audits.push(data)) },
     domainEvent: { createMany: jest.fn(async () => ({ count: 1 })) },
@@ -130,6 +130,18 @@ describe('customer passport: masked in every response', () => {
     const toggled: any = await service.setStatus(ID, false, audit);
     expect(toggled.passportNo).toBe(MASKED);
     expect(everything([patched, toggled])).not.toContain(NUMBER);
+  });
+
+  it('portal credentials (password hash, lockout state) never appear in staff responses or audit snapshots', async () => {
+    const { service, seed, store } = setup();
+    const row = seed();
+    store.set(ID, { ...row, passwordHash: '$2b$12$portalhashportalhashportalhashportalhashportalhashpo', failedLoginAttempts: 3, lockedUntil: new Date() } as any);
+    const patched: any = await service.update(ID, { fullName: 'Abebe B' } as any, audit);
+    const toggled: any = await service.setStatus(ID, false, audit);
+    for (const res of [patched, toggled]) {
+      for (const key of ['passwordHash', 'failedLoginAttempts', 'lockedUntil']) expect(res).not.toHaveProperty(key);
+    }
+    expect(everything([patched, toggled])).not.toContain('portalhash');
   });
 
   it('the mask never shows most of a short number', () => {

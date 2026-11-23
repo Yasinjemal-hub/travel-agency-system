@@ -14,7 +14,7 @@ export const AGENCY_NAME = 'Sky Link Travel Agency';
 export const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 // Passport-like: 1-2 letters directly followed by 6-9 digits (e.g. EP1234567). References with dashes (SAL-2026-00012) are untouched.
-const PASSPORT_LIKE = /(?<![A-Za-z0-9-])[A-Za-z]{1,2}\d{6,9}(?![A-Za-z0-9-])/g;
+export const PASSPORT_LIKE = /(?<![A-Za-z0-9-])[A-Za-z]{1,2}\d{6,9}(?![A-Za-z0-9-])/g;
 
 /** A safe, escaped, length-limited value for use inside a template. */
 export function val(v: string | number | null | undefined, max = 200): string {

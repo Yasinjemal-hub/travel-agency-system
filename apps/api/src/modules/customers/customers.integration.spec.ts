@@ -59,6 +59,7 @@ function createFakePrisma() {
         (where.id.in as string[]).map((id) => ({
           ...customers.get(id),
           telegramChats: [{ chatId: BigInt(123), username: 'u', status: 'active' }],
+          _count: { inquiries: 0, sales: 0, supportCases: 0 },
         })),
       ),
       count: jest.fn(async () => customers.size),

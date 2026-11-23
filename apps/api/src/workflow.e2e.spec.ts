@@ -561,7 +561,7 @@ d('Phase 3 critical workflow (real app, real JWT, real PostgreSQL)', () => {
     app.get(ProviderRegistry).register(fakeTelegram as unknown as DeliveryProvider);
 
     // step 13 already processed this payment's event while the customer had no chat: a SKIPPED row is on record, not a lost message
-    const rows = await prisma.notification.findMany({ where: { relatedId: paymentId, type: 'THANK_YOU' } });
+    const rows = await prisma.notification.findMany({ where: { relatedId: paymentId, type: 'THANK_YOU', channel: 'TELEGRAM' } }); // the e-mail copy is its own row
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ status: 'SKIPPED', error: 'NO_LINKED_CHAT' });
 
@@ -574,7 +574,7 @@ d('Phase 3 critical workflow (real app, real JWT, real PostgreSQL)', () => {
     const { DomainEventsDispatcher } = await import('./modules/events/domain-events.dispatcher');
     const { CustomerDeliveryService } = await import('./modules/notifications/delivery/customer-delivery.service');
     await app.get(DomainEventsDispatcher).processDue(500, new Date(Date.now() + 1000));
-    const queued = await prisma.notification.findMany({ where: { relatedId: restId } });
+    const queued = await prisma.notification.findMany({ where: { relatedId: restId, channel: 'TELEGRAM' } });
     expect(queued).toHaveLength(1);
     expect(queued[0]).toMatchObject({ type: 'THANK_YOU', status: 'QUEUED', chatId });
 
