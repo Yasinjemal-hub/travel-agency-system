@@ -1,0 +1,14 @@
+# Keep secrets, local builds and logs out of every image.
+**/.env
+**/.env.*
+!.env.example
+**/node_modules
+**/dist
+**/coverage
+**/uploads
+*.log
+.git
+.cursor
+cursor
+docs
+test-phase4-e2e.js
