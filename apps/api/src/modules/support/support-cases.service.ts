@@ -445,6 +445,20 @@ export class SupportCasesService {
       // only a real resolution is announced (closing a duplicate straight from OPEN is not); a reopened case can be resolved again
       if (after.status === CaseStatus.RESOLVED) {
         await recordEvent(tx, { type: EVENT.SUPPORT_CASE_RESOLVED, aggregateType: 'support_cases', aggregateId: id, actorId: actor.id, payload: eventPayload(after) });
+      } else {
+        await recordEvent(tx, {
+          type: EVENT.SUPPORT_CASE_STATUS_CHANGED,
+          aggregateType: 'support_cases',
+          aggregateId: id,
+          actorId: actor.id,
+          payload: {
+            ...eventPayload(after),
+            previousStatus: before.status,
+            newStatus: after.status,
+            reason: dto.reason ?? null,
+            resolution: after.resolution ?? null,
+          },
+        });
       }
     });
 
@@ -466,6 +480,24 @@ export class SupportCasesService {
         await tx.supportCase.update({ where: { id }, data: { firstResponseAt: note.createdAt } });
       }
       await this.audit(tx, actor, isInternal ? 'NOTE_ADDED' : 'RESPONSE_ADDED', id, null, { commentId: note.id, isInternal });
+
+      if (!isInternal) {
+        await recordEvent(tx, {
+          type: EVENT.SUPPORT_CASE_RESPONSE_ADDED,
+          aggregateType: 'support_cases',
+          aggregateId: id,
+          actorId: actor.id,
+          dedupeKey: `support_case.response:${note.id}`,
+          payload: {
+            ...eventPayload(row),
+            commentId: note.id,
+            response: note.body,
+            authorId: actor.id,
+            isCustomerReply: false,
+          },
+        });
+      }
+
       return note;
     });
   }

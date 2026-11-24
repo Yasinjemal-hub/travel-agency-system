@@ -1,6 +1,19 @@
 import { UserNotificationType, UserRole } from '@prisma/client';
 import { PublishInput } from '../notifications/notifications.service';
-import { CustomerMessageFailedPayload, EVENT, InquiryPayload, PaymentOverduePayload, PaymentPayload, StoredEvent, SaleCreatedPayload, SupportCasePayload } from './event-types';
+import {
+  CustomerMessageFailedPayload,
+  EVENT,
+  InquiryPayload,
+  PaymentOverduePayload,
+  PaymentPayload,
+  StoredEvent,
+  SaleCreatedPayload,
+  SupportCasePayload,
+  SupportCaseResponsePayload,
+  SupportCaseStatusChangedPayload,
+  SupportCaseSlaBreachedPayload,
+  SupportCaseUnassignedPayload,
+} from './event-types';
 
 /**
  * Who is told about which business event, and what they are told. Pure (no I/O), so it is unit-tested without a
@@ -224,10 +237,11 @@ const RULES: Record<string, Rule> = {
 
   [EVENT.SUPPORT_CASE_CREATED]: (e: StoredEvent<'support_case.created'>) => {
     const p: SupportCasePayload = e.payload;
+    const isHighPriority = p.priority === 'URGENT' || p.priority === 'HIGH';
     return [
       {
         type: UserNotificationType.SUPPORT_CASE_CREATED,
-        title: `New support case ${p.caseNumber}`,
+        title: `${isHighPriority ? '[HIGH PRIORITY] ' : ''}New support case ${p.caseNumber}`,
         message: `${p.caseNumber} (${p.priority}): ${p.subject}`,
         eventKey: e.dedupeKey,
         // an owner already chosen is told; otherwise the people who can pick it up are
@@ -268,6 +282,75 @@ const RULES: Record<string, Rule> = {
         // whoever opened it (usually a sales agent) is told the outcome
         userIds: ids(p.createdBy),
         excludeUserIds: exclude(e),
+        customerId: p.customerId,
+        relatedType: 'support_cases',
+        relatedId: p.caseId,
+      },
+    ];
+  },
+
+  [EVENT.SUPPORT_CASE_RESPONSE_ADDED]: (e: StoredEvent<'support_case.response_added'>) => {
+    const p = e.payload as SupportCaseResponsePayload;
+    if (p.isCustomerReply) {
+      return [
+        {
+          type: UserNotificationType.SUPPORT_CASE_CREATED,
+          title: `Customer response: ${p.caseNumber}`,
+          message: `${p.caseNumber}: Customer replied to the case.`,
+          eventKey: e.dedupeKey,
+          ...(p.assignedTo ? { userIds: [p.assignedTo] } : { roles: [UserRole.SUPPORT_AGENT, UserRole.MANAGER] }),
+          customerId: p.customerId,
+          relatedType: 'support_cases',
+          relatedId: p.caseId,
+        },
+      ];
+    }
+    return [];
+  },
+
+  [EVENT.SUPPORT_CASE_STATUS_CHANGED]: (e: StoredEvent<'support_case.status_changed'>) => {
+    const p = e.payload as SupportCaseStatusChangedPayload;
+    return [
+      {
+        type: UserNotificationType.SUPPORT_CASE_CREATED,
+        title: `Support case status: ${p.caseNumber}`,
+        message: `${p.caseNumber} status changed from ${p.previousStatus} to ${p.newStatus}.`,
+        eventKey: e.dedupeKey,
+        userIds: ids(p.assignedTo, p.createdBy),
+        excludeUserIds: exclude(e),
+        customerId: p.customerId,
+        relatedType: 'support_cases',
+        relatedId: p.caseId,
+      },
+    ];
+  },
+
+  [EVENT.SUPPORT_CASE_SLA_BREACHED]: (e: StoredEvent<'support_case.sla_breached'>) => {
+    const p = e.payload as SupportCaseSlaBreachedPayload;
+    return [
+      {
+        type: UserNotificationType.SUPPORT_CASE_CREATED,
+        title: `[SLA BREACH] Support case ${p.caseNumber} (${p.priority})`,
+        message: `${p.caseNumber} exceeded response SLA (${p.elapsedHours.toFixed(1)}h elapsed vs ${p.slaLimitHours}h threshold).`,
+        eventKey: e.dedupeKey,
+        ...(p.assignedTo ? { userIds: [p.assignedTo] } : {}),
+        roles: [UserRole.MANAGER],
+        customerId: p.customerId,
+        relatedType: 'support_cases',
+        relatedId: p.caseId,
+      },
+    ];
+  },
+
+  [EVENT.SUPPORT_CASE_UNASSIGNED]: (e: StoredEvent<'support_case.unassigned_alert'>) => {
+    const p = e.payload as SupportCaseUnassignedPayload;
+    return [
+      {
+        type: UserNotificationType.SUPPORT_CASE_CREATED,
+        title: `[UNASSIGNED] Support case ${p.caseNumber}`,
+        message: `${p.caseNumber} (${p.priority}) has remained unassigned for ${p.unassignedMinutes} minutes.`,
+        eventKey: e.dedupeKey,
+        roles: [UserRole.SUPPORT_AGENT, UserRole.MANAGER],
         customerId: p.customerId,
         relatedType: 'support_cases',
         relatedId: p.caseId,

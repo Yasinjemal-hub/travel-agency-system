@@ -11,6 +11,8 @@ import {
   SaleCreatedPayload,
   StoredEvent,
   SupportCasePayload,
+  SupportCaseResponsePayload,
+  SupportCaseStatusChangedPayload,
 } from './event-types';
 
 /**
@@ -89,6 +91,43 @@ export function customerEmailsFor(event: StoredEvent): CustomerEmailDraft[] {
     case EVENT.SUPPORT_CASE_CREATED: {
       const p = event.payload as SupportCasePayload;
       return [{ customerId: p.customerId, type: NotificationType.SUPPORT_CONFIRMATION, template: 'support_confirmation', data: { caseNumber: p.caseNumber, subject: p.subject }, idempotencyKey: key(event.dedupeKey), relatedType: 'support_cases', relatedId: p.caseId, createdBy: p.createdBy }];
+    }
+    case EVENT.SUPPORT_CASE_RESPONSE_ADDED: {
+      const p = event.payload as SupportCaseResponsePayload;
+      if (p.isCustomerReply) return [];
+      return [
+        {
+          customerId: p.customerId,
+          type: NotificationType.SUPPORT_RESPONSE,
+          template: 'support_update',
+          data: { caseNumber: p.caseNumber, update: p.response },
+          idempotencyKey: key(`support_response:${p.commentId}`),
+          relatedType: 'support_cases',
+          relatedId: p.caseId,
+          createdBy: p.authorId,
+        },
+      ];
+    }
+    case EVENT.SUPPORT_CASE_STATUS_CHANGED: {
+      const p = event.payload as SupportCaseStatusChangedPayload;
+      if (p.newStatus === 'WAITING_FOR_CUSTOMER') {
+        return [
+          {
+            customerId: p.customerId,
+            type: NotificationType.SUPPORT_RESPONSE,
+            template: 'support_update',
+            data: {
+              caseNumber: p.caseNumber,
+              update: `Your support request is waiting for your input. ${p.reason ? `Details: ${p.reason}` : 'Please sign in to your customer portal or reply to this message.'}`,
+            },
+            idempotencyKey: key(`support_status:${p.caseId}:${p.newStatus}`),
+            relatedType: 'support_cases',
+            relatedId: p.caseId,
+            createdBy: null,
+          },
+        ];
+      }
+      return [];
     }
     case EVENT.SUPPORT_CASE_RESOLVED: {
       const p = event.payload as SupportCasePayload;

@@ -24,6 +24,10 @@ export const EVENT = {
   SUPPORT_CASE_CREATED: 'support_case.created',
   SUPPORT_CASE_ASSIGNED: 'support_case.assigned',
   SUPPORT_CASE_RESOLVED: 'support_case.resolved',
+  SUPPORT_CASE_RESPONSE_ADDED: 'support_case.response_added',
+  SUPPORT_CASE_STATUS_CHANGED: 'support_case.status_changed',
+  SUPPORT_CASE_SLA_BREACHED: 'support_case.sla_breached',
+  SUPPORT_CASE_UNASSIGNED: 'support_case.unassigned_alert',
 } as const;
 
 export type EventType = (typeof EVENT)[keyof typeof EVENT];
@@ -114,6 +118,30 @@ export interface SupportCasePayload {
   previousAssignee?: string | null;
 }
 
+export interface SupportCaseResponsePayload extends SupportCasePayload {
+  commentId: string;
+  response: string;
+  authorId: string | null;
+  isCustomerReply: boolean;
+}
+
+export interface SupportCaseStatusChangedPayload extends SupportCasePayload {
+  previousStatus: string;
+  newStatus: string;
+  reason?: string | null;
+  resolution?: string | null;
+}
+
+export interface SupportCaseSlaBreachedPayload extends SupportCasePayload {
+  elapsedHours: number;
+  slaLimitHours: number;
+  unresponded: boolean;
+}
+
+export interface SupportCaseUnassignedPayload extends SupportCasePayload {
+  unassignedMinutes: number;
+}
+
 export interface EventPayloads {
   'customer.created': CustomerCreatedPayload;
   'inquiry.created': InquiryPayload;
@@ -132,6 +160,10 @@ export interface EventPayloads {
   'support_case.created': SupportCasePayload;
   'support_case.assigned': SupportCasePayload;
   'support_case.resolved': SupportCasePayload;
+  'support_case.response_added': SupportCaseResponsePayload;
+  'support_case.status_changed': SupportCaseStatusChangedPayload;
+  'support_case.sla_breached': SupportCaseSlaBreachedPayload;
+  'support_case.unassigned_alert': SupportCaseUnassignedPayload;
 }
 
 /** A stored event as the dispatcher sees it. */

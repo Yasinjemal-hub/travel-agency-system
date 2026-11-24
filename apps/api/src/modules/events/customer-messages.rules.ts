@@ -1,5 +1,14 @@
 import { NotificationType } from '@prisma/client';
-import { DepartureReminderPayload, EVENT, PaymentOverduePayload, PaymentPayload, StoredEvent, SupportCasePayload } from './event-types';
+import {
+  DepartureReminderPayload,
+  EVENT,
+  PaymentOverduePayload,
+  PaymentPayload,
+  StoredEvent,
+  SupportCasePayload,
+  SupportCaseResponsePayload,
+  SupportCaseStatusChangedPayload,
+} from './event-types';
 
 /**
  * Which business events send a message to the CUSTOMER (the approved set), and the exact text. Plain text on purpose:
@@ -94,6 +103,52 @@ export function customerMessagesFor(event: StoredEvent): CustomerMessageDraft[] 
           createdBy: null,
         },
       ];
+    }
+    case EVENT.SUPPORT_CASE_CREATED: {
+      const p = event.payload as SupportCasePayload;
+      return [
+        {
+          customerId: p.customerId,
+          type: NotificationType.SUPPORT_CONFIRMATION,
+          body: `We have received your support request ${p.caseNumber} ("${p.subject}"). Our support team will attend to your request shortly.\n\n${AGENCY_SIGNATURE}`,
+          idempotencyKey: `tg:support_created:${p.caseId}`,
+          relatedType: 'support_cases',
+          relatedId: p.caseId,
+          createdBy: p.createdBy,
+        },
+      ];
+    }
+    case EVENT.SUPPORT_CASE_RESPONSE_ADDED: {
+      const p = event.payload as SupportCaseResponsePayload;
+      if (p.isCustomerReply) return [];
+      return [
+        {
+          customerId: p.customerId,
+          type: NotificationType.SUPPORT_RESPONSE,
+          body: `Update on your support request ${p.caseNumber}:\n\n${p.response}\n\n${AGENCY_SIGNATURE}`,
+          idempotencyKey: `tg:support_response:${p.commentId}`,
+          relatedType: 'support_cases',
+          relatedId: p.caseId,
+          createdBy: p.authorId,
+        },
+      ];
+    }
+    case EVENT.SUPPORT_CASE_STATUS_CHANGED: {
+      const p = event.payload as SupportCaseStatusChangedPayload;
+      if (p.newStatus === 'WAITING_FOR_CUSTOMER') {
+        return [
+          {
+            customerId: p.customerId,
+            type: NotificationType.SUPPORT_RESPONSE,
+            body: `Your support request ${p.caseNumber} is waiting for your input. ${p.reason ? `Details: ${p.reason}` : 'Please reply to this chat.'}\n\n${AGENCY_SIGNATURE}`,
+            idempotencyKey: `tg:support_status:${p.caseId}:${p.newStatus}`,
+            relatedType: 'support_cases',
+            relatedId: p.caseId,
+            createdBy: null,
+          },
+        ];
+      }
+      return [];
     }
     case EVENT.SUPPORT_CASE_RESOLVED: {
       const p = event.payload as SupportCasePayload;
