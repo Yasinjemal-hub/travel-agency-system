@@ -26,6 +26,21 @@ describe('event -> notification rules', () => {
     expect([...KNOWN_EVENT_TYPES].sort()).toEqual(Object.values(EVENT).sort());
   });
 
+  it('only the creation of a support case is typed SUPPORT_CASE_CREATED; replies, status changes, SLA and unassigned alerts are SUPPORT_CASE_UPDATED', () => {
+    const owned = { ...supportCase, assignedTo: SUPPORT };
+    expect(notificationsFor(ev(EVENT.SUPPORT_CASE_CREATED, supportCase)).map((n) => n.type)).toEqual([UserNotificationType.SUPPORT_CASE_CREATED]);
+    const updates = [
+      ev(EVENT.SUPPORT_CASE_RESPONSE_ADDED, { ...owned, commentId: 'c1', response: 'hi', authorId: null, isCustomerReply: true }),
+      ev(EVENT.SUPPORT_CASE_STATUS_CHANGED, { ...owned, previousStatus: 'OPEN', newStatus: 'IN_PROGRESS' }),
+      ev(EVENT.SUPPORT_CASE_SLA_BREACHED, { ...owned, elapsedHours: 30, slaLimitHours: 24, unresponded: true }),
+      ev(EVENT.SUPPORT_CASE_UNASSIGNED, { ...supportCase, unassignedMinutes: 90 }),
+    ];
+    for (const e of updates) {
+      const types = notificationsFor(e).map((n) => n.type);
+      expect([e.type, types.length > 0 && types.every((t) => t === UserNotificationType.SUPPORT_CASE_UPDATED)]).toEqual([e.type, true]);
+    }
+  });
+
   it('an unknown event type throws, so it becomes FAILED instead of vanishing', () => {
     expect(() => notificationsFor(ev('nope.nothing' as any, {}))).toThrow(/No notification rule/);
   });

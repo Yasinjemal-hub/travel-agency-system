@@ -110,7 +110,8 @@ export function customerMessagesFor(event: StoredEvent): CustomerMessageDraft[] 
         {
           customerId: p.customerId,
           type: NotificationType.SUPPORT_CONFIRMATION,
-          body: `We have received your support request ${p.caseNumber} ("${p.subject}"). Our support team will attend to your request shortly.\n\n${AGENCY_SIGNATURE}`,
+          // Case number only, never the subject: a case opened by staff may carry an internal subject.
+          body: `We have received your support request ${p.caseNumber}. Our support team will attend to your request shortly.\n\n${AGENCY_SIGNATURE}`,
           idempotencyKey: `tg:support_created:${p.caseId}`,
           relatedType: 'support_cases',
           relatedId: p.caseId,

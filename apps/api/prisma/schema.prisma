@@ -674,6 +674,7 @@ enum UserNotificationType {
   SUPPORT_CASE_CREATED
   SUPPORT_CASE_ASSIGNED
   SUPPORT_CASE_RESOLVED
+  SUPPORT_CASE_UPDATED // customer reply, status change, SLA breach, unassigned alert (not a new case)
   PAYMENT_OVERDUE
   CUSTOMER_MESSAGE_FAILED
   NEW_CUSTOMER_MESSAGE

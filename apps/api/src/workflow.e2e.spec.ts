@@ -475,8 +475,10 @@ d('Phase 3 critical workflow (real app, real JWT, real PostgreSQL)', () => {
     const types = async (who: string) => ((await call('GET', '/notifications', who)).body.data ?? []).filter((n: any) => n.relatedId === supportCaseId).map((n: any) => n.type);
     // the support agent hears about the new, unassigned case; their own later assign / resolve actions do not notify them...
     expect(await types('support')).toEqual(['SUPPORT_CASE_CREATED']);
-    expect(await types('agent')).toEqual(['SUPPORT_CASE_RESOLVED']); // ...but the agent who opened it hears the outcome
-    expect(await prisma.domainEvent.count({ where: { aggregateId: supportCaseId } })).toBe(3); // created, assigned, resolved
+    // ...but the agent who opened it hears the progress (status change, as an UPDATE, not a new case) and the outcome
+    expect((await types('agent')).sort()).toEqual(['SUPPORT_CASE_RESOLVED', 'SUPPORT_CASE_UPDATED']);
+    const evTypes = (await prisma.domainEvent.findMany({ where: { aggregateId: supportCaseId }, select: { type: true } })).map((e) => e.type).sort();
+    expect(evTypes).toEqual(['support_case.assigned', 'support_case.created', 'support_case.resolved', 'support_case.status_changed']); // the internal note records none
     const tl = await call('GET', `/customers/${customerId}/history`, 'agent');
     expect(JSON.stringify(tl.body)).toContain(r.body.caseNumber);
   });
@@ -515,16 +517,21 @@ d('Phase 3 critical workflow (real app, real JWT, real PostgreSQL)', () => {
 
   // ═══════════════════════ Phase 4: integrations and automation ═══════════════════════
 
-  it('17. Staff preferences: in-app is always on; Telegram / e-mail are optional, validated, and never required', async () => {
+  it('17. Staff preferences: in-app is on by default (essential types always); Telegram / e-mail are optional, validated, and never required', async () => {
     expect((await call('GET', '/notifications/preferences', null)).status).toBe(401);
     const got = await call('GET', '/notifications/preferences', 'agent'); // not read as a notification id
     expect(got.status).toBe(200);
-    expect(got.body).toMatchObject({ inApp: { enabled: true, changeable: false }, preferences: [], channels: { telegram: { available: false, linked: false }, email: { available: false } } });
+    // Phase 4.3: in-app is on unless switched off per type, and the essential types can never be switched off
+    expect(got.body).toMatchObject({ inApp: { defaultEnabled: true, essentialTypes: expect.arrayContaining(['PAYMENT_OVERDUE', 'CUSTOMER_MESSAGE_FAILED']) }, preferences: [], channels: { telegram: { available: false, linked: false }, email: { available: false } } });
     expect(got.body.channels.email.address).toMatch(/^.\*\*\*@test\.local$/);
 
-    for (const body of [{}, { preferences: [] }, { preferences: [{ type: 'NEW_SALE', channel: 'IN_APP', enabled: true }] }, { preferences: [{ type: 'NOPE', channel: 'EMAIL', enabled: true }] }, { preferences: [{ type: 'NEW_SALE', channel: 'EMAIL', enabled: 'yes' }] }, { preferences: [{ type: 'NEW_SALE', channel: 'EMAIL', enabled: true, extra: 1 }] }]) {
+    for (const body of [{}, { preferences: [] }, { preferences: [{ type: 'NOPE', channel: 'EMAIL', enabled: true }] }, { preferences: [{ type: 'NEW_SALE', channel: 'EMAIL', enabled: 'yes' }] }, { preferences: [{ type: 'NEW_SALE', channel: 'EMAIL', enabled: true, extra: 1 }] }]) {
       expect([JSON.stringify(body), (await call('PUT', '/notifications/preferences', 'agent', body)).status]).toEqual([JSON.stringify(body), 400]);
     }
+    // in-app: switching it on is the default (accepted, nothing stored); an essential type can never be switched off
+    expect((await call('PUT', '/notifications/preferences', 'agent', { preferences: [{ type: 'NEW_SALE', channel: 'IN_APP', enabled: true }] })).status).toBe(200);
+    const essential = await call('PUT', '/notifications/preferences', 'agent', { preferences: [{ type: 'PAYMENT_OVERDUE', channel: 'IN_APP', enabled: false }] });
+    expect([essential.status, essential.body.error.code]).toEqual([409, 'ESSENTIAL_NOTIFICATION']);
     // neither provider is configured here: turning a channel on is refused, nothing is stored, the core workflow is unaffected
     const email = await call('PUT', '/notifications/preferences', 'agent', { preferences: [{ type: 'NEW_SALE', channel: 'EMAIL', enabled: true }] });
     expect([email.status, email.body.error.code]).toEqual([409, 'CHANNEL_NOT_AVAILABLE']);

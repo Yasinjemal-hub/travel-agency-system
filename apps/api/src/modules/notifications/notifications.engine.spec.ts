@@ -242,7 +242,7 @@ describe('preferences: categories and in-app', () => {
   it('a category applies to every type in it', async () => {
     const { svc, calls } = setup();
     await svc.update('u1', [{ category: 'SUPPORT', channel: NotificationChannel.EMAIL, enabled: true }]);
-    expect(calls.filter((c) => c[0] === 'upsert').map((c) => c[1].type).sort()).toEqual(['SUPPORT_CASE_ASSIGNED', 'SUPPORT_CASE_CREATED', 'SUPPORT_CASE_RESOLVED']);
+    expect(calls.filter((c) => c[0] === 'upsert').map((c) => c[1].type).sort()).toEqual(['SUPPORT_CASE_ASSIGNED', 'SUPPORT_CASE_CREATED', 'SUPPORT_CASE_RESOLVED', 'SUPPORT_CASE_UPDATED']);
   });
 
   it('switching in-app off stores an opt-out row; switching it on removes it', async () => {

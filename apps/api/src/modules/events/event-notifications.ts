@@ -294,7 +294,7 @@ const RULES: Record<string, Rule> = {
     if (p.isCustomerReply) {
       return [
         {
-          type: UserNotificationType.SUPPORT_CASE_CREATED,
+          type: UserNotificationType.SUPPORT_CASE_UPDATED,
           title: `Customer response: ${p.caseNumber}`,
           message: `${p.caseNumber}: Customer replied to the case.`,
           eventKey: e.dedupeKey,
@@ -312,7 +312,7 @@ const RULES: Record<string, Rule> = {
     const p = e.payload as SupportCaseStatusChangedPayload;
     return [
       {
-        type: UserNotificationType.SUPPORT_CASE_CREATED,
+        type: UserNotificationType.SUPPORT_CASE_UPDATED,
         title: `Support case status: ${p.caseNumber}`,
         message: `${p.caseNumber} status changed from ${p.previousStatus} to ${p.newStatus}.`,
         eventKey: e.dedupeKey,
@@ -329,7 +329,7 @@ const RULES: Record<string, Rule> = {
     const p = e.payload as SupportCaseSlaBreachedPayload;
     return [
       {
-        type: UserNotificationType.SUPPORT_CASE_CREATED,
+        type: UserNotificationType.SUPPORT_CASE_UPDATED,
         title: `[SLA BREACH] Support case ${p.caseNumber} (${p.priority})`,
         message: `${p.caseNumber} exceeded response SLA (${p.elapsedHours.toFixed(1)}h elapsed vs ${p.slaLimitHours}h threshold).`,
         eventKey: e.dedupeKey,
@@ -346,7 +346,7 @@ const RULES: Record<string, Rule> = {
     const p = e.payload as SupportCaseUnassignedPayload;
     return [
       {
-        type: UserNotificationType.SUPPORT_CASE_CREATED,
+        type: UserNotificationType.SUPPORT_CASE_UPDATED,
         title: `[UNASSIGNED] Support case ${p.caseNumber}`,
         message: `${p.caseNumber} (${p.priority}) has remained unassigned for ${p.unassignedMinutes} minutes.`,
         eventKey: e.dedupeKey,

@@ -90,7 +90,8 @@ export function customerEmailsFor(event: StoredEvent): CustomerEmailDraft[] {
     }
     case EVENT.SUPPORT_CASE_CREATED: {
       const p = event.payload as SupportCasePayload;
-      return [{ customerId: p.customerId, type: NotificationType.SUPPORT_CONFIRMATION, template: 'support_confirmation', data: { caseNumber: p.caseNumber, subject: p.subject }, idempotencyKey: key(event.dedupeKey), relatedType: 'support_cases', relatedId: p.caseId, createdBy: p.createdBy }];
+      // Case number only, never the subject: a case opened by staff may carry an internal subject.
+      return [{ customerId: p.customerId, type: NotificationType.SUPPORT_CONFIRMATION, template: 'support_confirmation', data: { caseNumber: p.caseNumber }, idempotencyKey: key(event.dedupeKey), relatedType: 'support_cases', relatedId: p.caseId, createdBy: p.createdBy }];
     }
     case EVENT.SUPPORT_CASE_RESPONSE_ADDED: {
       const p = event.payload as SupportCaseResponsePayload;

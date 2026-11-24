@@ -1,4 +1,5 @@
 import { NotificationType } from '@prisma/client';
+import { customerEmailsFor } from './customer-emails.rules';
 import { AGENCY_SIGNATURE, customerMessagesFor, reminderKey } from './customer-messages.rules';
 import { EVENT, StoredEvent } from './event-types';
 
@@ -41,8 +42,16 @@ describe('which events message the customer (the approved set)', () => {
     expect(m.body).toContain('SUP-2026-00001');
   });
 
+  it('support_case.created -> a confirmation with the case number, sent once per case', () => {
+    const [m] = customerMessagesFor(ev(EVENT.SUPPORT_CASE_CREATED, supportCase));
+    expect(m).toMatchObject({ customerId: CUSTOMER, type: NotificationType.SUPPORT_CONFIRMATION, relatedType: 'support_cases', relatedId: 'k1' });
+    expect(m.body).toContain('SUP-2026-00001');
+    expect(m.body).toContain(AGENCY_SIGNATURE);
+    expect(m.idempotencyKey).toBe(customerMessagesFor(ev(EVENT.SUPPORT_CASE_CREATED, supportCase))[0].idempotencyKey);
+  });
+
   it('every other event sends nothing to the customer', () => {
-    for (const type of [EVENT.SALE_CREATED, EVENT.PAYMENT_RECORDED, EVENT.SUPPORT_CASE_CREATED, EVENT.SUPPORT_CASE_ASSIGNED, EVENT.CUSTOMER_CREATED, EVENT.INQUIRY_CREATED, EVENT.INQUIRY_ASSIGNED, EVENT.INQUIRY_FOLLOW_UP_DUE, EVENT.CUSTOMER_MESSAGE_FAILED]) {
+    for (const type of [EVENT.SALE_CREATED, EVENT.PAYMENT_RECORDED, EVENT.SUPPORT_CASE_ASSIGNED, EVENT.CUSTOMER_CREATED, EVENT.INQUIRY_CREATED, EVENT.INQUIRY_ASSIGNED, EVENT.INQUIRY_FOLLOW_UP_DUE, EVENT.CUSTOMER_MESSAGE_FAILED]) {
       expect([type, customerMessagesFor(ev(type, {}))]).toEqual([type, []]);
     }
   });
@@ -52,6 +61,14 @@ describe('customer message content is safe', () => {
   it('never contains the case subject, descriptions, resolution text or internal data', () => {
     const [m] = customerMessagesFor(ev(EVENT.SUPPORT_CASE_RESOLVED, { ...supportCase, description: 'INTERNAL-DESC', resolution: 'INTERNAL-RES' }));
     expect(m.body).not.toMatch(/INTERNAL/);
+  });
+
+  it('the support confirmation never carries the case subject (staff may have written it), on Telegram or by e-mail', () => {
+    const [tg] = customerMessagesFor(ev(EVENT.SUPPORT_CASE_CREATED, supportCase));
+    expect(tg.body).not.toContain('INTERNAL-SUBJECT');
+    const [mail] = customerEmailsFor(ev(EVENT.SUPPORT_CASE_CREATED, supportCase));
+    expect(mail.data).toMatchObject({ caseNumber: 'SUP-2026-00001' });
+    expect(JSON.stringify(mail.data)).not.toContain('INTERNAL-SUBJECT');
   });
 
   it('is plain text: a hostile value cannot become markup, because no markup is ever produced', () => {

@@ -20,6 +20,7 @@ export const REPLIES = {
   alreadyLinked: 'This Telegram account is already linked. Please contact your travel agent if you need help.',
   notLinked: 'This chat is not linked to a customer account yet. Please open the personal link your travel agent gave you.',
   received: 'Thank you, we received your message and will reply soon.',
+  conversationStarted: 'Thank you! Your message has been received by our travel team. An agent will reply to you here shortly.',
   throttled: 'You have requested several registration links recently. Please wait a while and try again.',
   linkedWithoutPortal: 'Your Telegram is linked to a customer profile created by the agency. To get customer portal access, please contact your travel agent.',
   error: 'Sorry, something went wrong. Please try again in a moment.',
@@ -90,8 +91,8 @@ export class TelegramUpdateHandler {
       return;
     }
 
-    // Store in unified conversation system
-    let isNew = false;
+    // Store in unified conversation system. `null` = the conversation step did not run (module absent or it failed).
+    let isNew: boolean | null = null;
     if (this.conversations) {
       try {
         const convResult = await this.conversations.handleInboundTelegram(chat.customerId, text, m.message_id);
@@ -104,9 +105,10 @@ export class TelegramUpdateHandler {
     await this.prisma.incomingMessage.create({ data: { chatId, customerId: chat.customerId, text: text.slice(0, 4000) } });
     structuredLog(this.log, 'log', 'incoming customer message stored', { chat: shortHash(chatId), customerId: chat.customerId });
 
-    if (isNew) {
-      await this.reply(chatId, 'Thank you! Your message has been received by our travel team. An agent will reply to you here shortly.');
-    }
+    // A new conversation is acknowledged once; inside an ongoing one the agent answers. If the conversation step did not
+    // run, the customer still gets the plain receipt: the message is stored for the agents and must not go unanswered.
+    if (isNew === true) await this.reply(chatId, REPLIES.conversationStarted);
+    else if (isNew === null) await this.reply(chatId, REPLIES.received);
   }
 
   private async onStart(m: Record<string, any>, chatId: bigint, payload?: string) {
