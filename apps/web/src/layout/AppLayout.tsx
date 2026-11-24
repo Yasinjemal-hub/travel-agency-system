@@ -1,12 +1,15 @@
 import { useState } from 'react';
 import { Avatar, Button, Drawer, Dropdown } from 'antd';
 import type { MenuProps } from 'antd';
-import { ChevronDown, Compass, KeyRound, LogOut, Menu as MenuIcon, MessageSquare, Users } from 'lucide-react';
+import { ChevronDown, Compass, KeyRound, LifeBuoy, LogOut, Menu as MenuIcon, MessageSquare, Plane, Receipt, Users } from 'lucide-react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 
 const NAV = [
   { to: '/customers', label: 'Customers', icon: Users },
+  { to: '/inquiries', label: 'Inquiries', icon: Plane },
+  { to: '/sales', label: 'Sales', icon: Receipt },
+  { to: '/support', label: 'Support cases', icon: LifeBuoy },
   { to: '/inbox', label: 'Agent Inbox', icon: MessageSquare },
 ];
 

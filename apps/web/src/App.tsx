@@ -9,6 +9,15 @@ import CustomerListPage from './features/customers/CustomerListPage';
 import CustomerFormPage from './features/customers/CustomerFormPage';
 import CustomerDetailPage from './features/customers/CustomerDetailPage';
 import ConversationsInboxPage from './features/conversations/ConversationsInboxPage';
+import InquiryListPage from './features/inquiries/InquiryListPage';
+import InquiryFormPage from './features/inquiries/InquiryFormPage';
+import InquiryDetailPage from './features/inquiries/InquiryDetailPage';
+import SaleListPage from './features/sales/SaleListPage';
+import SaleFormPage from './features/sales/SaleFormPage';
+import SaleDetailPage from './features/sales/SaleDetailPage';
+import SupportListPage from './features/support/SupportListPage';
+import SupportFormPage from './features/support/SupportFormPage';
+import SupportDetailPage from './features/support/SupportDetailPage';
 import PortalRoutes from './portal/PortalPages';
 import RegisterTelegramPage from './portal/RegisterTelegramPage';
 
@@ -48,6 +57,16 @@ export default function App() {
         <Route path="/customers/new" element={<CustomerFormPage />} />
         <Route path="/customers/:id" element={<CustomerDetailPage />} />
         <Route path="/customers/:id/edit" element={<CustomerFormPage />} />
+        <Route path="/inquiries" element={<InquiryListPage />} />
+        <Route path="/inquiries/new" element={<InquiryFormPage />} />
+        <Route path="/inquiries/:id" element={<InquiryDetailPage />} />
+        <Route path="/inquiries/:id/edit" element={<InquiryFormPage />} />
+        <Route path="/sales" element={<SaleListPage />} />
+        <Route path="/sales/new" element={<SaleFormPage />} />
+        <Route path="/sales/:id" element={<SaleDetailPage />} />
+        <Route path="/support" element={<SupportListPage />} />
+        <Route path="/support/new" element={<SupportFormPage />} />
+        <Route path="/support/:id" element={<SupportDetailPage />} />
         <Route path="/inbox" element={<ConversationsInboxPage />} />
         <Route path="/inbox/:id" element={<ConversationsInboxPage />} />
         <Route

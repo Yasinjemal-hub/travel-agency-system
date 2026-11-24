@@ -30,3 +30,14 @@ describe('SRS date/time formatting (DD/MM/YYYY, 24h, EAT)', () => {
     expect(new Date(eatDayEnd('2026-01-31')).toISOString()).toBe('2026-01-31T20:59:59.999Z');
   });
 });
+
+describe('formatMoney', () => {
+  it('formats decimal strings with two decimals and the currency', async () => {
+    const { formatMoney } = await import('./format');
+    expect(formatMoney('83000', 'ETB')).toBe('83,000.00 ETB');
+    expect(formatMoney('0.5', 'USD')).toBe('0.50 USD');
+    expect(formatMoney(1234.567)).toBe('1,234.57');
+    expect(formatMoney(null, 'ETB')).toBe('—');
+    expect(formatMoney('abc', 'ETB')).toBe('—');
+  });
+});

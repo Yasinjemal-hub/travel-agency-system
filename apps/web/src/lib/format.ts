@@ -51,3 +51,12 @@ export function eatDayStart(day: string): string {
 export function eatDayEnd(day: string): string {
   return `${day}T23:59:59.999+03:00`;
 }
+
+/** "83000" + "ETB" → "83,000.00 ETB". Amounts arrive as decimal strings; they are only displayed, never added up here. */
+export function formatMoney(amount: string | number | null | undefined, currency?: string | null): string {
+  if (amount === null || amount === undefined || amount === '') return '—';
+  const n = Number(amount);
+  if (!Number.isFinite(n)) return '—';
+  const s = n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return currency ? `${s} ${currency}` : s;
+}

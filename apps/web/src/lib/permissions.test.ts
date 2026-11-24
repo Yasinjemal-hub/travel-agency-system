@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PERMISSION_MATRIX } from '../../../api/src/common/constants/permissions.matrix';
-import { CUSTOMER_PERMISSIONS, canCustomers, type Role } from './permissions';
+import { CUSTOMER_PERMISSIONS, PERMISSIONS, can, canCustomers, type Area, type Role } from './permissions';
 
 describe('customer permissions', () => {
   it('matches the backend permission matrix exactly', () => {
@@ -8,6 +8,22 @@ describe('customer permissions', () => {
     for (const role of Object.keys(PERMISSION_MATRIX) as Role[]) {
       expect([...CUSTOMER_PERMISSIONS[role]].sort()).toEqual([...(PERMISSION_MATRIX[role].CUSTOMERS ?? [])].sort());
     }
+  });
+
+  it('every area the staff screens use matches the backend permission matrix exactly', () => {
+    for (const role of Object.keys(PERMISSION_MATRIX) as Role[]) {
+      for (const area of Object.keys(PERMISSIONS[role]) as Area[]) {
+        expect([role, area, [...PERMISSIONS[role][area]].sort()]).toEqual([role, area, [...(PERMISSION_MATRIX[role][area] ?? [])].sort()]);
+      }
+    }
+  });
+
+  it('can() answers per area and role', () => {
+    expect(can('FINANCE_OFFICER', 'PAYMENTS', 'UPDATE')).toBe(true);
+    expect(can('SALES_AGENT', 'PAYMENTS', 'UPDATE')).toBe(false);
+    expect(can('SUPPORT_AGENT', 'SALES', 'UPDATE')).toBe(false);
+    expect(can('MANAGER', 'USERS_AUDIT', 'READ')).toBe(true);
+    expect(can(null, 'SUPPORT', 'READ')).toBe(false);
   });
 
   it('hides create/update from read-only roles and handles a missing role', () => {
