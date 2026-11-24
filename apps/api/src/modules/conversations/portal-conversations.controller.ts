@@ -59,7 +59,10 @@ export class PortalConversationsController {
 
   @Get(':id/stream')
   @Sse()
-  streamConversation(@Param('id', ParseUUIDPipe) id: string): Observable<MessageEvent> {
+  async streamConversation(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string): Promise<Observable<MessageEvent>> {
+    // Ownership first (404 for a foreign or unknown conversation): the stream carries message text and names.
+    // Nest awaits this before opening the event stream, so a refusal is an ordinary HTTP error.
+    await this.service.assertCustomerOwnsConversation(customerIdOf(req), id);
     return this.events.streamForConversation(id);
   }
 

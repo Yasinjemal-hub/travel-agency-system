@@ -378,6 +378,15 @@ d('Notification Management API (real PostgreSQL)', () => {
   // ───────────────────────── delivery status & retry ─────────────────────────
 
   describe('external delivery, failures and retry', () => {
+    // Since Phase 4.3 an external copy is only sent while its user has that channel switched on for the type (otherwise
+    // it is CANCELLED as OPT_OUT, covered in phase4.e2e). These recipients have opted in, as a real user would.
+    beforeAll(async () => {
+      await prisma.notificationPreference.createMany({
+        data: [users.agentA, users.agentB].map((u) => ({ userId: u.id, type: UserNotificationType.NEW_SALE, channel: NotificationChannel.TELEGRAM, enabled: true })),
+        skipDuplicates: true,
+      });
+    });
+
     beforeEach(() => {
       behaviour.mode = 'ok';
       behaviour.delayMs = 0;

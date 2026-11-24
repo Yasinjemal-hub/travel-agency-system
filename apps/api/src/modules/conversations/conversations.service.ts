@@ -161,6 +161,12 @@ export class ConversationsService {
     });
   }
 
+  /** Read-only ownership check (no read receipts, no message load): 404 unless the conversation is this customer's. */
+  async assertCustomerOwnsConversation(customerId: string, conversationId: string): Promise<void> {
+    const conv = await this.prisma.conversation.findFirst({ where: { id: conversationId, customerId }, select: { id: true } });
+    if (!conv) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Conversation not found' });
+  }
+
   async getCustomerConversation(customerId: string, conversationId: string) {
     const conv = await this.prisma.conversation.findFirst({
       where: { id: conversationId, customerId },

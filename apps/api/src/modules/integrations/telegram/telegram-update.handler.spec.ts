@@ -4,7 +4,7 @@ import { TelegramWebhookGuard } from './telegram-webhook.controller';
 const TOKEN43 = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNO12'; // 43 chars: a customer token
 const STAFF_TOKEN = `staff_${TOKEN43}`;
 
-function setup(over: { chat?: any; verify?: jest.Mock; staffVerify?: jest.Mock; onStart?: jest.Mock } = {}) {
+function setup(over: { chat?: any; verify?: jest.Mock; staffVerify?: jest.Mock; onStart?: jest.Mock; conversations?: any } = {}) {
   const sent: Array<[string, string]> = [];
   const prisma: any = {
     telegramChat: { findUnique: jest.fn().mockResolvedValue(over.chat ?? null), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
@@ -14,7 +14,7 @@ function setup(over: { chat?: any; verify?: jest.Mock; staffVerify?: jest.Mock; 
   const staffLinks: any = { verify: over.staffVerify ?? jest.fn().mockResolvedValue({ userId: 'u1' }), forgetChat: jest.fn().mockResolvedValue({ count: 1 }) };
   const telegram: any = { api: { sendMessage: jest.fn(async (chat: string, text: string) => sent.push([chat, text])) } };
   const registration: any = { onStart: over.onStart ?? jest.fn().mockResolvedValue({ kind: 'link', url: 'https://x.test/register/telegram/T', expiresAt: new Date(Date.now() + 30 * 60_000) }) };
-  const handler = new TelegramUpdateHandler(prisma, chats, staffLinks, telegram, {} as any, registration);
+  const handler = new TelegramUpdateHandler(prisma, chats, staffLinks, telegram, {} as any, registration, over.conversations);
   return { handler, prisma, chats, staffLinks, sent, registration };
 }
 
@@ -102,10 +102,39 @@ describe('TelegramUpdateHandler', () => {
   });
 
   describe('messages from customers', () => {
-    it('stores the text of a linked, verified customer for the agents, and acknowledges', async () => {
-      const { handler, prisma, sent } = setup({ chat: { isVerified: true, customerId: 'cust-1' } });
-      await handler.handle(msg('Can I change my seat?'));
+    const linked = { chat: { isVerified: true, customerId: 'cust-1' } };
+    const stored = (prisma: any) =>
       expect(prisma.incomingMessage.create).toHaveBeenCalledWith({ data: { chatId: 555n, customerId: 'cust-1', text: 'Can I change my seat?' } });
+
+    it('a message that starts a new conversation is stored for the agents and acknowledged once', async () => {
+      const conversations = { handleInboundTelegram: jest.fn().mockResolvedValue({ isNew: true }) };
+      const { handler, prisma, sent } = setup({ ...linked, conversations });
+      await handler.handle(msg('Can I change my seat?'));
+      expect(conversations.handleInboundTelegram).toHaveBeenCalledWith('cust-1', 'Can I change my seat?', 1);
+      stored(prisma);
+      expect(sent).toEqual([['555', REPLIES.conversationStarted]]);
+    });
+
+    it('a message in an ongoing conversation is stored without an automatic reply (the agent answers in the chat)', async () => {
+      const conversations = { handleInboundTelegram: jest.fn().mockResolvedValue({ isNew: false }) };
+      const { handler, prisma, sent } = setup({ ...linked, conversations });
+      await handler.handle(msg('Can I change my seat?'));
+      stored(prisma);
+      expect(sent).toEqual([]);
+    });
+
+    it('if the conversation cannot be recorded, the message is still stored and the customer still gets a receipt', async () => {
+      const conversations = { handleInboundTelegram: jest.fn().mockRejectedValue(new Error('db down')) };
+      const { handler, prisma, sent } = setup({ ...linked, conversations });
+      await expect(handler.handle(msg('Can I change my seat?'))).resolves.toBeUndefined();
+      stored(prisma);
+      expect(sent).toEqual([['555', REPLIES.received]]);
+    });
+
+    it('without the conversation module the message is stored and acknowledged as before', async () => {
+      const { handler, prisma, sent } = setup(linked);
+      await handler.handle(msg('Can I change my seat?'));
+      stored(prisma);
       expect(sent).toEqual([['555', REPLIES.received]]);
     });
 

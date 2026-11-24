@@ -34,7 +34,24 @@ const PUBLIC: Record<string, string> = {
 };
 
 /** Customer portal routes: authenticated by the CUSTOMER guard only (never the staff JwtAuthGuard); they read the caller's own rows. */
-const CUSTOMER_PORTAL = new Set(['GET portal/me', 'GET portal/trips', 'PATCH portal/me/preferences']);
+const CUSTOMER_PORTAL = new Set([
+  'GET portal/me',
+  'GET portal/trips',
+  'PATCH portal/me/preferences',
+  // Support cases (reviewed Phase 4.8): every query is scoped by the token's customerId; internal notes filtered in the query.
+  'GET portal/support-cases',
+  'GET portal/support-cases/:id',
+  'POST portal/support-cases',
+  'POST portal/support-cases/:id/reply',
+  // Conversations (reviewed Phase 4.8): list/get/send scoped by customerId; the per-conversation stream checks ownership
+  // before it opens (portal-conversations.controller.spec.ts); the customer stream filters by customerId.
+  'GET portal/conversations',
+  'GET portal/conversations/:id',
+  'GET portal/conversations/:id/stream',
+  'GET portal/conversations/stream',
+  'POST portal/conversations',
+  'POST portal/conversations/:id/messages',
+]);
 
 /** Logged in, but no role permission: each acts only on the caller's OWN data (the id comes from the token). */
 const SELF_SERVICE = new Set([

@@ -8,6 +8,7 @@ import { Test } from '@nestjs/testing';
 import { PrismaClient } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import { PrismaModule } from '../../prisma/prisma.module';
+import { ReferenceService } from '../../common/references/reference.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { HttpExceptionFilter } from '../../common/filters/http-exception.filter';
 import { resetRateLimits } from '../../common/rate-limit/rate-limit.guard';
@@ -113,7 +114,7 @@ d('Telegram registration and customer portal (real PostgreSQL)', () => {
     const mod = await Test.createTestingModule({
       imports: [ConfigModule.forRoot({ isGlobal: true }), PrismaModule, PassportModule],
       controllers: [RegistrationController, PortalController, StaffProbeController],
-      providers: [TelegramRegistrationService, CustomerAuthService, CustomerJwtStrategy, CustomerJwtGuard, PortalDataService, JwtStrategy, JwtAuthGuard, { provide: TelegramProvider, useValue: fakeTelegram }],
+      providers: [TelegramRegistrationService, CustomerAuthService, CustomerJwtStrategy, CustomerJwtGuard, PortalDataService, ReferenceService, JwtStrategy, JwtAuthGuard, { provide: TelegramProvider, useValue: fakeTelegram }],
     }).compile();
     app = mod.createNestApplication();
     app.setGlobalPrefix('api/v1');
