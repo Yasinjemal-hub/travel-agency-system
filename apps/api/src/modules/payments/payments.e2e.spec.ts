@@ -13,6 +13,7 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { HttpExceptionFilter } from '../../common/filters/http-exception.filter';
 import { AuditInterceptor } from '../../common/interceptors/audit.interceptor';
 import { purgePayments } from './testing/payment-test-utils';
+import { eatToday } from '../../common/utils/eat-date';
 
 /**
  * Payment Management end to end, against a REAL PostgreSQL: real controllers, DTO validation pipe,
@@ -41,7 +42,8 @@ class HeaderJwtGuard {
 }
 
 const TAG = `pay2e-${Date.now()}`;
-const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+// Counted from the agency's date (Addis Ababa), like the app; a UTC-based date is a day behind 00:00-03:00 there.
+const day = (offset: number) => new Date(Date.parse(`${eatToday()}T00:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
 
 d('Payment Management API (real PostgreSQL)', () => {
   let app: INestApplication;

@@ -7,6 +7,7 @@ import { randomBytes } from 'crypto';
 import { purgePayments } from './modules/payments/testing/payment-test-utils';
 import { NotificationChannel } from '@prisma/client';
 import type { DeliveryProvider, OutboundMessage } from './modules/integrations/common/delivery-provider';
+import { eatToday } from './common/utils/eat-date';
 
 /**
  * Phase 3 critical business workflow, end to end, through the REAL application module with REAL JWT login
@@ -20,7 +21,8 @@ const d = url ? describe : describe.skip;
 jest.setTimeout(60_000);
 
 const TAG = `wf${Date.now().toString(36)}`;
-const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+// Counted from the agency's date (Addis Ababa), like the app; a UTC-based date is a day behind 00:00-03:00 there.
+const day = (n: number) => new Date(Date.parse(`${eatToday()}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 const ts = (n: number, h: number) => `${day(n)}T${String(h).padStart(2, '0')}:00:00.000Z`;
 
 d('Phase 3 critical workflow (real app, real JWT, real PostgreSQL)', () => {

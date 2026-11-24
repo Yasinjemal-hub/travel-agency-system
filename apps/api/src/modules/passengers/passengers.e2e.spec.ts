@@ -14,6 +14,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { HttpExceptionFilter } from '../../common/filters/http-exception.filter';
 import { AuditInterceptor } from '../../common/interceptors/audit.interceptor';
+import { eatToday } from '../../common/utils/eat-date';
 
 /**
  * Passenger Management end to end, against a REAL PostgreSQL: real controllers, DTO validation pipe,
@@ -42,7 +43,8 @@ class HeaderJwtGuard {
 }
 
 const TAG = `pax2e-${Date.now()}`;
-const future = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+// Counted from the agency's date (Addis Ababa), like the app; a UTC-based date is a day behind 00:00-03:00 there.
+const future = (days: number) => new Date(Date.parse(`${eatToday()}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 const futureTs = (days: number, hour = 8) => `${future(days)}T${String(hour).padStart(2, '0')}:00:00.000Z`;
 const yearsAgo = (years: number) => new Date(Date.now() - years * 365.25 * 86_400_000).toISOString().slice(0, 10);
 

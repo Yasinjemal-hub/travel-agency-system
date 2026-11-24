@@ -45,7 +45,9 @@ class HeaderJwtGuard {
 }
 
 const TAG = `sale2e-${Date.now()}`;
-const future = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+// Counted from the agency's date (Addis Ababa), like the app: a UTC-based "tomorrow" equals the agency's "today" between
+// 00:00 and 03:00 Addis Ababa time, which made date-range tests fail at night.
+const future = (days: number) => new Date(Date.parse(`${eatToday()}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 const futureTs = (days: number, hour = 8) => `${future(days)}T${String(hour).padStart(2, '0')}:00:00.000Z`;
 
 d('Sales Management API (real PostgreSQL)', () => {

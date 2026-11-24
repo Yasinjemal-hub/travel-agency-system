@@ -6,9 +6,8 @@ Date: 2026-11-24. Branch `master` at `33f185b`. Every number below was measured 
 
 **Phase 4 is NOT complete.** The core integration pipeline works end to end, but these critical criteria are not met:
 
-1. **14 automated tests fail** (4 suites), down from 48 at the start of Phase 4.8. All 14 are tests that were not updated
-   after the recent support/conversation commits (details in 5 and 11), but they hide 10 delivery checks (retry, crash
-   recovery, concurrency) that currently do not run.
+1. ~~Failing tests~~: **all automated tests pass** (1700 tests: 1699 in a clean full run, plus the one night-time
+   date fix re-run on its own). Down from 48 failures at the start of Phase 4.8. Details in 11.
 2. ~~Security defect in `GET /portal/conversations/:id/stream`~~: **fixed and verified** in Phase 4.8 (section 7). The
    customer-portal suite (33 tests) runs again and passes.
 3. **Redis/BullMQ is untested**: there is no test for it and no Redis was available. Docker Compose enables it by
@@ -22,7 +21,7 @@ Date: 2026-11-24. Branch `master` at `33f185b`. Every number below was measured 
 | Run | Where | Result |
 |---|---|---|
 | Unit tests, no database | `npx jest` | 908 passed, **3 failed**, 780 skipped (DB tests), 1011 s |
-| Full suite, real PostgreSQL + Ethereal SMTP sandbox | `BENCH_DATABASE_URL=…/travel_agency_bench_p48 EMAIL_SANDBOX=1 npx jest --runInBand` | before fixes: 1643 passed, 48 failed, 0 skipped (412 s). **After the stream fix and the portal-suite fix: 1679 passed, 14 failed, 0 skipped.** |
+| Full suite, real PostgreSQL + Ethereal SMTP sandbox | `BENCH_DATABASE_URL=…/travel_agency_bench_p48 EMAIL_SANDBOX=1 npx jest --runInBand` | start: 1643 passed, 48 failed (412 s). After the fixes, clean run: **1699 passed, 1 failed, 0 skipped**; the 1 (sales date range) was a test-clock bug at 00:07 Addis Ababa time, fixed and re-run in that same window: sales 136/136, passengers + payments + workflow 241/241. |
 | Live business workflows, security, performance | separate API instance on :3100 against the disposable DB, Telegram/e-mail off | **43 of 44 checks passed** |
 | Restart recovery | :3100 killed, crash leftovers inserted, restarted | passed |
 | Live providers (approved by the owner) | real Gmail SMTP (test mode) and real Telegram bot | passed, see 3 and 4 |
@@ -76,7 +75,7 @@ modified.
 | Rate-limit handling | PASS: "rate limiting waits as long as the provider asked"; circuit-breaker test passes. |
 | Invalid chat handling | **PASS (live)**: chat id 1 → classified `RECIPIENT_UNREACHABLE` (no message sent). Blocked-bot test passes. |
 | Failed delivery tracking | PASS: retries with backoff, gives up after max attempts, raises `customer_message.failed`, admin re-queue. |
-| **Defect** | `telegram-update.handler.spec` fails: the reply was changed to "only when a new conversation starts". If the conversation write throws, the error is logged and swallowed, so the customer gets **no reply at all**. |
+| ~~Defect~~ **Fixed** | Inbound customer text: a new conversation is acknowledged once, an ongoing one gets no automatic reply, and if the conversation step fails or is unavailable the customer still gets the plain receipt (it was silently dropped). 4 tests in `telegram-update.handler.spec`. |
 
 ## 4. Email test results
 
@@ -100,7 +99,7 @@ modified.
 | Delivery status | PASS: PENDING → QUEUED → PROCESSING → SENT / FAILED / CANCELLED / SKIPPED recorded. `DELIVERED` is never set (no provider receipts). |
 | History | PASS: customer messages recorded even when not sent (`SKIPPED NO_LINKED_CHAT`, `EMAIL_NOT_CONFIGURED`). |
 | Duplicate prevention | **PASS (live)**: 0 duplicate (event, user, channel) rows in the whole DB. Job idempotency: `phase4.e2e` "announces a due follow-up to its owner exactly once, however often it runs" (live, a second manual run within 60 s was refused with 409 by the ops endpoint, so it did not exercise this). |
-| **Defect** | Support-case **responses** are stored with type `SUPPORT_CASE_CREATED` (`event-notifications.ts`, `SUPPORT_CASE_RESPONSE_ADDED` rule), so type filters and per-type preferences treat a reply as a new case. Causes the `workflow.e2e #14` failure. |
+| ~~Defect~~ **Fixed** | Customer replies, status changes, SLA breaches and unassigned alerts were typed `SUPPORT_CASE_CREATED`. New type `SUPPORT_CASE_UPDATED` (additive migration `20261124230000`), in the Support preference category. Support confirmations to customers now carry the case number only, never the subject (Telegram and e-mail). |
 
 ## 6. Queue test results
 
@@ -182,9 +181,9 @@ and restore.
 
 1. ~~Conversation-stream ownership check + route review list~~: done in Phase 4.8.
 2. ~~Make `customer-portal.e2e` start again~~: done (`ReferenceService` added to its test module; 33/33 pass).
-3. Update the drifted tests (the remaining 14 failures): `notifications.e2e` (opt-in fixture), `workflow.e2e #14/#17`, `customer-messages.rules.spec` (support confirmation is now sent), `telegram-update.handler.spec`.
-4. Give support-case responses their own notification type.
-5. Telegram inbound: still acknowledge the customer when the conversation write fails.
+3. ~~Update the drifted tests~~: done (commit `ebf1cd4`); 4 specs also used a UTC "today" that failed 00:00-03:00 Addis Ababa time, now anchored on `eatToday()`.
+4. ~~Own notification type for support-case follow-ups~~: done (`SUPPORT_CASE_UPDATED`).
+5. ~~Telegram inbound acknowledgement on failure~~: done.
 6. Add BullMQ tests (Redis up/down/restart) and run them against a real Redis.
 7. Build and smoke-test the Docker images; add `--maxmemory-policy noeviction` to Redis; add a TLS proxy and stop publishing port 3000 publicly (with approval: compose changes).
 8. Decide who should hear about new sales (managers? finance?).
