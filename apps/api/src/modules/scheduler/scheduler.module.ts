@@ -10,6 +10,7 @@ import { UpcomingPaymentRemindersService } from './upcoming-payment-reminders.se
 import { OverdueInquiriesService } from './overdue-inquiries.service';
 import { ScheduledNotificationsService } from './scheduled-notifications.service';
 import { PeriodicCleanupService } from './periodic-cleanup.service';
+import { SupportSlaService } from './support-sla.service';
 import { BullMqSchedulerService } from './bullmq-scheduler.service';
 import { RemindersAdminController } from './reminders-admin.controller';
 import { SchedulerRunner } from './scheduler.runner';
@@ -39,6 +40,7 @@ import { SchedulerRunner } from './scheduler.runner';
     CustomerFollowUpsService,
     ScheduledNotificationsService,
     PeriodicCleanupService,
+    SupportSlaService,
     BullMqSchedulerService,
     SchedulerRunner,
   ],
@@ -50,6 +52,7 @@ import { SchedulerRunner } from './scheduler.runner';
     CustomerFollowUpsService,
     ScheduledNotificationsService,
     PeriodicCleanupService,
+    SupportSlaService,
     BullMqSchedulerService,
   ],
 })

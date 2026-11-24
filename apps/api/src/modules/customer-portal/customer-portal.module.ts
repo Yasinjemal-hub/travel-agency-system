@@ -1,5 +1,6 @@
 import { Module, forwardRef } from '@nestjs/common';
 import { PassportModule } from '@nestjs/passport';
+import { ReferenceService } from '../../common/references/reference.service';
 import { TelegramModule } from '../integrations/telegram/telegram.module';
 import { CustomerAuthService } from './customer-auth.service';
 import { CustomerJwtGuard } from './customer-jwt.guard';
@@ -13,7 +14,7 @@ import { RegistrationCoreModule } from './registration-core.module';
 @Module({
   imports: [PassportModule, RegistrationCoreModule, forwardRef(() => TelegramModule)],
   controllers: [RegistrationController, PortalController],
-  providers: [CustomerAuthService, CustomerJwtStrategy, CustomerJwtGuard, PortalDataService],
+  providers: [CustomerAuthService, CustomerJwtStrategy, CustomerJwtGuard, PortalDataService, ReferenceService],
   exports: [CustomerJwtGuard, CustomerJwtStrategy],
 })
 export class CustomerPortalModule {}

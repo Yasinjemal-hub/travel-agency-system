@@ -12,6 +12,7 @@ import { UpcomingPaymentRemindersService } from './upcoming-payment-reminders.se
 import { OverdueInquiriesService } from './overdue-inquiries.service';
 import { ScheduledNotificationsService } from './scheduled-notifications.service';
 import { PeriodicCleanupService } from './periodic-cleanup.service';
+import { SupportSlaService } from './support-sla.service';
 import { BullMqSchedulerService } from './bullmq-scheduler.service';
 import { BUSINESS_TIMEZONE, WORKING_HOURS_END, WORKING_HOURS_START } from './scheduler.constants';
 
@@ -35,6 +36,7 @@ export class RemindersAdminController {
     private readonly overdueInquiries: OverdueInquiriesService,
     private readonly scheduledNotifications: ScheduledNotificationsService,
     private readonly cleanup: PeriodicCleanupService,
+    private readonly supportSla: SupportSlaService,
     private readonly bullmq: BullMqSchedulerService,
   ) {}
 
@@ -44,8 +46,9 @@ export class RemindersAdminController {
   async getStatus() {
     const now = new Date();
     const inWindow = isWithinWorkingHours(now);
-    const [inquirySummary, queueMetrics] = await Promise.all([
+    const [inquirySummary, supportMetrics, queueMetrics] = await Promise.all([
       this.overdueInquiries.getSummary(now),
+      this.supportSla.getMetrics(now),
       this.bullmq.getMetrics(),
     ]);
 
@@ -62,6 +65,10 @@ export class RemindersAdminController {
         dueForFollowUp: inquirySummary.totalDue,
         overdueSla: inquirySummary.totalOverdue,
       },
+      supportCases: {
+        unassigned: supportMetrics.unassignedCount,
+        overdueSla: supportMetrics.overdueCount,
+      },
       schedulerEngine: queueMetrics,
     };
   }
@@ -70,13 +77,14 @@ export class RemindersAdminController {
   @SkipAutoAudit()
   @HttpCode(200)
   @RequirePermission('INTEGRATIONS', 'UPDATE')
-  @ApiOperation({ summary: 'Manually run all reminder evaluators (overdue payments, upcoming payments, follow-ups)' })
+  @ApiOperation({ summary: 'Manually run all reminder evaluators (overdue payments, upcoming payments, follow-ups, support SLA)' })
   async runAllReminders() {
     const now = new Date();
-    const [upcoming, overdue, inquiries] = await Promise.all([
+    const [upcoming, overdue, inquiries, supportSla] = await Promise.all([
       this.upcomingPaymentReminders.runDue(now),
       this.paymentReminders.runDue(now),
       this.overdueInquiries.detectAndAnnounceOverdue(now),
+      this.supportSla.runSlaCheck(now),
     ]);
 
     return {
@@ -84,6 +92,7 @@ export class RemindersAdminController {
       upcomingPayments: upcoming,
       overduePayments: overdue,
       inquiries,
+      supportSla,
     };
   }
 

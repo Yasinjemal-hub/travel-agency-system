@@ -34,3 +34,4 @@ export const JOB_DEPARTURE_REMINDERS = 'scheduler.departure_reminders';
 export const JOB_SCHEDULED_NOTIFICATIONS = 'scheduler.scheduled_notifications';
 export const JOB_ADMIN_DIGEST = 'scheduler.admin_digest';
 export const JOB_PERIODIC_CLEANUP = 'scheduler.periodic_cleanup';
+export const JOB_SUPPORT_SLA = 'scheduler.support_sla';

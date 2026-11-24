@@ -7,6 +7,7 @@ import { PaymentRemindersService } from './payment-reminders.service';
 import { UpcomingPaymentRemindersService } from './upcoming-payment-reminders.service';
 import { OverdueInquiriesService } from './overdue-inquiries.service';
 import { PeriodicCleanupService } from './periodic-cleanup.service';
+import { SupportSlaService } from './support-sla.service';
 import {
   JOB_CUSTOMER_FOLLOW_UPS,
   JOB_DEPARTURE_REMINDERS,
@@ -14,6 +15,7 @@ import {
   JOB_OVERDUE_INQUIRIES,
   JOB_PAYMENT_REMINDERS,
   JOB_PERIODIC_CLEANUP,
+  JOB_SUPPORT_SLA,
   JOB_UPCOMING_PAYMENT_REMINDERS,
 } from './scheduler.constants';
 
@@ -47,6 +49,7 @@ export class SchedulerRunner implements OnApplicationBootstrap {
     private readonly departures: DepartureRemindersService,
     private readonly customerFollowUps: CustomerFollowUpsService,
     private readonly cleanup: PeriodicCleanupService,
+    private readonly supportSla: SupportSlaService,
   ) {}
 
   async onApplicationBootstrap() {
@@ -71,6 +74,9 @@ export class SchedulerRunner implements OnApplicationBootstrap {
     await this.queue.work(JOB_PERIODIC_CLEANUP, async () => {
       await this.cleanup.runCleanup();
     });
+    await this.queue.work(JOB_SUPPORT_SLA, async () => {
+      await this.supportSla.runSlaCheck();
+    });
 
     // Schedule regular cron jobs
     await this.queue.schedule(JOB_PAYMENT_REMINDERS, '0 * * * *');
@@ -79,6 +85,7 @@ export class SchedulerRunner implements OnApplicationBootstrap {
     await this.queue.schedule(JOB_OVERDUE_INQUIRIES, '*/15 * * * *');
     await this.queue.schedule(JOB_DEPARTURE_REMINDERS, '*/5 * * * *');
     await this.queue.schedule(JOB_CUSTOMER_FOLLOW_UPS, '*/5 * * * *');
+    await this.queue.schedule(JOB_SUPPORT_SLA, '*/10 * * * *');
     await this.queue.schedule(JOB_PERIODIC_CLEANUP, '0 2 * * *'); // 02:00 AM daily
   }
 }

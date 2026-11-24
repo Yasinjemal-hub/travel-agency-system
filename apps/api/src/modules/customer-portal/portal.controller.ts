@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Patch, Post, Req, Res, UnauthorizedException, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Req, Res, UnauthorizedException, UseGuards } from '@nestjs/common';
 import { ApiExcludeController } from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import { SkipAutoAudit } from '../../common/decorators/skip-audit.decorator';
@@ -7,6 +7,7 @@ import { CustomerAuthService, CUSTOMER_REFRESH_TTL_MS } from './customer-auth.se
 import { CustomerJwtGuard } from './customer-jwt.guard';
 import { PortalDataService } from './portal-data.service';
 import { PortalLoginDto, PortalPreferencesDto } from './dto/register.dto';
+import { CreatePortalCaseReplyDto, CreatePortalSupportCaseDto } from './dto/support-portal.dto';
 
 const COOKIE = 'customerRefreshToken';
 const COOKIE_PATH = '/api/v1/portal/auth'; // not sent to staff routes; the staff cookie is not sent here
@@ -74,5 +75,37 @@ export class PortalController {
   @UseGuards(CustomerJwtGuard)
   trips(@Req() req: Request) {
     return this.data.trips((req.user as { customerId: string }).customerId);
+  }
+
+  // ───────────────────────── Support Cases ─────────────────────────
+
+  @Get('support-cases')
+  @UseGuards(CustomerJwtGuard)
+  listSupportCases(@Req() req: Request) {
+    return this.data.listSupportCases((req.user as { customerId: string }).customerId);
+  }
+
+  @Get('support-cases/:id')
+  @UseGuards(CustomerJwtGuard)
+  getSupportCase(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string) {
+    return this.data.getSupportCase((req.user as { customerId: string }).customerId, id);
+  }
+
+  @Post('support-cases')
+  @SkipAutoAudit()
+  @UseGuards(CustomerJwtGuard)
+  createSupportCase(@Req() req: Request, @Body() dto: CreatePortalSupportCaseDto) {
+    return this.data.createSupportCase((req.user as { customerId: string }).customerId, dto);
+  }
+
+  @Post('support-cases/:id/reply')
+  @SkipAutoAudit()
+  @UseGuards(CustomerJwtGuard)
+  addCaseReply(
+    @Req() req: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CreatePortalCaseReplyDto,
+  ) {
+    return this.data.addCaseReply((req.user as { customerId: string }).customerId, id, dto);
   }
 }
