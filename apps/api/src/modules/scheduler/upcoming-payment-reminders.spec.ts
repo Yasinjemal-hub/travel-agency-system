@@ -24,7 +24,7 @@ describe('UpcomingPaymentRemindersService', () => {
       },
       domainEvent: {
         count: jest.fn(),
-        create: jest.fn(),
+        createMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
     };
 
@@ -83,13 +83,15 @@ describe('UpcomingPaymentRemindersService', () => {
     expect(result.checked).toBe(1);
     expect(result.scheduled).toBe(1);
 
-    expect(mockPrisma.domainEvent.create).toHaveBeenCalledWith(
+    expect(mockPrisma.domainEvent.createMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({
-          type: EVENT.PAYMENT_REMINDER_UPCOMING,
-          aggregateId: 'sale-1',
-          dedupeKey: 'payment.reminder_upcoming:sale-1:2026-11-26',
-        }),
+        data: expect.arrayContaining([
+          expect.objectContaining({
+            type: EVENT.PAYMENT_REMINDER_UPCOMING,
+            aggregateId: 'sale-1',
+            dedupeKey: 'payment.reminder_upcoming:sale-1:2026-11-26',
+          }),
+        ]),
       }),
     );
   });
@@ -116,7 +118,7 @@ describe('UpcomingPaymentRemindersService', () => {
 
     expect(result.scheduled).toBe(0);
     expect(result.skipped).toBe(1);
-    expect(mockPrisma.domainEvent.create).not.toHaveBeenCalled();
+    expect(mockPrisma.domainEvent.createMany).not.toHaveBeenCalled();
   });
 
   it('waits if customer payment is currently pending finance confirmation', async () => {
@@ -141,7 +143,7 @@ describe('UpcomingPaymentRemindersService', () => {
 
     expect(result.waiting).toBe(1);
     expect(result.scheduled).toBe(0);
-    expect(mockPrisma.domainEvent.create).not.toHaveBeenCalled();
+    expect(mockPrisma.domainEvent.createMany).not.toHaveBeenCalled();
   });
 
   it('prevents duplicate upcoming reminders using deduplication key', async () => {
@@ -170,6 +172,6 @@ describe('UpcomingPaymentRemindersService', () => {
 
     expect(result.scheduled).toBe(0);
     expect(result.skipped).toBe(1);
-    expect(mockPrisma.domainEvent.create).not.toHaveBeenCalled();
+    expect(mockPrisma.domainEvent.createMany).not.toHaveBeenCalled();
   });
 });

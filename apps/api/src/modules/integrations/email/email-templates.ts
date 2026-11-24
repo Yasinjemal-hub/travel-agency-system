@@ -50,7 +50,7 @@ export interface EmailData {
   inquiry_follow_up: Common & { reference: string; message?: string };
   sale_confirmation: Common & { reference: string; amount: string | number; currency: string };
   payment_confirmation: Common & { paymentReference: string; saleReference: string; amount: string | number; currency: string };
-  payment_reminder: Common & { saleReference: string; outstanding: string | number; currency: string; dueDate: string };
+  payment_reminder: Common & { saleReference: string; outstanding: string | number; currency: string; dueDate: string; isUpcoming?: boolean };
   support_confirmation: Common & { caseNumber: string; subject?: string };
   support_update: Common & { caseNumber: string; update: string };
   admin_alert: { title: string; message: string; linkUrl?: string };
@@ -220,12 +220,26 @@ const RENDERERS: { [K in EmailTemplateKey]: Renderer<K> } = {
 
   payment_reminder: (d) =>
     layout({
-      subject: `Payment reminder for booking ${t(d.saleReference, 30)}`,
-      preheader: `A balance of ${t(d.outstanding)} ${t(d.currency, 3)} is outstanding.`,
-      heading: 'Payment reminder',
-      bodyHtml: `<p style="margin:0 0 14px">${greet(d.name)}</p><p style="margin:0 0 14px">This is a friendly reminder that a balance is still outstanding on your booking. Please complete your payment, or contact us if you have already paid.</p>`,
-      bodyText: [greetText(d.name), '', 'This is a friendly reminder that a balance is still outstanding on your booking. Please complete your payment, or contact us if you have already paid.'],
-      facts: [['Outstanding', formatMoney(d.outstanding, d.currency)], ['Booking', v(d.saleReference, 30)], ['Was due', v(d.dueDate, 20)]],
+      subject: d.isUpcoming ? `Upcoming payment for booking ${t(d.saleReference, 30)}` : `Payment reminder for booking ${t(d.saleReference, 30)}`,
+      preheader: `A balance of ${t(d.outstanding)} ${t(d.currency, 3)} is due${d.isUpcoming ? ` on ${t(d.dueDate, 20)}` : ' (outstanding)'}.`,
+      heading: d.isUpcoming ? 'Upcoming payment due' : 'Payment reminder',
+      bodyHtml: `<p style="margin:0 0 14px">${greet(d.name)}</p><p style="margin:0 0 14px">${
+        d.isUpcoming
+          ? 'This is a friendly reminder that a payment is due soon on your booking. Please complete your payment, or contact us if you have questions.'
+          : 'This is a friendly reminder that a balance is still outstanding on your booking. Please complete your payment, or contact us if you have already paid.'
+      }</p>`,
+      bodyText: [
+        greetText(d.name),
+        '',
+        d.isUpcoming
+          ? 'This is a friendly reminder that a payment is due soon on your booking. Please complete your payment, or contact us if you have questions.'
+          : 'This is a friendly reminder that a balance is still outstanding on your booking. Please complete your payment, or contact us if you have already paid.',
+      ],
+      facts: [
+        ['Outstanding', formatMoney(d.outstanding, d.currency)],
+        ['Booking', v(d.saleReference, 30)],
+        [d.isUpcoming ? 'Due date' : 'Was due', v(d.dueDate, 20)],
+      ],
       customer: true,
       portalUrl: d.portalUrl,
     }),

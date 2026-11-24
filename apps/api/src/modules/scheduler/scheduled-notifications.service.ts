@@ -105,7 +105,7 @@ export class ScheduledNotificationsService implements OnApplicationBootstrap {
       scheduledFor,
       adjusted,
       dedupeKey,
-      count: published.length,
+      count: published.created,
     };
   }
 

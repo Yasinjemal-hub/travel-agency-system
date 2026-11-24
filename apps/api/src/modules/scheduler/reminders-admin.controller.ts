@@ -1,5 +1,6 @@
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { IsISO8601, IsOptional, IsString } from 'class-validator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 import { SkipAutoAudit } from '../../common/decorators/skip-audit.decorator';
@@ -14,8 +15,12 @@ import { PeriodicCleanupService } from './periodic-cleanup.service';
 import { BullMqSchedulerService } from './bullmq-scheduler.service';
 import { BUSINESS_TIMEZONE, WORKING_HOURS_END, WORKING_HOURS_START } from './scheduler.constants';
 
-class RescheduleFollowUpDto {
+export class RescheduleFollowUpDto {
+  @IsISO8601()
   nextFollowUpAt!: string;
+
+  @IsOptional()
+  @IsString()
   reason?: string;
 }
 

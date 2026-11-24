@@ -20,7 +20,7 @@ describe('OverdueInquiriesService', () => {
       },
       domainEvent: {
         count: jest.fn(),
-        create: jest.fn(),
+        createMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       auditLog: {
         create: jest.fn(),
@@ -63,13 +63,15 @@ describe('OverdueInquiriesService', () => {
 
       expect(result.checked).toBe(1);
       expect(result.announced).toBe(1);
-      expect(mockPrisma.domainEvent.create).toHaveBeenCalledWith(
+      expect(mockPrisma.domainEvent.createMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: expect.objectContaining({
-            type: EVENT.INQUIRY_OVERDUE,
-            aggregateId: 'inq-overdue-1',
-            dedupeKey: 'inquiry.overdue:inq-overdue-1:2026-11-24',
-          }),
+          data: expect.arrayContaining([
+            expect.objectContaining({
+              type: EVENT.INQUIRY_OVERDUE,
+              aggregateId: 'inq-overdue-1',
+              dedupeKey: 'inquiry.overdue:inq-overdue-1:2026-11-24',
+            }),
+          ]),
         }),
       );
     });
@@ -99,7 +101,7 @@ describe('OverdueInquiriesService', () => {
 
       expect(result.checked).toBe(1);
       expect(result.announced).toBe(0);
-      expect(mockPrisma.domainEvent.create).not.toHaveBeenCalled();
+      expect(mockPrisma.domainEvent.createMany).not.toHaveBeenCalled();
     });
   });
 
@@ -138,7 +140,7 @@ describe('OverdueInquiriesService', () => {
           }),
         }),
       );
-      expect(mockPrisma.domainEvent.create).toHaveBeenCalled();
+      expect(mockPrisma.domainEvent.createMany).toHaveBeenCalled();
     });
 
     it('rejects rescheduling if target date is in the past', async () => {

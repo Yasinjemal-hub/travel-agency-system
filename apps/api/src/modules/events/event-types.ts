@@ -54,8 +54,9 @@ export interface PaymentOverduePayload {
   currency: string;
   /** yyyy-mm-dd */
   dueDate: string;
-  /** which reminder: 1, 2 or 3 */
+  /** which reminder: 0 for upcoming, 1, 2 or 3 for overdue */
   sequence: number;
+  isUpcoming?: boolean;
 }
 
 export interface DepartureReminderPayload {
@@ -120,7 +121,9 @@ export interface EventPayloads {
   'inquiry.follow_up_scheduled': InquiryPayload;
   'inquiry.follow_up_due': InquiryPayload;
   'inquiry.customer_follow_up': InquiryPayload;
+  'inquiry.overdue': InquiryPayload;
   'payment.overdue': PaymentOverduePayload;
+  'payment.reminder_upcoming': PaymentOverduePayload;
   'sale.departure_reminder': DepartureReminderPayload;
   'customer_message.failed': CustomerMessageFailedPayload;
   'sale.created': SaleCreatedPayload;
@@ -139,5 +142,5 @@ export interface StoredEvent<T extends EventType = EventType> {
   aggregateType: string;
   aggregateId: string;
   actorId: string | null;
-  payload: EventPayloads[T];
+  payload: T extends keyof EventPayloads ? EventPayloads[T] : any;
 }

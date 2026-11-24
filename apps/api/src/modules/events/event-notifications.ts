@@ -97,7 +97,7 @@ const RULES: Record<string, Rule> = {
   },
 
   [EVENT.INQUIRY_OVERDUE]: (e: StoredEvent<'inquiry.overdue'>) => {
-    const p: InquiryPayload = e.payload;
+    const p = e.payload as InquiryPayload;
     return [
       {
         type: UserNotificationType.INQUIRY_FOLLOW_UP,
@@ -114,7 +114,7 @@ const RULES: Record<string, Rule> = {
   },
 
   [EVENT.PAYMENT_REMINDER_UPCOMING]: (e: StoredEvent<'payment.reminder_upcoming'>) => {
-    const p: PaymentOverduePayload = e.payload;
+    const p = e.payload as PaymentOverduePayload;
     return [
       {
         type: UserNotificationType.PAYMENT_OVERDUE,

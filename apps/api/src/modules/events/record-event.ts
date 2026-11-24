@@ -9,7 +9,7 @@ export interface RecordEventInput<T extends EventType> {
   aggregateType: string;
   aggregateId: string;
   actorId?: string | null;
-  payload: EventPayloads[T];
+  payload: T extends keyof EventPayloads ? EventPayloads[T] : any;
   /**
    * Identifies this occurrence. Pass a stable key for something that can happen once (`payment.confirmed:<id>`):
    * recording it twice then stores one event. Omit it for something that can repeat (a case assigned, resolved,

@@ -14,7 +14,7 @@ describe('PeriodicCleanupService', () => {
       refreshToken: {
         deleteMany: jest.fn().mockResolvedValue({ count: 2 }),
       },
-      telegramVerificationCode: {
+      telegramChat: {
         deleteMany: jest.fn().mockResolvedValue({ count: 8 }),
       },
       domainEvent: {
@@ -53,10 +53,10 @@ describe('PeriodicCleanupService', () => {
     });
 
     // Verify telegram verification codes cleaned when unlinked and expired
-    expect(mockPrisma.telegramVerificationCode.deleteMany).toHaveBeenCalledWith({
+    expect(mockPrisma.telegramChat.deleteMany).toHaveBeenCalledWith({
       where: {
-        linkedAt: null,
-        expiresAt: { lt: fixedNow },
+        chatId: null,
+        linkCodeExpiresAt: { lt: fixedNow },
       },
     });
 
