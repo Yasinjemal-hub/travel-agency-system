@@ -102,8 +102,10 @@ export default function SaleDetailPage() {
             <Descriptions column={1} size="small" styles={{ label: { width: 130, color: '#64748b' } }}>
               <Descriptions.Item label="Status"><StatusTag value={sale.ticketStatus} table={TICKET_STATUS} /></Descriptions.Item>
               <Descriptions.Item label="Customer">
-                <Link to={`/customers/${sale.customer.id}`}>{sale.customer.fullName}</Link>
-                <div style={{ color: '#64748b', fontSize: 13 }}>{sale.customer.phone}{sale.customer.email ? ` · ${sale.customer.email}` : ''}</div>
+                <div>
+                  <Link to={`/customers/${sale.customer.id}`}>{sale.customer.fullName}</Link>
+                  <div style={{ color: '#64748b', fontSize: 13 }}>{sale.customer.phone}{sale.customer.email ? ` · ${sale.customer.email}` : ''}</div>
+                </div>
               </Descriptions.Item>
               <Descriptions.Item label="Sales agent">{sale.salesAgent?.name ?? '—'}</Descriptions.Item>
               <Descriptions.Item label="From inquiry">{sale.inquiry ? <Link to={`/inquiries/${sale.inquiry.id}`}>{sale.inquiry.reference}</Link> : 'Direct sale'}</Descriptions.Item>

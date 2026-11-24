@@ -121,7 +121,7 @@ export default function InquiryListPage() {
       ),
     },
     {
-      title: 'Options',
+      title: 'Options / sale',
       key: 'options',
       align: 'center',
       responsive: ['lg'],
@@ -182,6 +182,8 @@ export default function InquiryListPage() {
             onChange={onChange}
             scroll={{ x: 820 }}
             onRow={(i) => ({ onDoubleClick: () => navigate(`/inquiries/${i.id}`) })}
+            // Inquiries have a numeric `children` (child passengers); antd would otherwise read it as nested rows.
+            expandable={{ childrenColumnName: '__noNestedRows' }}
             locale={{
               emptyText: isPending ? ' ' : (
                 <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={filtered ? 'No inquiries match these filters' : 'No inquiries yet'}>

@@ -1,4 +1,4 @@
-import { useQueries } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Empty, Select, Tag, Timeline, Tooltip } from 'antd';
 import { useAuth } from '../../auth/AuthProvider';
 import { ApiError, apiFetch } from '../../lib/api';
@@ -37,17 +37,23 @@ export interface StaffMember {
 export function useStaff(roles: readonly Role[]) {
   const { user } = useAuth();
   const allowed = can(user?.role, 'USERS_AUDIT', 'READ');
-  const results = useQueries({
-    queries: roles.map((role) => ({
-      queryKey: ['staff', role],
-      queryFn: ({ signal }: { signal: AbortSignal }) =>
-        apiFetch<{ data: StaffMember[] }>('/users', { query: { role, isActive: 'true', pageSize: 100 }, signal }),
-      enabled: allowed,
-      staleTime: 5 * 60_000,
-    })),
+  // GET /users has no role / active filter: load every page once (shared by all pickers) and filter here.
+  const q = useQuery({
+    queryKey: ['staff', 'all'],
+    queryFn: async ({ signal }) => {
+      const all: StaffMember[] = [];
+      for (let page = 1; page <= 20; page++) {
+        const r = await apiFetch<{ data: StaffMember[]; total: number }>('/users', { query: { page, pageSize: 100 }, signal });
+        all.push(...r.data);
+        if (all.length >= r.total || r.data.length === 0) break;
+      }
+      return all;
+    },
+    enabled: allowed && roles.length > 0,
+    staleTime: 5 * 60_000,
   });
-  const staff = results.flatMap((r) => r.data?.data ?? []).sort((a, b) => a.name.localeCompare(b.name));
-  return { allowed, staff, isLoading: results.some((r) => r.isLoading) };
+  const staff = (q.data ?? []).filter((s) => s.isActive && roles.includes(s.role)).sort((a, b) => a.name.localeCompare(b.name));
+  return { allowed, staff, isLoading: q.isLoading };
 }
 
 const ROLE_LABEL: Record<Role, string> = {

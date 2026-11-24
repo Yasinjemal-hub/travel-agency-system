@@ -41,7 +41,7 @@ export default function SupportDetailPage() {
             <Descriptions column={1} size="small" styles={{ label: { width: 120, color: '#64748b' } }}>
               <Descriptions.Item label="Status"><StatusTag value={c.status} table={CASE_STATUS} /></Descriptions.Item>
               <Descriptions.Item label="Priority"><StatusTag value={c.priority} table={CASE_PRIORITY} /></Descriptions.Item>
-              <Descriptions.Item label="Customer"><Link to={`/customers/${c.customer.id}`}>{c.customer.fullName}</Link><div style={{ color: '#64748b', fontSize: 13 }}>{c.customer.phone}</div></Descriptions.Item>
+              <Descriptions.Item label="Customer"><div><Link to={`/customers/${c.customer.id}`}>{c.customer.fullName}</Link><div style={{ color: '#64748b', fontSize: 13 }}>{c.customer.phone}</div></div></Descriptions.Item>
               <Descriptions.Item label="Booking">{c.sale ? <Link to={`/sales/${c.sale.id}`}>{c.sale.reference}</Link> : '—'}</Descriptions.Item>
               <Descriptions.Item label="Category">{c.category?.name ?? '—'}</Descriptions.Item>
               <Descriptions.Item label="Assigned to">{c.assignee?.name ?? <Typography.Text type="warning">Unassigned</Typography.Text>}</Descriptions.Item>

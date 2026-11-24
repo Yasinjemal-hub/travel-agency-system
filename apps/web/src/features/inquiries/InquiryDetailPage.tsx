@@ -103,8 +103,10 @@ export default function InquiryDetailPage() {
             <Descriptions column={1} size="small" styles={{ label: { width: 130, color: '#64748b' } }}>
               <Descriptions.Item label="Status"><StatusTag value={inq.status} table={INQUIRY_STATUS} /></Descriptions.Item>
               <Descriptions.Item label="Customer">
-                <Link to={`/customers/${inq.customer.id}`}>{inq.customer.fullName}</Link>
-                <div style={{ color: '#64748b', fontSize: 13 }}>{inq.customer.phone}{inq.customer.email ? ` · ${inq.customer.email}` : ''}</div>
+                <div>
+                  <Link to={`/customers/${inq.customer.id}`}>{inq.customer.fullName}</Link>
+                  <div style={{ color: '#64748b', fontSize: 13 }}>{inq.customer.phone}{inq.customer.email ? ` · ${inq.customer.email}` : ''}</div>
+                </div>
               </Descriptions.Item>
               <Descriptions.Item label="Trip">{TRIP_TYPE_LABEL[inq.tripType]} · {inq.origin} → {inq.destination}</Descriptions.Item>
               <Descriptions.Item label="Dates">{formatCalendarDate(inq.travelDate)}{inq.returnDate ? ` – ${formatCalendarDate(inq.returnDate)}` : ''}</Descriptions.Item>
