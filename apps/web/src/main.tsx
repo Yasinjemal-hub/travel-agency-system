@@ -5,6 +5,7 @@ import { ConfigProvider } from 'antd';
 import App from './App';
 import { AuthProvider } from './auth/AuthProvider';
 import { antdTheme } from './theme/tokens';
+import './index.css';
 import './styles.css';
 
 const queryClient = new QueryClient({
