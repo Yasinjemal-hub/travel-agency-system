@@ -46,6 +46,11 @@ async function seed() {
     await api('POST', '/auth/change-password', t, { currentPassword: 'Temp#Pass123', newPassword: PW });
     users[w] = { id: u.body.id, email };
   }
+  {
+    const email = `${TAG}-fresh@test.local`;
+    const u = await api('POST', '/users', admin, { name: `${TAG} fresh`, email, temporaryPassword: 'Temp#Pass123', role: 'SALES_AGENT' });
+    users.fresh = { id: u.body.id, email };
+  }
   const cust = await api('POST', '/customers', admin, { fullName: `${TAG} Hanna Tesfaye`, phone: '+2519' + String(Math.floor(Math.random() * 1e8)).padStart(8, '0'), nationality: 'ET' });
   return { users, customer: cust.body };
 }
@@ -101,7 +106,7 @@ async function main() {
     await page.evaluate(() => localStorage.clear());
     await page.goto(WEB + '/login');
     await page.getByLabel(/email/i).fill(users[who].email);
-    await page.getByLabel(/password/i).fill(PW);
+    await page.getByLabel(/^password$/i).fill(PW);
     await page.getByRole('button', { name: /sign in|log in/i }).click();
     await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 15000 });
   };
@@ -111,6 +116,48 @@ async function main() {
   await page.goto(WEB + '/login');
   await page.getByLabel(/email/i).waitFor();
   await shot('00-login');
+
+  // ── Authentication
+  const typeLogin = async (email, password) => {
+    await page.getByLabel(/^email/i).fill(email);
+    await page.getByLabel(/^password$/i).fill(password);
+  };
+  await typeLogin(users.agent.email, 'Wrong#Pass999');
+  await page.getByRole('button', { name: /sign in/i }).click();
+  ok('wrong password shows the server message', await page.getByRole('alert').filter({ hasText: /invalid|incorrect/i }).first().waitFor({ timeout: 15000 }).then(() => true, () => false));
+  let loginPosts = 0;
+  const countLogin = (r) => { if (r.method() === 'POST' && r.url().endsWith('/auth/login')) loginPosts++; };
+  page.on('request', countLogin);
+  await typeLogin(users.agent.email, PW);
+  await page.getByRole('button', { name: /sign in/i }).dblclick();
+  await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 30000 });
+  page.off('request', countLogin);
+  ok('double-click on Sign in sends exactly one login request', loginPosts === 1, `${loginPosts} requests`);
+  await page.goto(WEB + '/profile');
+  await settle();
+  ok('profile shows name, email and role', (await page.getByText(users.agent.email).first().waitFor({ timeout: 30000 }).then(() => true, () => false)) && (await page.getByText('Sales agent').first().isVisible()));
+  await shot('00-profile');
+
+  // forced password change for a user still on the temporary password
+  await ctx.clearCookies();
+  await page.goto(WEB + '/login');
+  await page.evaluate(() => localStorage.clear());
+  await page.goto(WEB + '/login');
+  await typeLogin(users.fresh.email, 'Temp#Pass123');
+  await page.getByRole('button', { name: /sign in/i }).click();
+  await page.waitForURL((u) => u.pathname.startsWith('/change-password'), { timeout: 30000 });
+  ok('temporary password leads to the change-password page', true);
+  await page.getByLabel(/temporary password/i).fill('Temp#Pass123');
+  await page.getByLabel(/^new password/i).fill('short1');
+  await page.getByLabel(/confirm new password/i).fill('short2');
+  await page.getByRole('button', { name: /change password/i }).click();
+  ok('weak new password is refused under the field', await page.getByText('Use at least 8 characters with letters and numbers').first().waitFor({ timeout: 10000 }).then(() => true, () => false));
+  ok('mismatched confirmation is refused under the field', await page.getByText('Passwords do not match').first().isVisible());
+  await shot('00-change-password-errors');
+  await page.getByLabel(/^new password/i).fill('Fresh#Pass456');
+  await page.getByLabel(/confirm new password/i).fill('Fresh#Pass456');
+  await page.getByRole('button', { name: /change password/i }).click();
+  ok('valid change lets the user in', await page.waitForURL((u) => u.pathname.startsWith('/customers'), { timeout: 30000 }).then(() => true, () => false));
 
   // ── Sales agent: inquiry → option → response sent → sale → payment
   await login('agent');
@@ -124,9 +171,17 @@ async function main() {
   await settle();
   await shot('00-inbox');
   await page.goto(WEB + '/customers');
-  await page.getByRole('link', { name: 'Inquiries' }).waitFor();
-  for (const n of ['Inquiries', 'Sales', 'Support cases']) ok(`nav shows ${n}`, await page.getByRole('link', { name: n }).isVisible());
-  await page.getByRole('link', { name: 'Inquiries' }).click();
+  // On narrow screens the main menu is a drawer behind the "Open menu" button.
+  const openMenu = async () => {
+    const menuButton = page.getByRole('button', { name: 'Open menu' });
+    if (await menuButton.isVisible().catch(() => false)) await menuButton.click();
+  };
+  await page.getByRole('heading').first().waitFor();
+  await openMenu();
+  const nav = page.getByRole('navigation', { name: 'Main' }).last();
+  await nav.getByRole('link', { name: 'Inquiries' }).waitFor();
+  for (const n of ['Inquiries', 'Sales', 'Support cases']) ok(`nav shows ${n}`, await nav.getByRole('link', { name: n }).isVisible());
+  await nav.getByRole('link', { name: 'Inquiries' }).click();
   await page.getByRole('button', { name: 'New inquiry' }).click();
   await selectOpt(item('Customer'), TAG, TAG);
   await fillIn(item('From'), 'ADD');

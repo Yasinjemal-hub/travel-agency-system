@@ -60,3 +60,19 @@ export function formatMoney(amount: string | number | null | undefined, currency
   const s = n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return currency ? `${s} ${currency}` : s;
 }
+
+/** Addis Ababa is UTC+3 all year (no daylight saving), so conversions are exact arithmetic. */
+const EAT_OFFSET_MS = 3 * 60 * 60 * 1000;
+
+/** A day and time as staff read them in Addis Ababa ("2026-12-24", "08:00") → the UTC instant to send to the API. */
+export function eatLocalToIso(date: string, time: string): string {
+  const [y, m, d] = date.split('-').map(Number);
+  const [h, min] = time.split(':').map(Number);
+  return new Date(Date.UTC(y, m - 1, d, h, min) - EAT_OFFSET_MS).toISOString();
+}
+
+/** A stored UTC instant → the Addis Ababa day ("YYYY-MM-DD") and time ("HH:mm") to show in pickers. */
+export function isoToEatParts(iso: string): { date: string; time: string } {
+  const s = new Date(new Date(iso).getTime() + EAT_OFFSET_MS).toISOString();
+  return { date: s.slice(0, 10), time: s.slice(11, 16) };
+}

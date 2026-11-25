@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Empty, Select, Tag, Timeline, Tooltip } from 'antd';
 import { useAuth } from '../../auth/AuthProvider';
-import { ApiError, apiFetch } from '../../lib/api';
+import { apiFetch } from '../../lib/api';
 import { formatDateTime } from '../../lib/format';
 import { can, type Role } from '../../lib/permissions';
 import type { StatusMeta } from '../../lib/workflow';
@@ -16,9 +16,8 @@ export function StatusTag<S extends string>({ value, table }: { value: S; table:
   );
 }
 
-/** The API's message for a failed request, or a fallback. */
-export const errorText = (e: unknown, fallback = 'Something went wrong. Please try again.') =>
-  e instanceof ApiError ? e.message : fallback;
+/** Moved to lib/errors.ts (re-exported here until the old screens are gone). */
+export { errorText } from '../../lib/errors';
 
 // ───────────────────────── Staff ─────────────────────────
 

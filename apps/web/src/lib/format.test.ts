@@ -41,3 +41,17 @@ describe('formatMoney', () => {
     expect(formatMoney('abc', 'ETB')).toBe('—');
   });
 });
+
+describe('EAT date-time conversion (independent of the browser time zone)', () => {
+  it('a time picked in Addis Ababa is sent as the right UTC instant', async () => {
+    const { eatLocalToIso } = await import('./format');
+    expect(eatLocalToIso('2026-12-24', '08:00')).toBe('2026-12-24T05:00:00.000Z');
+    expect(eatLocalToIso('2026-12-25', '00:30')).toBe('2026-12-24T21:30:00.000Z');
+  });
+
+  it('a stored instant is shown as the Addis Ababa day and time', async () => {
+    const { isoToEatParts } = await import('./format');
+    expect(isoToEatParts('2026-12-24T21:30:00.000Z')).toEqual({ date: '2026-12-25', time: '00:30' });
+    expect(isoToEatParts('2026-12-24T05:00:00.000Z')).toEqual({ date: '2026-12-24', time: '08:00' });
+  });
+});

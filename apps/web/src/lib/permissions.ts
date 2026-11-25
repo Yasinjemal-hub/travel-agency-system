@@ -5,7 +5,7 @@
  */
 export type Role = 'ADMIN' | 'MANAGER' | 'SALES_AGENT' | 'SUPPORT_AGENT' | 'FINANCE_OFFICER';
 export type Action = 'CREATE' | 'READ' | 'UPDATE' | 'DELETE' | 'EXECUTE';
-export type Area = 'CUSTOMERS' | 'INQUIRIES' | 'SALES' | 'PAYMENTS' | 'SUPPORT' | 'TELEGRAM_SEND' | 'USERS_AUDIT';
+export type Area = 'CUSTOMERS' | 'INQUIRIES' | 'SALES' | 'PAYMENTS' | 'SUPPORT' | 'CONVERSATIONS' | 'TELEGRAM_SEND' | 'USERS_AUDIT';
 
 export const PERMISSIONS: Record<Role, Record<Area, readonly Action[]>> = {
   ADMIN: {
@@ -14,6 +14,7 @@ export const PERMISSIONS: Record<Role, Record<Area, readonly Action[]>> = {
     SALES: ['CREATE', 'READ', 'UPDATE', 'DELETE'],
     PAYMENTS: ['CREATE', 'READ', 'UPDATE', 'DELETE'],
     SUPPORT: ['CREATE', 'READ', 'UPDATE', 'DELETE'],
+    CONVERSATIONS: ['CREATE', 'READ', 'UPDATE', 'DELETE'],
     TELEGRAM_SEND: ['EXECUTE'],
     USERS_AUDIT: ['CREATE', 'READ', 'UPDATE', 'DELETE'],
   },
@@ -23,6 +24,7 @@ export const PERMISSIONS: Record<Role, Record<Area, readonly Action[]>> = {
     SALES: ['CREATE', 'READ', 'UPDATE'],
     PAYMENTS: ['READ'],
     SUPPORT: ['CREATE', 'READ', 'UPDATE'],
+    CONVERSATIONS: ['CREATE', 'READ', 'UPDATE'],
     TELEGRAM_SEND: ['EXECUTE'],
     USERS_AUDIT: ['READ'],
   },
@@ -32,6 +34,7 @@ export const PERMISSIONS: Record<Role, Record<Area, readonly Action[]>> = {
     SALES: ['CREATE', 'READ', 'UPDATE'],
     PAYMENTS: ['CREATE', 'READ'],
     SUPPORT: ['CREATE', 'READ'],
+    CONVERSATIONS: ['CREATE', 'READ', 'UPDATE'],
     TELEGRAM_SEND: ['EXECUTE'],
     USERS_AUDIT: [],
   },
@@ -41,6 +44,7 @@ export const PERMISSIONS: Record<Role, Record<Area, readonly Action[]>> = {
     SALES: ['READ'],
     PAYMENTS: ['READ'],
     SUPPORT: ['CREATE', 'READ', 'UPDATE'],
+    CONVERSATIONS: ['CREATE', 'READ', 'UPDATE'],
     TELEGRAM_SEND: ['EXECUTE'],
     USERS_AUDIT: [],
   },
@@ -50,6 +54,7 @@ export const PERMISSIONS: Record<Role, Record<Area, readonly Action[]>> = {
     SALES: ['READ'],
     PAYMENTS: ['CREATE', 'READ', 'UPDATE'],
     SUPPORT: ['READ'],
+    CONVERSATIONS: ['READ'],
     TELEGRAM_SEND: [],
     USERS_AUDIT: [],
   },

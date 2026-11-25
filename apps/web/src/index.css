@@ -1,12 +1,25 @@
 /*
  * Design system entry (Tailwind CSS v4 + shadcn/ui).
- * While antd is still in the app, Tailwind's preflight (global reset) is NOT loaded, so unmigrated antd pages keep
- * their look. It is added when antd is removed (plan Task 11).
+ * Layer order keeps unmigrated antd pages unchanged: everything here is layered, antd and styles.css are not, and
+ * unlayered CSS always wins over layered CSS.
  */
 @layer theme, base, components, utilities;
 @import 'tailwindcss/theme.css' layer(theme);
+/* Reset in the lowest-priority layer: antd's styles and styles.css are unlayered, so they still win wherever they
+   set a property; the reset only fills the gaps (shadcn components rely on it). */
+@import 'tailwindcss/preflight.css' layer(base);
 @import 'tailwindcss/utilities.css' layer(utilities);
 @import 'tw-animate-css';
+
+@layer base {
+  /* shadcn defaults: hairlines use the border token, focus outlines the ring token. */
+  *,
+  ::before,
+  ::after {
+    border-color: var(--color-border);
+    outline-color: color-mix(in oklab, var(--color-ring) 50%, transparent);
+  }
+}
 
 /* Brand tokens (the same values as the old theme/tokens.ts). */
 :root {
@@ -23,9 +36,13 @@
   --primary-foreground: #ffffff;
   --secondary: #eef2f7;
   --secondary-foreground: #1b2b41;
-  --accent: #f97316; /* the one call to action per page */
-  --accent-foreground: #ffffff;
-  --muted: #eef2f7;
+  /* shadcn's "accent" is the subtle hover / selected background; the orange call to action is "cta". */
+  --accent: #eef2f7;
+  --accent-foreground: #1b2b41;
+  --cta: #f97316; /* the one call to action per page */
+  --cta-foreground: #ffffff;
+  /* not "--muted": the old styles.css uses that name for grey text (removed in Task 11) */
+  --surface-muted: #eef2f7;
   --muted-foreground: #64748b;
 
   --destructive: #dc2626;
@@ -88,7 +105,9 @@
   --color-secondary-foreground: var(--secondary-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
-  --color-muted: var(--muted);
+  --color-cta: var(--cta);
+  --color-cta-foreground: var(--cta-foreground);
+  --color-muted: var(--surface-muted);
   --color-muted-foreground: var(--muted-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);

@@ -1,85 +1,109 @@
 import { useState } from 'react';
-import { Alert, Button, Card, Form, Input, Typography, message } from 'antd';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { AlertCircle, ShieldAlert } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { apiFetch, ApiError } from '../lib/api';
+import { toast } from 'sonner';
+import { SubmitButton } from '@/components/app/FormSection';
+import { PasswordInput } from '@/components/app/PasswordInput';
+import { Button } from '@/components/ui/button';
+import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
+import { apiFetch } from '@/lib/api';
+import { applyApiErrors, errorText } from '@/lib/errors';
 import { useAuth } from './AuthProvider';
+import { changePasswordSchema, type ChangePasswordValues } from './passwordSchema';
 
-/** SRS SEC-01: at least 8 characters, letters and numbers. Mirrors the backend rule. */
-export const PASSWORD_PATTERN = /^(?=.*[A-Za-z])(?=.*\d).{8,}$/;
+export { PASSWORD_PATTERN } from './passwordSchema';
 
 export default function ChangePasswordPage() {
   const { user, refreshUser } = useAuth();
   const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
   const forced = !!user?.mustChangePassword;
+  const form = useForm<ChangePasswordValues>({ resolver: zodResolver(changePasswordSchema), defaultValues: { currentPassword: '', newPassword: '', confirm: '' } });
 
-  const onFinish = async (v: { currentPassword: string; newPassword: string }) => {
-    setSaving(true);
+  const onSubmit = async (v: ChangePasswordValues) => {
     setError(null);
     try {
-      await apiFetch('/auth/change-password', {
-        method: 'POST',
-        body: { currentPassword: v.currentPassword, newPassword: v.newPassword },
-      });
+      await apiFetch('/auth/change-password', { method: 'POST', body: { currentPassword: v.currentPassword, newPassword: v.newPassword } });
       await refreshUser();
-      message.success('Password changed');
+      toast.success('Password changed');
       navigate('/customers', { replace: true });
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Could not change the password. Please try again.');
-    } finally {
-      setSaving(false);
+      if (!applyApiErrors(form, e)) setError(errorText(e, 'Could not change the password. Please try again.'));
     }
   };
 
   return (
-    <Card style={{ maxWidth: 440, margin: '0 auto' }}>
-      <Typography.Title level={4} style={{ marginTop: 0 }}>
-        {forced ? 'Choose a new password' : 'Change password'}
-      </Typography.Title>
-      {forced && (
-        <Alert
-          type="warning"
-          showIcon
-          style={{ marginBottom: 16 }}
-          message="You are using a temporary password"
-          description="Set your own password to continue."
-        />
-      )}
-      {error && <Alert type="error" showIcon message={error} style={{ marginBottom: 16 }} />}
-      <Form layout="vertical" onFinish={onFinish} requiredMark={false} disabled={saving}>
-        <Form.Item name="currentPassword" label={forced ? 'Temporary password' : 'Current password'} rules={[{ required: true, message: 'Enter your current password' }]}>
-          <Input.Password autoComplete="current-password" autoFocus />
-        </Form.Item>
-        <Form.Item
-          name="newPassword"
-          label="New password"
-          extra="At least 8 characters, with letters and numbers."
-          rules={[
-            { required: true, message: 'Enter a new password' },
-            { pattern: PASSWORD_PATTERN, message: 'Use at least 8 characters with letters and numbers' },
-          ]}
-        >
-          <Input.Password autoComplete="new-password" />
-        </Form.Item>
-        <Form.Item
-          name="confirm"
-          label="Confirm new password"
-          dependencies={['newPassword']}
-          rules={[
-            { required: true, message: 'Confirm your new password' },
-            ({ getFieldValue }) => ({
-              validator: (_, value) =>
-                !value || getFieldValue('newPassword') === value ? Promise.resolve() : Promise.reject(new Error('Passwords do not match')),
-            }),
-          ]}
-        >
-          <Input.Password autoComplete="new-password" />
-        </Form.Item>
-        <Button type="primary" htmlType="submit" block loading={saving}>
-          Change password
-        </Button>
-      </Form>
-    </Card>
+    <div className="mx-auto w-full max-w-md">
+      <div className="rounded-xl border bg-card p-6 shadow-card sm:p-8">
+        <h1 className="text-2xl font-semibold tracking-tight text-navy">{forced ? 'Choose a new password' : 'Change password'}</h1>
+        <p className="mt-1 mb-6 text-muted-foreground">{forced ? 'Set your own password to continue.' : 'Signing in elsewhere will need the new password.'}</p>
+        {forced && (
+          <div className="mb-4 flex gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
+            <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+            You are using a temporary password.
+          </div>
+        )}
+        {error && (
+          <div role="alert" className="mb-4 flex gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-800">
+            <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden />
+            {error}
+          </div>
+        )}
+        <Form {...form}>
+          <form onSubmit={form.handleSubmit(onSubmit)} noValidate className="grid gap-4">
+            <FormField
+              control={form.control}
+              name="currentPassword"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{forced ? 'Temporary password' : 'Current password'}</FormLabel>
+                  <FormControl>
+                    <PasswordInput autoComplete="current-password" autoFocus {...field} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="newPassword"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>New password</FormLabel>
+                  <FormControl>
+                    <PasswordInput autoComplete="new-password" {...field} />
+                  </FormControl>
+                  <FormDescription>At least 8 characters, with letters and numbers.</FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="confirm"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Confirm new password</FormLabel>
+                  <FormControl>
+                    <PasswordInput autoComplete="new-password" {...field} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <div className="mt-2 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              {!forced && (
+                <Button type="button" variant="outline" onClick={() => navigate(-1)}>
+                  Cancel
+                </Button>
+              )}
+              <SubmitButton pending={form.formState.isSubmitting}>Change password</SubmitButton>
+            </div>
+          </form>
+        </Form>
+      </div>
+    </div>
   );
 }
