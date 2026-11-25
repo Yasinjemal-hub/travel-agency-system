@@ -1,226 +1,98 @@
-import { Table, Tag, Typography } from 'antd';
-import { formatCalendarDate, formatDate } from '../../../lib/format';
+import { Link } from 'react-router-dom';
+import { StatusBadge } from '@/components/app/StatusBadge';
+import { formatCalendarDate, formatDate, formatMoney } from '@/lib/format';
+import { CASE_PRIORITY, CASE_STATUS, INQUIRY_STATUS, PAYMENT_STATUS, humanize, type CasePriority, type CaseStatus, type InquiryStatus, type PaymentStatus, type TicketStatus, TICKET_STATUS } from '@/lib/workflow';
 import type { CustomerDetail } from '../types';
+import ModuleEmpty, { MiniTable } from './ModuleEmpty';
 import { formatAmount, paymentLines } from './paymentSummary';
-import ModuleEmpty from './ModuleEmpty';
 
+/** The profile endpoint returns the latest 10 of each record type. */
 const LIMIT = 10;
-const date = formatDate;
-const label = (s: string) => s.replace(/_/g, ' ').toLowerCase();
-
-const STATUS_COLORS: Record<string, string> = {
-  CONVERTED_TO_SALE: 'green',
-  NEW: 'blue',
-  IN_PROGRESS: 'cyan',
-  ASSIGNED: 'geekblue',
-  PRICE_CONFIRMED: 'gold',
-  RESPONSE_SENT: 'purple',
-  CLOSED: 'default',
-  CANCELLED: 'error',
-  PAID: 'success',
-  TICKET_ISSUED: 'green',
-  RESERVED: 'warning',
-  TRAVEL_COMPLETED: 'blue',
-  REFUNDED: 'magenta',
-  OPEN: 'blue',
-  WAITING_FOR_CUSTOMER: 'orange',
-  RESOLVED: 'green',
-};
-
-function RecordTable<T extends { id: string }>({
-  rows,
-  columns,
-  noun,
-  empty,
-}: {
-  rows: T[];
-  columns: Array<{ title: string; render: (r: T) => React.ReactNode }>;
-  noun: string;
-  empty: { title: string; description: string };
-}) {
-  if (rows.length === 0) return <ModuleEmpty {...empty} />;
-  return (
-    <>
-      <Table<T>
-        rowKey="id"
-        size="middle"
-        dataSource={rows}
-        pagination={false}
-        scroll={{ x: 'max-content' }}
-        columns={columns.map((c) => ({
-          title: c.title,
-          key: c.title,
-          render: (_: unknown, r: T) => c.render(r),
-        }))}
-      />
-      {rows.length >= LIMIT && (
-        <Typography.Text type="secondary" style={{ display: 'block', marginTop: 12, fontSize: 13 }}>
-          Showing the {LIMIT} most recent {noun}.
-        </Typography.Text>
-      )}
-    </>
-  );
-}
+const more = (n: number, noun: string) => (n >= LIMIT ? `Showing the ${LIMIT} most recent ${noun}.` : undefined);
+const ref = (to: string, text: string) => (
+  <Link to={to} className="font-semibold text-primary hover:underline">
+    {text}
+  </Link>
+);
 
 export function InquiriesTab({ c }: { c: CustomerDetail }) {
+  if (!c.inquiries.length) return <ModuleEmpty title="No inquiries recorded" description="Travel requests registered for this customer appear here with their status." />;
   return (
-    <RecordTable
+    <MiniTable
+      label="Inquiries"
       rows={c.inquiries}
-      noun="inquiries"
-      empty={{
-        title: 'No inquiries recorded',
-        description: 'Flight inquiries registered for this customer will appear here with real-time status tracking.',
-      }}
+      footnote={more(c.inquiries.length, 'inquiries')}
       columns={[
-        {
-          title: 'Reference',
-          render: (r) => (
-            <span style={{ fontWeight: 600, color: '#2563eb' }}>{r.reference}</span>
-          ),
-        },
-        {
-          title: 'Flight Route',
-          render: (r) => (
-            <span style={{ fontWeight: 600 }}>
-              {r.origin} → {r.destination}
-            </span>
-          ),
-        },
-        { title: 'Travel Date', render: (r) => formatCalendarDate(r.travelDate) },
-        {
-          title: 'Status',
-          render: (r) => (
-            <Tag color={STATUS_COLORS[r.status] ?? 'default'} style={{ borderRadius: 12 }}>
-              {label(r.status)}
-            </Tag>
-          ),
-        },
-        { title: 'Logged', render: (r) => date(r.createdAt) },
+        { header: 'Reference', cell: (r) => ref(`/inquiries/${r.id}`, r.reference) },
+        { header: 'Route', cell: (r) => <span className="font-medium">{r.origin} → {r.destination}</span> },
+        { header: 'Travel date', cell: (r) => formatCalendarDate(r.travelDate) },
+        { header: 'Status', cell: (r) => <StatusBadge value={r.status as InquiryStatus} table={INQUIRY_STATUS} /> },
+        { header: 'Logged', cell: (r) => formatDate(r.createdAt) },
       ]}
     />
   );
 }
 
 export function SalesTab({ c }: { c: CustomerDetail }) {
+  if (!c.sales.length) return <ModuleEmpty title="No bookings yet" description="Ticket sales for this customer appear here with their totals." />;
   return (
-    <RecordTable
+    <MiniTable
+      label="Bookings and sales"
       rows={c.sales}
-      noun="sales"
-      empty={{
-        title: 'No ticket sales yet',
-        description: 'Bookings and issued flight tickets for this customer will be listed here with financial totals.',
-      }}
+      footnote={more(c.sales.length, 'sales')}
       columns={[
-        {
-          title: 'Reference',
-          render: (r) => (
-            <span style={{ fontWeight: 600, color: '#2563eb' }}>{r.reference}</span>
-          ),
-        },
-        {
-          title: 'Itinerary',
-          render: (r) => (
-            <span style={{ fontWeight: 500 }}>
-              {r.segments.map((s) => `${s.origin}→${s.destination}`).join(', ') || '—'}
-            </span>
-          ),
-        },
-        {
-          title: 'Total Amount',
-          render: (r) => (
-            <span style={{ fontWeight: 700, color: '#0f172a' }}>
-              {r.amountDue} {r.currency}
-            </span>
-          ),
-        },
-        {
-          title: 'Status',
-          render: (r) => (
-            <Tag color={STATUS_COLORS[r.ticketStatus] ?? 'default'} style={{ borderRadius: 12 }}>
-              {label(r.ticketStatus)}
-            </Tag>
-          ),
-        },
-        { title: 'Booked On', render: (r) => date(r.createdAt) },
+        { header: 'Reference', cell: (r) => ref(`/sales/${r.id}`, r.reference) },
+        { header: 'Itinerary', cell: (r) => r.segments.map((s) => `${s.origin}→${s.destination}`).join(', ') || '—' },
+        { header: 'Amount due', className: 'text-right', cell: (r) => <span className="font-semibold tabular-nums">{formatMoney(r.amountDue, r.currency)}</span> },
+        { header: 'Status', cell: (r) => <StatusBadge value={r.ticketStatus as TicketStatus} table={TICKET_STATUS} /> },
+        { header: 'Booked', cell: (r) => formatDate(r.createdAt) },
       ]}
     />
   );
 }
 
 export function SupportTab({ c }: { c: CustomerDetail }) {
+  if (!c.supportCases.length) return <ModuleEmpty title="No support cases" description="Requests for help from this customer appear here with their priority." />;
   return (
-    <RecordTable
+    <MiniTable
+      label="Support cases"
       rows={c.supportCases}
-      noun="support cases"
-      empty={{
-        title: 'No support cases',
-        description: 'Assistance requests and customer service tickets will appear here with priority levels.',
-      }}
+      footnote={more(c.supportCases.length, 'support cases')}
       columns={[
-        {
-          title: 'Reference',
-          render: (r) => (
-            <span style={{ fontWeight: 600, color: '#2563eb' }}>{r.reference}</span>
-          ),
-        },
-        { title: 'Subject', render: (r) => <span style={{ fontWeight: 500 }}>{r.subject}</span> },
-        {
-          title: 'Priority',
-          render: (r) => (
-            <Tag
-              color={
-                r.priority === 'URGENT'
-                  ? 'error'
-                  : r.priority === 'HIGH'
-                    ? 'warning'
-                    : r.priority === 'MEDIUM'
-                      ? 'processing'
-                      : 'default'
-              }
-              style={{ borderRadius: 12 }}
-            >
-              {label(r.priority)}
-            </Tag>
-          ),
-        },
-        {
-          title: 'Status',
-          render: (r) => (
-            <Tag color={STATUS_COLORS[r.status] ?? 'default'} style={{ borderRadius: 12 }}>
-              {label(r.status)}
-            </Tag>
-          ),
-        },
-        { title: 'Opened', render: (r) => date(r.createdAt) },
+        { header: 'Case', cell: (r) => ref(`/support/${r.id}`, r.reference) },
+        { header: 'Subject', cell: (r) => <span className="font-medium">{r.subject}</span> },
+        { header: 'Priority', cell: (r) => <StatusBadge value={r.priority as CasePriority} table={CASE_PRIORITY} /> },
+        { header: 'Status', cell: (r) => <StatusBadge value={r.status as CaseStatus} table={CASE_STATUS} /> },
+        { header: 'Opened', cell: (r) => formatDate(r.createdAt) },
       ]}
     />
   );
 }
 
-const PAYMENT_COLORS: Record<string, string> = { CONFIRMED: 'success', PENDING: 'warning', FAILED: 'error', CANCELLED: 'default', REFUNDED: 'magenta' };
-
 export function PaymentsTab({ c }: { c: CustomerDetail }) {
   const rows = paymentLines(c);
+  if (!rows.length) return <ModuleEmpty title="No payments yet" description="Payments recorded against this customer’s sales appear here." />;
   return (
-    <>
-      <RecordTable
-        rows={rows}
-        noun="payments"
-        empty={{ title: 'No payments yet', description: 'Payments recorded against this customer’s sales will be listed here.' }}
-        columns={[
-          { title: 'Payment', render: (r) => <span style={{ fontWeight: 600, color: '#123b72' }}>{r.paymentReference}</span> },
-          { title: 'Sale', render: (r) => r.saleReference },
-          { title: 'Amount', render: (r) => <span style={{ fontWeight: 700 }}>{formatAmount(Number(r.amount), r.currency)}</span> },
-          { title: 'Method', render: (r) => label(r.method) },
-          { title: 'Status', render: (r) => <Tag color={PAYMENT_COLORS[r.status] ?? 'default'} style={{ borderRadius: 12 }}>{label(r.status)}{r.isRefund ? ' (refund)' : ''}</Tag> },
-          { title: 'Date', render: (r) => date(r.paidAt) },
-        ]}
-      />
-      {c.sales.length >= LIMIT && (
-        <Typography.Text type="secondary" style={{ display: 'block', marginTop: 12, fontSize: 13 }}>
-          Based on this customer's {LIMIT} most recent sales.
-        </Typography.Text>
-      )}
-    </>
+    <MiniTable
+      label="Payments"
+      rows={rows}
+      footnote={c.sales.length >= LIMIT ? `Based on this customer's ${LIMIT} most recent sales.` : undefined}
+      columns={[
+        { header: 'Payment', cell: (r) => <span className="font-semibold text-navy">{r.paymentReference}</span> },
+        { header: 'Sale', cell: (r) => r.saleReference },
+        { header: 'Amount', className: 'text-right', cell: (r) => <span className="font-semibold tabular-nums">{formatAmount(Number(r.amount), r.currency)}</span> },
+        { header: 'Method', cell: (r) => humanize(r.method) },
+        {
+          header: 'Status',
+          cell: (r) => (
+            <span className="inline-flex items-center gap-1">
+              <StatusBadge value={r.status as PaymentStatus} table={PAYMENT_STATUS} />
+              {r.isRefund && <span className="text-xs text-muted-foreground">(refund)</span>}
+            </span>
+          ),
+        },
+        { header: 'Date', cell: (r) => formatDate(r.paidAt) },
+      ]}
+    />
   );
 }

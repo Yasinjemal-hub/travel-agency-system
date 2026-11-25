@@ -1,139 +1,114 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Card, Empty, Input, Select, Table, Tag, Tooltip } from 'antd';
-import type { ColumnsType, SorterResult } from 'antd/es/table/interface';
-import type { TablePaginationConfig } from 'antd';
-import { AlarmClock, Filter, Plus, RefreshCw, Search } from 'lucide-react';
+import { useMemo } from 'react';
+import type { ColumnDef } from '@tanstack/react-table';
+import { AlarmClock, Plus, RefreshCw } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { useAuth } from '../../auth/AuthProvider';
-import PageHeader from '../../layout/PageHeader';
-import { formatCalendarDate, formatDate, formatDateTime } from '../../lib/format';
-import { can } from '../../lib/permissions';
-import { INQUIRY_STATUS, type InquiryStatus } from '../../lib/workflow';
-import { StatusTag } from '../shared/common';
+import { useAuth } from '@/auth/AuthProvider';
+import { DataTable } from '@/components/app/DataTable';
+import { FilterBar } from '@/components/app/FilterBar';
+import { FilterSelect } from '@/components/app/FilterSelect';
+import { PageHeader } from '@/components/app/PageHeader';
+import { StatusBadge } from '@/components/app/StatusBadge';
+import { EmptyState } from '@/components/app/States';
+import { Button } from '@/components/ui/button';
+import { formatCalendarDate, formatDate, formatDateTime } from '@/lib/format';
+import { fromSortParam, readListQuery, writeListQuery } from '@/lib/listQuery';
+import { can } from '@/lib/permissions';
+import { cn } from '@/lib/utils';
+import { INQUIRY_STATUS, type InquiryStatus } from '@/lib/workflow';
 import { travellers, useInquiries, type InquiryListItem, type InquiryListParams } from './api';
 
 const PAGE_SIZE = 20;
+const KEYS = ['q', 'status', 'assignedTo', 'followUpDue', 'overdue', 'sort', 'page', 'pageSize'] as const;
+const STATUS_OPTIONS = (Object.keys(INQUIRY_STATUS) as InquiryStatus[]).map((s) => ({ value: s, label: INQUIRY_STATUS[s].label }));
 
-const STATUS_OPTIONS = [{ value: '', label: 'All statuses' }, ...(Object.keys(INQUIRY_STATUS) as InquiryStatus[]).map((s) => ({ value: s, label: INQUIRY_STATUS[s].label }))];
+function FollowUp({ i }: { i: InquiryListItem }) {
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1.5 text-sm">
+      {i.nextFollowUpAt ? formatDateTime(i.nextFollowUpAt) : <span className="text-muted-foreground">—</span>}
+      {i.isFollowUpDue && (
+        <span className="inline-flex items-center gap-1 rounded-full bg-orange-50 px-2 py-0.5 text-xs font-medium text-orange-800 ring-1 ring-orange-600/25 ring-inset">
+          <AlarmClock className="size-3" aria-hidden /> Due
+        </span>
+      )}
+      {i.isOverdue && <span className="rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700 ring-1 ring-red-600/20 ring-inset">Overdue</span>}
+    </span>
+  );
+}
 
-function readParams(sp: URLSearchParams): InquiryListParams {
-  const n = (k: string) => (sp.get(k) ? Number(sp.get(k)) : undefined);
-  return {
-    q: sp.get('q') || undefined,
-    status: (sp.get('status') as InquiryStatus) || undefined,
-    assignedTo: sp.get('assignedTo') || undefined,
-    followUpDue: sp.get('followUpDue') === 'true' ? 'true' : undefined,
-    overdue: sp.get('overdue') === 'true' ? 'true' : undefined,
-    sort: sp.get('sort') || undefined,
-    page: n('page'),
-    pageSize: n('pageSize'),
-  };
-}
-function writeParams(p: InquiryListParams): URLSearchParams {
-  const sp = new URLSearchParams();
-  for (const [k, v] of Object.entries(p)) if (v !== undefined && v !== '' && v !== null) sp.set(k, String(v));
-  return sp;
-}
+const route = (i: InquiryListItem) => `${i.origin} → ${i.destination}${i.tripType === 'RETURN' ? ` → ${i.origin}` : ''}`;
+const dates = (i: InquiryListItem) => `${formatCalendarDate(i.travelDate)}${i.returnDate ? ` – ${formatCalendarDate(i.returnDate)}` : ''}`;
 
 export default function InquiryListPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [sp, setSp] = useSearchParams();
-  const params = useMemo(() => readParams(sp), [sp]);
+  const params = useMemo(() => readListQuery<InquiryListParams>(sp, KEYS, ['page', 'pageSize']), [sp]);
   const canCreate = can(user?.role, 'INQUIRIES', 'CREATE');
   const isAgent = user?.role === 'SALES_AGENT';
-  const { data, isPending, isFetching, isError, error, refetch } = useInquiries({ ...params, pageSize: params.pageSize ?? PAGE_SIZE });
+  const pageSize = params.pageSize ?? PAGE_SIZE;
+  const { data, isPending, isFetching, isError, error, refetch } = useInquiries({ ...params, pageSize });
 
   const update = (patch: Partial<InquiryListParams>, resetPage = true) =>
-    setSp(writeParams({ ...params, ...patch, ...(resetPage ? { page: undefined } : {}) }), { replace: true });
-
-  const [q, setQ] = useState(params.q ?? '');
-  useEffect(() => setQ(params.q ?? ''), [params.q]);
-  useEffect(() => {
-    const t = setTimeout(() => q.trim() !== (params.q ?? '') && update({ q: q.trim() || undefined }), 350);
-    return () => clearTimeout(t);
-  }, [q]);
-
+    setSp(writeListQuery({ ...params, ...patch, ...(resetPage ? { page: undefined } : {}) }), { replace: true });
   const filtered = !!(params.q || params.status || params.assignedTo || params.followUpDue || params.overdue);
-  const [sortField, sortDir] = (params.sort ?? 'createdAt:desc').split(':');
-  const order = (f: string) => (sortField === f ? (sortDir === 'asc' ? 'ascend' : 'descend') : null);
+  const followUpView = params.overdue ? 'overdue' : params.followUpDue ? 'due' : undefined;
 
-  const assigneeOptions = [
-    { value: '', label: 'Anyone' },
-    { value: 'me', label: 'Assigned to me' },
-    { value: 'unassigned', label: 'Unassigned' },
-  ];
-
-  const columns: ColumnsType<InquiryListItem> = [
+  const columns: ColumnDef<InquiryListItem>[] = [
     {
-      title: 'Inquiry',
-      key: 'reference',
-      render: (_, i) => (
+      id: 'createdAt',
+      header: 'Inquiry',
+      enableSorting: true,
+      cell: ({ row: { original: i } }) => (
         <div>
-          <Link to={`/inquiries/${i.id}`} style={{ fontWeight: 600 }}>{i.reference}</Link>
-          <div style={{ color: '#64748b', fontSize: 13 }}>{formatDate(i.createdAt)}</div>
+          <Link to={`/inquiries/${i.id}`} className="font-semibold text-primary hover:underline">
+            {i.reference}
+          </Link>
+          <div className="text-xs text-muted-foreground">{formatDate(i.createdAt)}</div>
         </div>
       ),
     },
     {
-      title: 'Customer',
-      key: 'customer',
-      render: (_, i) => (
-        <div>
-          <Link to={`/customers/${i.customer.id}`}>{i.customer.fullName}</Link>
-          <div style={{ color: '#64748b', fontSize: 13 }}>{i.customer.phone}</div>
+      id: 'customer',
+      header: 'Customer',
+      cell: ({ row: { original: i } }) => (
+        <div className="min-w-0">
+          <Link to={`/customers/${i.customer.id}`} className="block max-w-56 truncate hover:underline">
+            {i.customer.fullName}
+          </Link>
+          <div className="text-xs text-muted-foreground">{i.customer.phone}</div>
         </div>
       ),
     },
     {
-      title: 'Trip',
-      key: 'travelDate',
-      sorter: true,
-      sortOrder: order('travelDate'),
-      render: (_, i) => (
+      id: 'travelDate',
+      header: 'Trip',
+      enableSorting: true,
+      cell: ({ row: { original: i } }) => (
         <div>
-          <div style={{ fontWeight: 500 }}>{i.origin} → {i.destination}{i.tripType === 'RETURN' ? ' → ' + i.origin : ''}</div>
-          <div style={{ color: '#64748b', fontSize: 13 }}>
-            {formatCalendarDate(i.travelDate)}{i.returnDate ? ` – ${formatCalendarDate(i.returnDate)}` : ''} · {travellers(i)}
+          <div className="font-medium">{route(i)}</div>
+          <div className="text-xs text-muted-foreground">
+            {dates(i)} · {travellers(i)}
           </div>
         </div>
       ),
     },
-    { title: 'Status', key: 'status', render: (_, i) => <StatusTag value={i.status} table={INQUIRY_STATUS} /> },
+    { id: 'status', header: 'Status', cell: ({ row: { original: i } }) => <StatusBadge value={i.status} table={INQUIRY_STATUS} /> },
+    { id: 'agent', header: 'Agent', cell: ({ row: { original: i } }) => i.agent?.name ?? <span className="font-medium text-warning">Unassigned</span> },
+    { id: 'nextFollowUpAt', header: 'Follow-up', enableSorting: true, cell: ({ row: { original: i } }) => <FollowUp i={i} /> },
     {
-      title: 'Agent',
-      key: 'agent',
-      responsive: ['md'],
-      render: (_, i) => i.agent?.name ?? <span style={{ color: '#94a3b8' }}>Unassigned</span>,
-    },
-    {
-      title: 'Follow-up',
-      key: 'nextFollowUpAt',
-      sorter: true,
-      sortOrder: order('nextFollowUpAt'),
-      responsive: ['lg'],
-      render: (_, i) => (
-        <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
-          {i.nextFollowUpAt ? formatDateTime(i.nextFollowUpAt) : <span style={{ color: '#94a3b8' }}>—</span>}
-          {i.isFollowUpDue && <Tag color="orange" icon={<AlarmClock size={11} style={{ marginRight: 4 }} />}>Due</Tag>}
-          {i.isOverdue && <Tag color="red">Overdue</Tag>}
-        </span>
-      ),
-    },
-    {
-      title: 'Options / sale',
-      key: 'options',
-      align: 'center',
-      responsive: ['lg'],
-      render: (_, i) => (i.sale ? <Link to={`/sales/${i.sale.id}`}>{i.sale.reference}</Link> : i._count.options),
+      id: 'options',
+      header: 'Options / sale',
+      meta: { align: 'center' },
+      cell: ({ row: { original: i } }) =>
+        i.sale ? (
+          <Link to={`/sales/${i.sale.id}`} className="font-semibold text-primary hover:underline">
+            {i.sale.reference}
+          </Link>
+        ) : (
+          <span className="tabular-nums">{i._count.options}</span>
+        ),
     },
   ];
-
-  const onChange = (pg: TablePaginationConfig, _f: unknown, sorter: SorterResult<InquiryListItem> | SorterResult<InquiryListItem>[]) => {
-    const s = Array.isArray(sorter) ? sorter[0] : sorter;
-    const sort = s?.columnKey && s.order ? `${String(s.columnKey)}:${s.order === 'ascend' ? 'asc' : 'desc'}` : undefined;
-    update({ sort, page: sort !== params.sort ? undefined : pg.current, pageSize: pg.pageSize !== PAGE_SIZE ? pg.pageSize : undefined }, false);
-  };
 
   return (
     <>
@@ -143,66 +118,96 @@ export default function InquiryListPage() {
         crumbs={[{ label: 'Home', to: '/' }, { label: 'Inquiries' }]}
         actions={
           <>
-            <Tooltip title="Refresh">
-              <Button aria-label="Refresh inquiries" icon={<RefreshCw size={16} className={isFetching ? 'spin' : undefined} />} onClick={() => refetch()} />
-            </Tooltip>
+            <Button variant="outline" size="icon" aria-label="Refresh inquiries" onClick={() => refetch()}>
+              <RefreshCw className={cn('size-4', isFetching && 'animate-spin')} />
+            </Button>
             {canCreate && (
-              <Button type="primary" icon={<Plus size={16} />} onClick={() => navigate('/inquiries/new')} style={{ background: '#f97316', borderColor: '#f97316' }}>
-                New inquiry
+              <Button className="bg-cta text-cta-foreground hover:bg-cta/90" onClick={() => navigate('/inquiries/new')}>
+                <Plus className="size-4" /> New inquiry
               </Button>
             )}
           </>
         }
       />
 
-      <Card className="modern-card" styles={{ body: { padding: 16 } }} style={{ marginBottom: 16 }}>
-        <div className="filter-grid" role="search">
-          <Input className="filter-search" allowClear prefix={<Search size={16} color="#94a3b8" aria-hidden />} placeholder="Search reference, customer name or phone" value={q} maxLength={100} onChange={(e) => setQ(e.target.value)} aria-label="Search inquiries" />
-          <Select value={params.status ?? ''} options={STATUS_OPTIONS} onChange={(v) => update({ status: (v || undefined) as InquiryStatus })} aria-label="Filter by status" />
-          <Select value={params.assignedTo ?? ''} options={assigneeOptions} onChange={(v) => update({ assignedTo: v || undefined })} aria-label="Filter by assignee" />
-          <Select
-            value={params.overdue ? 'overdue' : params.followUpDue ? 'due' : ''}
-            options={[{ value: '', label: 'Any follow-up' }, { value: 'due', label: 'Follow-up due' }, { value: 'overdue', label: 'Overdue' }]}
-            onChange={(v) => update({ followUpDue: v === 'due' ? 'true' : undefined, overdue: v === 'overdue' ? 'true' : undefined })}
-            aria-label="Filter by follow-up"
-          />
-          <Button icon={<Filter size={16} />} disabled={!filtered} onClick={() => { setQ(''); setSp(new URLSearchParams(), { replace: true }); }}>Clear filters</Button>
-        </div>
-      </Card>
+      <FilterBar
+        search={{ value: params.q ?? '', onChange: (q) => update({ q: q || undefined }), placeholder: 'Search reference, customer name or phone' }}
+        onClear={() => setSp(new URLSearchParams(), { replace: true })}
+        canClear={filtered}
+      >
+        <FilterSelect label="Status" anyLabel="All statuses" value={params.status} options={STATUS_OPTIONS} onChange={(v) => update({ status: v as InquiryStatus | undefined })} />
+        <FilterSelect
+          label="Assigned to"
+          anyLabel="Anyone"
+          value={params.assignedTo}
+          options={[
+            { value: 'me', label: 'Assigned to me' },
+            { value: 'unassigned', label: 'Unassigned' },
+          ]}
+          onChange={(v) => update({ assignedTo: v })}
+        />
+        <FilterSelect
+          label="Follow-up"
+          anyLabel="Any follow-up"
+          value={followUpView}
+          options={[
+            { value: 'due', label: 'Follow-up due' },
+            { value: 'overdue', label: 'Overdue' },
+          ]}
+          onChange={(v) => update({ followUpDue: v === 'due' ? 'true' : undefined, overdue: v === 'overdue' ? 'true' : undefined })}
+        />
+      </FilterBar>
 
-      {isError ? (
-        <Alert type="error" showIcon message="Could not load inquiries" description={(error as Error)?.message} action={<Button size="small" onClick={() => refetch()}>Retry</Button>} />
-      ) : (
-        <Card className="modern-card" styles={{ body: { padding: 0 } }}>
-          <Table<InquiryListItem>
-            rowKey="id"
-            columns={columns}
-            dataSource={data?.data}
-            loading={isPending || isFetching}
-            onChange={onChange}
-            scroll={{ x: 820 }}
-            onRow={(i) => ({ onDoubleClick: () => navigate(`/inquiries/${i.id}`) })}
-            // Inquiries have a numeric `children` (child passengers); antd would otherwise read it as nested rows.
-            expandable={{ childrenColumnName: '__noNestedRows' }}
-            locale={{
-              emptyText: isPending ? ' ' : (
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={filtered ? 'No inquiries match these filters' : 'No inquiries yet'}>
-                  {!filtered && canCreate && <Button type="primary" onClick={() => navigate('/inquiries/new')}>Record the first inquiry</Button>}
-                </Empty>
-              ),
-            }}
-            pagination={{
-              current: data?.page ?? 1,
-              pageSize: params.pageSize ?? PAGE_SIZE,
-              total: data?.total ?? 0,
-              showSizeChanger: true,
-              pageSizeOptions: ['10', '20', '50', '100'],
-              showTotal: (t, [a, b]) => <span style={{ color: '#64748b', fontSize: 13 }}>Showing <b>{a}–{b}</b> of <b>{t}</b></span>,
-              style: { padding: '12px 16px', margin: 0 },
-            }}
+      <DataTable<InquiryListItem>
+        label="Inquiries"
+        columns={columns}
+        data={data?.data}
+        total={data?.total ?? 0}
+        page={data?.page ?? 1}
+        pageSize={pageSize}
+        sorting={fromSortParam(params.sort, 'createdAt:desc')}
+        onChange={(q) =>
+          update(
+            {
+              ...(q.sort !== undefined ? { sort: q.sort } : {}),
+              ...(q.pageSize ? { pageSize: q.pageSize === PAGE_SIZE ? undefined : q.pageSize } : {}),
+              page: q.page && q.page > 1 ? q.page : undefined,
+            },
+            false,
+          )
+        }
+        loading={isPending || isFetching}
+        error={isError ? error : undefined}
+        onRetry={() => refetch()}
+        getRowHref={(i) => `/inquiries/${i.id}`}
+        empty={
+          <EmptyState
+            title={filtered ? 'No inquiries match these filters' : 'No inquiries yet'}
+            action={
+              !filtered && canCreate ? (
+                <Button onClick={() => navigate('/inquiries/new')}>
+                  <Plus className="size-4" /> Record the first inquiry
+                </Button>
+              ) : undefined
+            }
           />
-        </Card>
-      )}
+        }
+        mobileCard={(i) => (
+          <div className="space-y-1.5">
+            <div className="flex items-start justify-between gap-3">
+              <Link to={`/inquiries/${i.id}`} className="font-semibold text-primary">
+                {i.reference}
+              </Link>
+              <StatusBadge value={i.status} table={INQUIRY_STATUS} />
+            </div>
+            <div className="truncate text-sm">{i.customer.fullName}</div>
+            <div className="text-sm text-muted-foreground">
+              {route(i)} · {dates(i)}
+            </div>
+            {(i.isFollowUpDue || i.isOverdue) && <FollowUp i={i} />}
+          </div>
+        )}
+      />
     </>
   );
 }

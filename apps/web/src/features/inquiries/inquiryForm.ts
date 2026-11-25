@@ -1,0 +1,210 @@
+import { z } from 'zod';
+import type { InquiryDetail, InquiryPayload, OptionPayload, TravelClass, TripType } from './api';
+
+/** Form state: numbers are kept as the text the person typed and converted when the payload is built. */
+export interface InquiryFormValues {
+  customerId?: string;
+  tripType: TripType;
+  origin: string;
+  destination: string;
+  travelDate?: string; // YYYY-MM-DD
+  returnDate?: string; // YYYY-MM-DD
+  adults: string;
+  children: string;
+  infants: string;
+  travelClass?: TravelClass;
+  preferredAirline: string;
+  channel: string;
+  budget: string;
+  budgetCurrency: string;
+  nextFollowUpAt?: string; // ISO instant
+  notes: string;
+  assignToMe: boolean;
+  assignedTo?: string;
+}
+
+export const EMPTY_INQUIRY: InquiryFormValues = {
+  tripType: 'RETURN',
+  origin: '',
+  destination: '',
+  adults: '1',
+  children: '0',
+  infants: '0',
+  travelClass: 'ECONOMY',
+  preferredAirline: '',
+  channel: 'phone',
+  budget: '',
+  budgetCurrency: 'ETB',
+  notes: '',
+  assignToMe: true,
+};
+
+const IATA = /^[A-Za-z]{3}$/;
+const count = (min: number) =>
+  z.string().refine((v) => (v.trim() === '' && min === 0) || (/^\d{1,2}$/.test(v.trim()) && Number(v) >= min), min ? `At least ${min}, at most 99` : 'A whole number, 0–99');
+
+/** The form's rules. `today` is the local calendar day (YYYY-MM-DD); a new inquiry cannot depart before it. */
+export function inquirySchema({ creating, today }: { creating: boolean; today: string }) {
+  return z
+    .object({
+      customerId: z.string().optional(),
+      tripType: z.enum(['ONE_WAY', 'RETURN', 'MULTI_CITY']),
+      origin: z.string().trim().regex(IATA, 'Use the 3-letter airport code, e.g. ADD'),
+      destination: z.string().trim().regex(IATA, 'Use the 3-letter airport code, e.g. ADD'),
+      travelDate: z.string({ required_error: 'Required' }).min(1, 'Required'),
+      returnDate: z.string().optional(),
+      adults: count(1),
+      children: count(0),
+      infants: count(0),
+      travelClass: z.enum(['ECONOMY', 'PREMIUM_ECONOMY', 'BUSINESS', 'FIRST']).optional(),
+      preferredAirline: z.string().max(100),
+      channel: z.string().min(1, 'Required'),
+      budget: z.string().refine((v) => v.trim() === '' || (Number.isFinite(Number(v)) && Number(v) >= 0), 'Enter an amount of 0 or more'),
+      budgetCurrency: z.string().trim().refine((v) => v === '' || IATA.test(v), '3 letters'),
+      nextFollowUpAt: z.string().optional(),
+      notes: z.string().max(5000),
+      assignToMe: z.boolean(),
+      assignedTo: z.string().optional(),
+    })
+    .superRefine((v, ctx) => {
+      const issue = (path: string, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
+      if (creating && !v.customerId) issue('customerId', 'Choose the customer');
+      if (IATA.test(v.origin.trim()) && v.origin.trim().toUpperCase() === v.destination.trim().toUpperCase()) issue('destination', 'Must differ from the origin');
+      if (creating && v.travelDate && v.travelDate < today) issue('travelDate', 'Cannot be in the past');
+      if (v.tripType === 'RETURN' && !v.returnDate) issue('returnDate', 'Required for a return trip');
+      if (v.tripType !== 'ONE_WAY' && v.returnDate && v.travelDate && v.returnDate < v.travelDate) issue('returnDate', 'Cannot be before departure');
+    });
+}
+
+const num = (v: string) => (v.trim() === '' ? 0 : Number(v));
+
+/**
+ * The API body. When editing, a cleared optional field is sent as null so it is really cleared; when recording,
+ * empty optional fields are left out.
+ */
+export function toInquiryPayload(v: InquiryFormValues, editing: boolean): InquiryPayload {
+  const cleared = editing ? null : undefined;
+  const text = (s: string) => s.trim() || cleared;
+  const budget = v.budget.trim() === '' ? cleared : Number(v.budget);
+  const body: InquiryPayload = {
+    tripType: v.tripType,
+    origin: v.origin.trim().toUpperCase(),
+    destination: v.destination.trim().toUpperCase(),
+    travelDate: v.travelDate,
+    returnDate: v.tripType === 'ONE_WAY' ? cleared : v.returnDate || cleared,
+    adults: num(v.adults),
+    children: num(v.children),
+    infants: num(v.infants),
+    travelClass: v.travelClass,
+    preferredAirline: text(v.preferredAirline),
+    channel: v.channel,
+    budget,
+    budgetCurrency: typeof budget === 'number' ? v.budgetCurrency.trim().toUpperCase() || 'ETB' : undefined,
+    nextFollowUpAt: v.nextFollowUpAt || cleared,
+    notes: text(v.notes),
+  };
+  for (const k of Object.keys(body) as (keyof InquiryPayload)[]) if (body[k] === undefined) delete body[k];
+  return body;
+}
+
+/** Form values for editing a stored inquiry. */
+export function fromInquiry(i: InquiryDetail): InquiryFormValues {
+  return {
+    ...EMPTY_INQUIRY,
+    tripType: i.tripType,
+    origin: i.origin,
+    destination: i.destination,
+    travelDate: i.travelDate.slice(0, 10),
+    returnDate: i.returnDate ? i.returnDate.slice(0, 10) : undefined,
+    adults: String(i.adults),
+    children: String(i.children),
+    infants: String(i.infants),
+    travelClass: i.travelClass ?? undefined,
+    preferredAirline: i.preferredAirline ?? '',
+    channel: i.channel,
+    budget: i.budget ?? '',
+    budgetCurrency: i.budgetCurrency ?? 'ETB',
+    nextFollowUpAt: i.nextFollowUpAt ?? undefined,
+    notes: i.notes ?? '',
+  };
+}
+
+// ───────────────────────── Price options ─────────────────────────
+
+export interface OptionFormValues {
+  airline: string;
+  flightNumbers: string;
+  departAt?: string; // ISO instant (entered in EAT)
+  arriveAt?: string;
+  stops: string;
+  travelClass: string;
+  fareAdult: string;
+  fareChild: string;
+  fareInfant: string;
+  currency: string;
+  baggage: string;
+  conditions: string;
+  expiresAt?: string;
+}
+
+export const EMPTY_OPTION: OptionFormValues = {
+  airline: '',
+  flightNumbers: '',
+  stops: '0',
+  travelClass: 'Economy',
+  fareAdult: '',
+  fareChild: '',
+  fareInfant: '',
+  currency: 'ETB',
+  baggage: '',
+  conditions: '',
+};
+
+const money = (required: boolean) =>
+  z.string().refine((v) => (v.trim() === '' ? !required : Number.isFinite(Number(v)) && Number(v) >= 0), required ? 'Enter the fare (0 or more)' : 'Enter an amount of 0 or more');
+
+export const optionSchema = z
+  .object({
+    airline: z.string().trim().min(1, 'Required').max(100),
+    flightNumbers: z.string().trim().min(1, 'Required').max(255),
+    departAt: z.string({ required_error: 'Required' }).min(1, 'Required'),
+    arriveAt: z.string({ required_error: 'Required' }).min(1, 'Required'),
+    stops: z.string().refine((v) => /^\d{1,2}$/.test(v.trim()) && Number(v) <= 10, 'A whole number, 0–10'),
+    travelClass: z.string().trim().min(1, 'Required').max(50),
+    fareAdult: money(true),
+    fareChild: money(false),
+    fareInfant: money(false),
+    currency: z.string().trim().regex(/^[A-Za-z]{3}$/, '3 letters'),
+    baggage: z.string().max(255),
+    conditions: z.string().max(5000),
+    expiresAt: z.string().optional(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.departAt && v.arriveAt && new Date(v.arriveAt) <= new Date(v.departAt)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['arriveAt'], message: 'Must be after departure' });
+  });
+
+const amount = (v: string) => (v.trim() === '' || !Number.isFinite(Number(v)) ? 0 : Number(v));
+
+/** A preview only: the API computes the stored total. */
+export const optionTotal = (v: Pick<OptionFormValues, 'fareAdult' | 'fareChild' | 'fareInfant'>, t: { adults: number; children: number; infants: number }) =>
+  amount(v.fareAdult) * t.adults + amount(v.fareChild) * t.children + amount(v.fareInfant) * t.infants;
+
+export function toOptionPayload(v: OptionFormValues): OptionPayload {
+  const body: OptionPayload = {
+    airline: v.airline.trim(),
+    flightNumbers: v.flightNumbers.trim(),
+    departAt: v.departAt!,
+    arriveAt: v.arriveAt!,
+    stops: Number(v.stops) || 0,
+    travelClass: v.travelClass.trim(),
+    fareAdult: Number(v.fareAdult),
+    fareChild: v.fareChild.trim() ? Number(v.fareChild) : undefined,
+    fareInfant: v.fareInfant.trim() ? Number(v.fareInfant) : undefined,
+    currency: v.currency.trim().toUpperCase(),
+    baggage: v.baggage.trim() || undefined,
+    conditions: v.conditions.trim() || undefined,
+    expiresAt: v.expiresAt || undefined,
+  };
+  for (const k of Object.keys(body) as (keyof OptionPayload)[]) if (body[k] === undefined) delete body[k];
+  return body;
+}

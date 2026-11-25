@@ -24,6 +24,12 @@ describe('payload mapping', () => {
     expect(p.notes).toBeNull();
   });
 
+  it('update: an empty passport number is left out (the API fails on passportNo: null), a typed one is sent', () => {
+    expect(toUpdatePayload({ fullName: 'A', phone: '+251911223344', passportNo: '' })).not.toHaveProperty('passportNo');
+    expect(toUpdatePayload({ fullName: 'A', phone: '+251911223344', passportNo: null })).not.toHaveProperty('passportNo');
+    expect(toUpdatePayload({ fullName: 'A', phone: '+251911223344', passportNo: ' EP123 ' }).passportNo).toBe('EP123');
+  });
+
   it('fromCustomer keeps date-only values for the date pickers', () => {
     const v = fromCustomer({
       id: '1', fullName: 'A', phone: '+2519', email: null, gender: null, dateOfBirth: '1990-05-15T00:00:00.000Z',
@@ -67,5 +73,19 @@ describe('server errors', () => {
 
   it('returns nothing for non-400 errors', () => {
     expect(parseValidationErrors(new ApiError(500, 'X', 'boom'))).toEqual({ fieldErrors: [], general: [] });
+  });
+});
+
+describe('customerFormSchema (same rules as before the redesign)', () => {
+  it('requires a full name and a valid phone; e-mail is optional but must look right', async () => {
+    const { customerFormSchema } = await import('./customerForm');
+    const ok = { fullName: 'Abebe Bikila', phone: '+251 911 223344' };
+    expect(customerFormSchema.safeParse(ok).success).toBe(true);
+    expect(customerFormSchema.safeParse({ ...ok, email: '' }).success).toBe(true);
+    const issues = (v: object) => { const r = customerFormSchema.safeParse(v); return r.success ? {} : Object.fromEntries(r.error.issues.map((i) => [i.path[0], i.message])); };
+    expect(issues({ ...ok, fullName: '  ' })).toEqual({ fullName: 'Full name is required' });
+    expect(issues({ ...ok, phone: '' })).toEqual({ phone: 'Phone number is required' });
+    expect(issues({ ...ok, phone: 'call me' })).toEqual({ phone: 'Enter a valid phone number' });
+    expect(issues({ ...ok, email: 'not-an-email' })).toEqual({ email: 'Enter a valid email address' });
   });
 });

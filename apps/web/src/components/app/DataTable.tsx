@@ -30,13 +30,15 @@ export interface DataTableProps<T> {
   getRowHref?: (row: T) => string;
   /** Accessible name of the table. */
   label: string;
+  /** Page sizes offered (default 10 / 20 / 50 / 100). */
+  pageSizes?: readonly number[];
 }
 
 /**
  * Server-side table. Desktop / tablet: a real table that scrolls sideways inside its card (never the page).
  * Phones: one card per row. Loading shows skeleton rows and marks the region aria-busy.
  */
-export function DataTable<T>({ columns, data, total, page, pageSize, sorting, onChange, loading, error, onRetry, empty, mobileCard, getRowHref, label }: DataTableProps<T>) {
+export function DataTable<T>({ columns, data, total, page, pageSize, sorting, onChange, loading, error, onRetry, empty, mobileCard, getRowHref, label, pageSizes = PAGE_SIZES }: DataTableProps<T>) {
   const navigate = useNavigate();
   const table = useReactTable({
     data: data ?? [],
@@ -74,8 +76,11 @@ export function DataTable<T>({ columns, data, total, page, pageSize, sorting, on
             {table.getHeaderGroups().map((hg) => (
               <TableRow key={hg.id} className="bg-muted/60 hover:bg-muted/60">
                 {hg.headers.map((h) => {
-                  const sortable = h.column.getCanSort();
-                  const dir = h.column.getIsSorted();
+                  // Sorting is done by the API, so a column is sortable when it says so (it needs no data accessor).
+                  const sortable = h.column.columnDef.enableSorting === true || h.column.getCanSort();
+                  const current = sorting.find((s) => s.id === h.column.id);
+                  const dir = current ? (current.desc ? 'desc' : 'asc') : false;
+                  const toggle = () => onChange({ sort: toSortParam([{ id: h.column.id, desc: dir === 'asc' }]), page: 1 });
                   const meta = h.column.columnDef.meta as { align?: 'right' | 'center'; className?: string } | undefined;
                   return (
                     <TableHead
@@ -84,7 +89,7 @@ export function DataTable<T>({ columns, data, total, page, pageSize, sorting, on
                       className={cn('h-11 text-xs font-semibold tracking-wide text-muted-foreground uppercase', meta?.align === 'right' && 'text-right', meta?.align === 'center' && 'text-center', meta?.className)}
                     >
                       {h.isPlaceholder ? null : sortable ? (
-                        <button type="button" onClick={h.column.getToggleSortingHandler()} className="-mx-1 inline-flex items-center gap-1 rounded px-1 tracking-wide uppercase hover:text-foreground">
+                        <button type="button" onClick={toggle} className="-mx-1 inline-flex items-center gap-1 rounded px-1 tracking-wide uppercase hover:text-foreground">
                           {flexRender(h.column.columnDef.header, h.getContext())}
                           {dir === 'asc' ? <ArrowUp className="size-3.5" /> : dir === 'desc' ? <ArrowDown className="size-3.5" /> : <ArrowUpDown className="size-3.5 opacity-40" />}
                         </button>
@@ -160,7 +165,7 @@ export function DataTable<T>({ columns, data, total, page, pageSize, sorting, on
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {PAGE_SIZES.map((s) => (
+                {pageSizes.map((s) => (
                   <SelectItem key={s} value={String(s)}>
                     {s} / page
                   </SelectItem>

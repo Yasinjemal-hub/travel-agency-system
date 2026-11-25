@@ -14,3 +14,5 @@ port 3000 (the script refuses).
 Environment: `E2E_WEB`, `E2E_API`, `CHROME_PATH`, `E2E_ADMIN_EMAIL`, `E2E_ADMIN_PASSWORD` (defaults in the script).
 
 Compare two screenshot sets: `node e2e/compare.mjs e2e/baseline e2e/shots/1440 --max 1`.
+
+Note: each run signs in ~20 times; the API allows 30 logins per 5 minutes per address, so wait 5 minutes between runs or restart the test API.

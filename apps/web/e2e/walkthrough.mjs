@@ -52,12 +52,15 @@ async function seed() {
     users.fresh = { id: u.body.id, email };
   }
   const cust = await api('POST', '/customers', admin, { fullName: `${TAG} Hanna Tesfaye`, phone: '+2519' + String(Math.floor(Math.random() * 1e8)).padStart(8, '0'), nationality: 'ET' });
-  return { users, customer: cust.body };
+  // An unassigned inquiry, for the "pick it up yourself" view of a sales agent.
+  const travelDate = new Date(Date.now() + 60 * 864e5).toISOString().slice(0, 10);
+  const open = await api('POST', '/inquiries', admin, { customerId: cust.body.id, tripType: 'ONE_WAY', origin: 'ADD', destination: 'NBO', travelDate, adults: 1, channel: 'phone' });
+  return { users, customer: cust.body, unassignedInquiry: open.body };
 }
 
 let PAGE;
 async function main() {
-  const { users, customer } = await seed();
+  const { users, customer, unassignedInquiry } = await seed();
   const browser = await chromium.launch({ executablePath: CHROME, headless: true });
   const ctx = await browser.newContext({ viewport: { width: WIDTH, height: WIDTH < 800 ? 812 : 900 } });
   const page = await ctx.newPage();
@@ -69,6 +72,20 @@ async function main() {
   page.on('pageerror', (e) => problems.push(`pageerror on ${page.url().replace(WEB, '')}: ${e.message.slice(0, 200)}`));
   page.on('response', (r) => { if (r.url().includes('/api/v1/') && r.status() >= 400 && !r.url().includes('/auth/refresh')) problems.push(`HTTP ${r.status()} ${r.request().method()} ${r.url().replace(/.*\/api\/v1/, '')}`); });
   // Every screenshot also checks that the page does not scroll sideways at this width.
+  // In-app navigation without a page reload (each reload spends a rate-limited session refresh, as it would for a
+  // person pressing F5); full loads stay for the login page and the very first visit.
+  const go = async (target) => {
+    const p = String(target).replace(WEB, '');
+    const onApp = page.url().startsWith(WEB) && !new URL(page.url()).pathname.startsWith('/login');
+    if (!onApp || p.startsWith('/login')) return page.goto(WEB + p);
+    await page.evaluate((to) => {
+      window.history.pushState({}, '', to);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    }, p);
+    await page.waitForURL((u) => u.pathname + u.search === new URL(WEB + p).pathname + new URL(WEB + p).search, { timeout: 15000 }).catch(() => {});
+    await page.waitForTimeout(400); // let the new page start its requests before anyone waits for them to finish
+    await settle();
+  };
   // Wait until nothing on the page is loading: antd spinners now, aria-busy regions after the migration.
   const settle = () =>
     page.waitForFunction(() => !document.querySelector('.ant-spin-spinning, [aria-busy="true"]') && !/Loading…/.test(document.body.innerText.slice(0, 400)), null, { timeout: 60000 }).catch(() => {});
@@ -76,37 +93,73 @@ async function main() {
     await settle();
     const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
     ok(`no sideways scroll @${WIDTH}px: ${n}`, fits);
-    await page.screenshot({ path: path.join(OUT, n + '.png'), fullPage: true });
+    // Let open/close animations (dialogs, menus, toasts entering) finish so the picture shows the settled state.
+    await page.waitForFunction(() => document.getAnimations().every((x) => x.playState !== 'running' || x.effect?.getTiming().iterations === Infinity), null, { timeout: 3000 }).catch(() => {});
+    // A screenshot is evidence, not a check: on a slow machine it may time out; note it and carry on.
+    await page.screenshot({ path: path.join(OUT, n + '.png'), fullPage: true, timeout: 90000 }).catch((e) => console.log(`WARN  screenshot ${n} skipped: ${String(e.message).slice(0, 120)}`));
   };
-  const item = (label) => page.locator('.ant-form-item').filter({ has: page.locator(`label:text-is("${label}")`) }).first();
-  const modalItem = (label) => page.locator('.ant-modal-content .ant-form-item').filter({ has: page.locator(`label:text-is("${label}")`) }).first();
+  // Form helpers that work for both the old antd forms and the new shadcn forms (antd parts removed in Task 11).
+  const escapeRe = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const labelRe = (label) => new RegExp('^\\s*' + escapeRe(label) + '(\\s*\\*)?\\s*(\\(optional\\))?\\s*$');
+  const fieldIn = (root, label) =>
+    root.locator('.ant-form-item, [data-slot="form-item"], [data-field]').filter({ has: page.locator('label').filter({ hasText: labelRe(label) }) }).first();
+  const item = (label) => fieldIn(page.locator('body'), label);
+  const modalItem = (label) => fieldIn(page.locator('.ant-modal-content, [role="dialog"]').last(), label);
   const fillIn = async (scope, text) => { const i = scope.locator('input, textarea').first(); await i.click(); await i.fill(String(text)); };
   const pickDate = async (scope, text) => {
-    const i = scope.locator('input').first();
-    await i.click(); await i.fill(text);
-    const dd = page.locator('.ant-picker-dropdown:not(.ant-picker-dropdown-hidden)').last();
-    const okBtn = dd.locator('.ant-picker-ok button');
-    // Date + time: confirm with OK like a user. Date only: click the (typed) selected day. Never Enter (submits the form)
-    // and never Escape (closes a surrounding dialog).
-    if (/\d{2}:\d{2}$/.test(text)) await okBtn.click();
-    else await dd.locator('td.ant-picker-cell-selected').first().click();
-    await dd.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
+    // antd picker: type the date, confirm with OK (date + time) or click the selected day.
+    if (await scope.locator('.ant-picker').count()) {
+      const i = scope.locator('input').first();
+      await i.click(); await i.fill(text);
+      const dd = page.locator('.ant-picker-dropdown:not(.ant-picker-dropdown-hidden)').last();
+      if (/\d{2}:\d{2}$/.test(text)) await dd.locator('.ant-picker-ok button').click();
+      else await dd.locator('td.ant-picker-cell-selected').first().click();
+      await dd.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
+      return;
+    }
+    // shadcn picker: open, move to the month, click the day (cells carry data-day="YYYY-MM-DD"), set the time.
+    const [d, m, y, hh, mm] = text.match(/^(\d{2})\/(\d{2})\/(\d{4})(?: (\d{2}):(\d{2}))?$/).slice(1);
+    const iso = `${y}-${m}-${d}`;
+    await scope.locator('button').first().click();
+    const pop = page.locator('[data-slot="popover-content"]').last();
+    for (let i = 0; i < 36 && !(await pop.locator(`[data-day="${iso}"]`).count()); i++) {
+      const shown = await pop.locator('[data-day]').first().getAttribute('data-day');
+      await pop.getByRole('button', { name: shown && shown < iso ? /next month/i : /previous month/i }).click();
+    }
+    await pop.locator(`[data-day="${iso}"] button`).first().click();
+    if (hh) {
+      await pop.locator('input[type="time"]').fill(`${hh}:${mm}`);
+      await pop.getByRole('button', { name: 'Done' }).click();
+    }
+    await pop.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
   };
+  const menuItem = (name) => page.locator('[role="menuitem"], .ant-dropdown-menu-item').filter({ hasText: name }).first();
   const selectOpt = async (scope, optionText, typed) => {
+    // New searchable select (shadcn combobox): open, type into its search box, pick the option.
+    const combo = scope.locator('button[role="combobox"]');
+    if (await combo.count()) {
+      await combo.first().click();
+      if (typed) await page.getByPlaceholder('Type to search…').fill(typed);
+      const item = page.locator('[cmdk-item]').filter({ hasText: optionText }).first();
+      await item.waitFor({ timeout: 15000 });
+      await item.click();
+      return;
+    }
     await scope.locator('.ant-select-selector').click();
     if (typed) await page.keyboard.type(typed, { delay: 30 });
     const opt = page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option').filter({ hasText: optionText }).first();
     await opt.waitFor({ timeout: 10000 });
     await opt.click();
   };
-  const toastHas = async (text) => page.locator('.ant-message-notice', { hasText: text }).first().waitFor({ timeout: 10000 }).then(() => true, () => false);
+  const toastHas = async (text) => page.locator('[data-sonner-toast], .ant-message-notice', { hasText: text }).first().waitFor({ timeout: 10000 }).then(() => true, () => false);
   const login = async (who) => {
+    if (who === 'admin' && !users.admin) users.admin = { email: ADMIN.email };
     await ctx.clearCookies();
     await page.goto(WEB + '/login');
     await page.evaluate(() => localStorage.clear());
     await page.goto(WEB + '/login');
     await page.getByLabel(/email/i).fill(users[who].email);
-    await page.getByLabel(/^password$/i).fill(PW);
+    await page.getByLabel(/^password$/i).fill(who === 'admin' ? ADMIN.password : who === 'fresh' ? 'Fresh#Pass456' : PW);
     await page.getByRole('button', { name: /sign in|log in/i }).click();
     await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 15000 });
   };
@@ -133,9 +186,9 @@ async function main() {
   await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 30000 });
   page.off('request', countLogin);
   ok('double-click on Sign in sends exactly one login request', loginPosts === 1, `${loginPosts} requests`);
-  await page.goto(WEB + '/profile');
+  await go(WEB + '/profile');
   await settle();
-  ok('profile shows name, email and role', (await page.getByText(users.agent.email).first().waitFor({ timeout: 30000 }).then(() => true, () => false)) && (await page.getByText('Sales agent').first().isVisible()));
+  ok('profile shows name, email and role', (await page.locator('main').getByText(users.agent.email).first().waitFor({ timeout: 30000 }).then(() => true, () => false)) && (await page.locator('main').getByText('Sales agent').first().isVisible()));
   await shot('00-profile');
 
   // forced password change for a user still on the temporary password
@@ -161,16 +214,69 @@ async function main() {
 
   // ── Sales agent: inquiry → option → response sent → sale → payment
   await login('agent');
-  await page.goto(WEB + '/customers');
+  await go(WEB + '/customers');
   await settle();
   await shot('00-customers-list');
-  await page.goto(WEB + '/customers/' + customer.id);
+  await go(WEB + '/customers/' + customer.id);
   await settle();
   await shot('00-customer-detail');
-  await page.goto(WEB + '/inbox');
+  await go(WEB + '/inbox');
   await settle();
   await shot('00-inbox');
-  await page.goto(WEB + '/customers');
+
+  // ── Customers (sales agent): list, create with duplicate phone, edit, tabs, deactivate / reactivate
+  await go(WEB + '/customers?q=' + TAG);
+  await settle();
+  ok('customer list search finds the seeded customer', await page.locator('main').getByText(`${TAG} Hanna Tesfaye`).locator('visible=true').first().waitFor({ timeout: 30000 }).then(() => true, () => false));
+  if (WIDTH < 768) ok('customer list shows cards on phones', await page.locator('main ul[aria-label] li').first().isVisible());
+  await go(WEB + '/customers?q=' + TAG + '&isActive=false');
+  await settle();
+  ok('a filter with no matches shows the empty state', await page.getByText('No customers match these filters').first().waitFor({ timeout: 30000 }).then(() => true, () => false));
+  await go(WEB + '/customers');
+  await settle();
+  if (WIDTH >= 768) {
+    await page.locator('main').getByRole('button', { name: /^customer$/i }).click();
+    await page.waitForURL(/sort=fullName/, { timeout: 15000 }).catch(() => {});
+    ok('clicking a column header sorts the list', /sort=fullName/.test(page.url()), page.url().replace(WEB, ''));
+  }
+  await page.getByRole('combobox', { name: 'Rows per page' }).click();
+  await page.getByRole('option', { name: '50 / page' }).click();
+  await page.waitForURL(/pageSize=50/, { timeout: 15000 }).catch(() => {});
+  ok('page size is remembered in the address', /pageSize=50/.test(page.url()));
+
+  await page.getByRole('button', { name: 'Add customer' }).first().click();
+  await page.getByLabel('Full name').fill(`${TAG} Meron Alemu`);
+  await page.getByLabel('Phone').fill(customer.phone);
+  await page.getByRole('button', { name: 'Create customer' }).click();
+  ok('a phone that already exists shows the duplicate warning with a link', await page.getByRole('link', { name: `${TAG} Hanna Tesfaye` }).first().waitFor({ timeout: 15000 }).then(() => true, () => false));
+  await shot('00-customer-duplicate');
+  const newPhone = '+2519' + String(Math.floor(Math.random() * 1e8)).padStart(8, '0');
+  await page.getByLabel('Phone').fill(newPhone);
+  await page.getByRole('button', { name: 'Create customer' }).click();
+  await page.waitForURL(/\/customers\/[0-9a-f-]{36}$/, { timeout: 30000 });
+  const newCustomerUrl = page.url();
+  ok('new customer saved and opened', await page.locator('main h1').filter({ hasText: `${TAG} Meron Alemu` }).waitFor({ timeout: 15000 }).then(() => true, () => false));
+  await page.getByRole('link', { name: 'Edit' }).click();
+  await page.getByLabel('Email').fill(`${TAG}-meron@example.com`);
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await page.waitForURL(/\/customers\/[0-9a-f-]{36}$/, { timeout: 30000 });
+  ok('edit saves and returns to the profile', await page.locator('main').getByText(`${TAG}-meron@example.com`).first().waitFor({ timeout: 15000 }).then(() => true, () => false));
+  for (const t of ['Overview', 'Inquiries', 'Bookings & sales', 'Payments', 'Flight history', 'Support cases', 'Telegram messages', 'Audit timeline']) {
+    const tab = page.getByRole('tab', { name: new RegExp('^' + t.replace('&', '\&')) });
+    const visible = await tab.isVisible().catch(() => false);
+    if (visible) await tab.click();
+    ok(`customer tab opens: ${t}`, visible && (await tab.getAttribute('aria-selected')) === 'true');
+  }
+  await shot('00-customer-tabs');
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Deactivate customer' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Deactivate' }).click();
+  ok('deactivate (after confirming) marks the customer deactivated', await page.locator('main').getByText('Deactivated').first().waitFor({ timeout: 15000 }).then(() => true, () => false));
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Reactivate customer' }).click();
+  ok('reactivate restores the customer', await page.locator('main').getByText('Active client').first().waitFor({ timeout: 15000 }).then(() => true, () => false));
+  await go(WEB + '/customers');
+  await go(WEB + '/customers');
   // On narrow screens the main menu is a drawer behind the "Open menu" button.
   const openMenu = async () => {
     const menuButton = page.getByRole('button', { name: 'Open menu' });
@@ -183,7 +289,7 @@ async function main() {
   for (const n of ['Inquiries', 'Sales', 'Support cases']) ok(`nav shows ${n}`, await nav.getByRole('link', { name: n }).isVisible());
   await nav.getByRole('link', { name: 'Inquiries' }).click();
   await page.getByRole('button', { name: 'New inquiry' }).click();
-  await selectOpt(item('Customer'), TAG, TAG);
+  await selectOpt(item('Customer'), `${TAG} Hanna`, TAG);
   await fillIn(item('From'), 'ADD');
   await fillIn(item('To'), 'DXB');
   await pickDate(item('Departure date'), day(30));
@@ -193,14 +299,21 @@ async function main() {
   await page.getByRole('button', { name: 'Record inquiry' }).click();
   await page.waitForURL(/\/inquiries\/[0-9a-f-]{36}$/, { timeout: 15000 });
   const inquiryUrl = page.url();
-  ok('agent records an inquiry and lands on its page', /INQ-/.test(await page.locator('.page-title').textContent()), await page.locator('.page-title').textContent());
-  ok('new inquiry is assigned to the agent (status Assigned)', await page.locator('.ant-descriptions').getByText('Assigned', { exact: true }).isVisible());
+  ok('agent records an inquiry and lands on its page', await page.locator('main h1').filter({ hasText: /INQ-/ }).first().waitFor({ timeout: 30000 }).then(() => true, () => false));
+  ok('new inquiry is assigned to the agent (status Assigned)', await page.getByTestId('inquiry-status').filter({ hasText: /^Assigned$/ }).waitFor({ timeout: 15000 }).then(() => true, () => false));
   await shot('01-inquiry-new');
 
   await page.getByRole('button', { name: /Change status/ }).click();
-  await page.locator('.ant-dropdown-menu-item').filter({ hasText: 'In progress' }).click();
+  await menuItem('In progress').click();
   await page.waitForTimeout(800);
-  ok('status → In progress', await page.locator('.ant-descriptions').getByText('In progress', { exact: true }).isVisible());
+  ok('status → In progress', await page.getByTestId('inquiry-status').filter({ hasText: /^In progress$/ }).waitFor({ timeout: 15000 }).then(() => true, () => false));
+  await page.getByRole('button', { name: 'Follow-up' }).click();
+  await pickDate(modalItem('Next follow-up'), day(2) + ' 10:00');
+  await page.locator('[role="dialog"]').getByRole('button', { name: 'Save' }).click();
+  ok('follow-up can be scheduled', await toastHas('Follow-up scheduled'));
+  await page.getByRole('button', { name: 'Follow-up' }).click();
+  await page.locator('[role="dialog"]').getByRole('button', { name: 'Clear', exact: true }).click();
+  ok('follow-up can be cleared', await toastHas('Follow-up cleared'));
   await page.getByRole('button', { name: 'Add price option' }).click();
   await fillIn(modalItem('Airline'), 'Ethiopian Airlines');
   await fillIn(modalItem('Flight numbers'), 'ET 600, ET 601');
@@ -209,20 +322,20 @@ async function main() {
   await fillIn(modalItem('Adult fare (×1)'), 30000);
   await fillIn(modalItem('Child fare (×1)'), 22500);
   await fillIn(modalItem('Baggage'), '2 x 23 kg');
-  const est = await page.locator('.ant-modal-content').getByText(/52,500\.00 ETB/).isVisible();
+  const est = await page.locator('[role="dialog"]').getByText(/52,500\.00 ETB/).isVisible();
   ok('option form previews the total (30,000 + 22,500)', est);
   await page.getByRole('button', { name: 'Add option' }).click();
   ok('option added', await toastHas('Price option added'));
   await page.waitForTimeout(800);
-  ok('status became Price confirmed automatically', await page.locator('.ant-descriptions').getByText('Price confirmed').isVisible());
+  ok('status became Price confirmed automatically', await page.getByTestId('inquiry-status').filter({ hasText: /^Price confirmed$/ }).waitFor({ timeout: 15000 }).then(() => true, () => false));
   const convertBtn = page.getByRole('button', { name: 'Convert to sale' }).first();
   ok('Convert is disabled until the options are sent', await convertBtn.isDisabled());
   await shot('02-inquiry-option');
 
   await page.getByRole('button', { name: 'Send options to customer' }).click();
-  await page.locator('.ant-modal-content pre').waitFor({ timeout: 10000 });
-  ok('preview shows the message text', ((await page.locator('.ant-modal-content pre').textContent()) ?? '').includes('Ethiopian'));
-  ok('no Telegram: warning shown and Telegram send disabled', (await page.locator('.ant-modal-content .ant-alert-warning').isVisible()) && (await page.getByRole('button', { name: 'Send on Telegram' }).isDisabled()));
+  await page.locator('[role="dialog"] pre').waitFor({ timeout: 15000 });
+  ok('preview shows the message text', ((await page.locator('[role="dialog"] pre').textContent()) ?? '').includes('Ethiopian'));
+  ok('no Telegram: warning shown and Telegram send disabled', (await page.locator('[role="dialog"]').getByText(/no linked Telegram/i).first().isVisible()) && (await page.getByRole('button', { name: 'Send on Telegram' }).isDisabled()));
   await shot('03-send-options');
   await page.getByRole('button', { name: 'I sent them another way' }).click();
   ok('marked as sent (Response sent)', await toastHas('Marked as sent'));
@@ -233,8 +346,8 @@ async function main() {
   await page.getByRole('button', { name: 'Create sale' }).click();
   await page.waitForURL(/\/sales\/[0-9a-f-]{36}$/, { timeout: 15000 });
   const saleUrl = page.url();
-  ok('conversion opens the new sale', /SAL-/.test(await page.locator('.page-title').textContent()));
-  ok('sale amount due = 52,500 + 500 fee', await page.getByText('53,000.00 ETB').first().isVisible());
+  ok('conversion opens the new sale', await page.locator('main h1').filter({ hasText: /SAL-/ }).first().waitFor({ timeout: 30000 }).then(() => true, () => false));
+  ok('sale amount due = 52,500 + 500 fee', await page.getByText('53,000.00 ETB').first().waitFor({ timeout: 30000 }).then(() => true, () => false));
   await page.getByRole('tab', { name: /Flights/ }).click();
   ok('flights copied from the option', await page.getByText('ET 600').first().isVisible());
   await page.getByRole('tab', { name: /Passengers/ }).click();
@@ -258,8 +371,8 @@ async function main() {
   await shot('04-sale-agent');
 
   // Agent opens a support case for the sale
-  await page.goto(WEB + '/support/new');
-  await selectOpt(item('Customer'), TAG, TAG);
+  await go(WEB + '/support/new');
+  await selectOpt(item('Customer'), `${TAG} Hanna`, TAG);
   await page.waitForTimeout(800);
   await selectOpt(item('Related booking'), 'SAL-');
   await fillIn(item('Subject'), 'Change return date');
@@ -274,7 +387,7 @@ async function main() {
 
   // ── Finance confirms the payment
   await login('fin');
-  await page.goto(saleUrl);
+  await go(saleUrl);
   await page.getByRole('button', { name: 'Confirm' }).click();
   ok('finance confirms the payment', await toastHas('confirmed'));
   await page.waitForTimeout(800);
@@ -286,7 +399,7 @@ async function main() {
 
   // ── Support agent works the case
   await login('sup');
-  await page.goto(caseUrl);
+  await go(caseUrl);
   await page.getByRole('button', { name: 'Take case' }).click();
   ok('support agent takes the case', await toastHas('You now own'));
   await page.waitForTimeout(600);
@@ -300,7 +413,7 @@ async function main() {
   ok('public reply sent after confirmation', await toastHas('Reply sent'));
   await page.waitForTimeout(600);
   await page.getByRole('button', { name: /Change status/ }).click();
-  await page.locator('.ant-dropdown-menu-item').filter({ hasText: 'Resolved' }).click();
+  await menuItem('Resolved').click();
   ok('Resolve requires a resolution (button disabled while empty)', await page.locator('.ant-modal-footer button.ant-btn-primary').isDisabled());
   await page.locator('.ant-modal-content textarea').fill('Return moved by two days; fee explained.');
   await page.locator('.ant-modal-footer button.ant-btn-primary').click();
@@ -311,28 +424,49 @@ async function main() {
 
   // ── Manager: lists, filters, assignment picker
   await login('mgr');
-  await page.goto(WEB + '/inquiries?q=' + TAG);
+  await go(WEB + '/inquiries?q=' + TAG);
   await settle();
-  ok('manager sees the inquiry in the list (search by customer name)', await page.getByText(`${TAG} Hanna Tesfaye`).first().isVisible());
+  if (WIDTH < 768) ok('inquiry list shows cards on phones', await page.locator('main ul[aria-label] li').first().isVisible());
+  ok('manager sees the inquiry in the list (search by customer name)', await page.locator('main').getByText(`${TAG} Hanna Tesfaye`).locator('visible=true').first().waitFor({ timeout: 30000 }).then(() => true, () => false));
   await shot('08-inquiries-list');
-  await page.goto(WEB + '/sales');
+  await go(WEB + '/sales');
   await settle();
   await settle();
   ok('sales list shows per-currency totals', await page.locator('.stat-card').first().waitFor({ timeout: 60000 }).then(() => true, () => false));
   await shot('09-sales-list');
-  await page.goto(WEB + '/support?open=all&q=' + TAG);
+  await go(WEB + '/support?open=all&q=' + TAG);
   await settle();
   ok('support list (all cases) shows the resolved case', await page.getByText('Change return date').isVisible());
   await shot('10-support-list');
-  await page.goto(inquiryUrl);
+  await go(inquiryUrl);
   ok('converted inquiry links to its sale', await page.getByText('Converted to sale').first().waitFor({ timeout: 15000 }).then(() => true, () => false));
-  await page.goto(WEB + '/inquiries/new');
+  await go(WEB + '/inquiries/new');
   await page.waitForTimeout(800);
-  await item('Assign to').locator('.ant-select-selector').click();
+  await item('Assign to').locator('button[role="combobox"]').click();
   await page.waitForTimeout(800);
-  const opts = await page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option').allTextContents();
+  await page.locator('[cmdk-item]').first().waitFor({ timeout: 15000 }).catch(() => {});
+  const opts = await page.locator('[cmdk-item]').allTextContents();
   ok('manager assign picker lists only sales agents and managers', opts.length > 0 && opts.every((t) => /Sales agent|Manager/.test(t)), `${opts.length} options`);
   await shot('11-manager-assign');
+
+  // ── A sales agent on an unassigned inquiry: told why they cannot work it yet, offered "Assign to me".
+  // (Another agent's inquiry is not visible to them at all: the API answers 404.)
+  await login('fresh');
+  await go(WEB + '/inquiries/' + unassignedInquiry.id);
+  ok('sales agent sees an unassigned inquiry is not theirs to work yet', await page.getByText(/unassigned\. Assign it to yourself/i).first().waitFor({ timeout: 15000 }).then(() => true, () => false), unassignedInquiry.reference ?? JSON.stringify(unassignedInquiry).slice(0, 120));
+  ok('…gets no status menu or follow-up, only Assign to me', !(await page.getByRole('button', { name: /Change status/ }).isVisible()) && !(await page.getByRole('button', { name: 'Follow-up' }).isVisible()) && (await page.getByRole('button', { name: 'Assign to me' }).isVisible()));
+  await go(WEB + '/inquiries/' + inquiryUrl.split('/').pop());
+  ok("another agent's inquiry is not shown to them", await page.getByText('Inquiry not found').first().waitFor({ timeout: 15000 }).then(() => true, () => false));
+  await shot('12-agent-unassigned');
+
+  // ── Admin: permanent delete of a customer without sales
+  await login('admin');
+  await go(newCustomerUrl);
+  await settle();
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Delete permanently' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Delete permanently' }).click();
+  ok('admin deletes a customer without sales after confirming', await page.waitForURL((u) => u.pathname === '/customers', { timeout: 30000 }).then(() => true, () => false));
 
   await browser.close();
   console.log(`\nSUMMARY ${results.filter((r) => r.ok).length}/${results.length} passed`);

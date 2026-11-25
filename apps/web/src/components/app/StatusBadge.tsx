@@ -17,10 +17,10 @@ const TONE: Record<string, string> = {
 
 export const toneClass = (tone: string) => TONE[tone] ?? TONE.default;
 
-export function StatusBadge<S extends string>({ value, table, className }: { value: S; table: Record<S, StatusMeta>; className?: string }) {
+export function StatusBadge<S extends string>({ value, table, className, testId }: { value: S; table: Record<S, StatusMeta>; className?: string; testId?: string }) {
   const m = table[value] ?? { label: value, color: 'default' };
   return (
-    <span className={cn('inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset', toneClass(m.color), className)}>
+    <span data-testid={testId} className={cn('inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset', toneClass(m.color), className)}>
       {m.label}
     </span>
   );

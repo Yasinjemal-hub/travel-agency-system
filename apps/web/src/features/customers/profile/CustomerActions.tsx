@@ -1,112 +1,108 @@
-import { Button, Dropdown, Modal, Space, Tooltip, message } from 'antd';
-import type { MenuProps } from 'antd';
-import { DownOutlined, EditOutlined } from '@ant-design/icons';
-import { useNavigate } from 'react-router-dom';
-import { useAuth } from '../../../auth/AuthProvider';
-import { ApiError } from '../../../lib/api';
-import { canCustomers } from '../../../lib/permissions';
+import { ArrowLeft, ChevronDown, Pencil, Trash2, UserCheck, UserX } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { toast } from 'sonner';
+import { useAuth } from '@/auth/AuthProvider';
+import { useConfirm } from '@/components/app/ConfirmDialog';
+import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { errorText } from '@/lib/errors';
+import { canCustomers } from '@/lib/permissions';
 import { useDeleteCustomer, useSetCustomerActive } from '../api';
 import type { CustomerDetail } from '../types';
 
-const errorText = (e: unknown) => (e instanceof ApiError ? e.message : 'Something went wrong. Please try again.');
-
 /**
- * Header actions of the customer profile. Each action is shown only when the current role may perform it
- * (the API enforces the same rules): Edit/Deactivate/Reactivate need UPDATE, permanent delete needs DELETE (admin).
+ * Header actions of the customer profile. Each action shows only when the role may perform it (the API enforces the
+ * same rules): Edit / Deactivate / Reactivate need UPDATE, permanent delete needs DELETE (administrators).
  */
 export default function CustomerActions({ c }: { c: CustomerDetail }) {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const confirm = useConfirm();
   const setActive = useSetCustomerActive(c.id);
   const del = useDeleteCustomer(c.id);
-
   const canUpdate = canCustomers(user?.role, 'UPDATE');
   const canDelete = canCustomers(user?.role, 'DELETE');
   const hasSales = c.sales.length > 0; // the profile returns the latest sales; any entry means "has sales"
 
-  const deactivate = () =>
-    Modal.confirm({
-      title: `Deactivate ${c.fullName}?`,
-      content: 'They will be hidden from customer pickers, but all their history is kept. You can reactivate them at any time.',
-      okText: 'Deactivate',
-      okButtonProps: { danger: true },
-      onOk: async () => {
-        try {
-          await setActive.mutateAsync(false);
-          message.success('Customer deactivated');
-        } catch (e) {
-          message.error(errorText(e));
-          throw e; // keep the dialog open
-        }
-      },
-    });
-
+  const deactivate = async () => {
+    if (!(await confirm({ title: `Deactivate ${c.fullName}?`, description: 'They will be hidden from customer pickers, but all their history is kept. You can reactivate them at any time.', confirmText: 'Deactivate', destructive: true }))) return;
+    try {
+      await setActive.mutateAsync(false);
+      toast.success('Customer deactivated');
+    } catch (e) {
+      toast.error(errorText(e));
+    }
+  };
   const reactivate = async () => {
     try {
       await setActive.mutateAsync(true);
-      message.success('Customer reactivated');
+      toast.success('Customer reactivated');
     } catch (e) {
-      message.error(errorText(e));
+      toast.error(errorText(e));
+    }
+  };
+  const remove = async () => {
+    const yes = await confirm({
+      title: `Permanently delete ${c.fullName}?`,
+      description: 'This removes the customer together with their inquiries, support cases, notifications, Telegram link and message history. It cannot be undone.',
+      confirmText: 'Delete permanently',
+      destructive: true,
+    });
+    if (!yes) return;
+    try {
+      await del.mutateAsync();
+      toast.success('Customer deleted');
+      navigate('/customers', { replace: true });
+    } catch (e) {
+      toast.error(errorText(e)); // e.g. 409: the customer has sales
     }
   };
 
-  const remove = () =>
-    Modal.confirm({
-      title: `Permanently delete ${c.fullName}?`,
-      content:
-        'This removes the customer together with their inquiries, support cases, notifications, Telegram link and message history. It cannot be undone. Customers with sales cannot be deleted; deactivate them instead.',
-      okText: 'Delete permanently',
-      okButtonProps: { danger: true },
-      onOk: async () => {
-        try {
-          await del.mutateAsync();
-          message.success('Customer deleted');
-          navigate('/customers', { replace: true });
-        } catch (e) {
-          message.error(errorText(e)); // e.g. 409: the customer has sales
-          throw e;
-        }
-      },
-    });
-
-  const items: MenuProps['items'] = [
-    ...(canUpdate && c.isActive ? [{ key: 'deactivate', label: 'Deactivate customer', onClick: deactivate }] : []),
-    ...(canUpdate && !c.isActive ? [{ key: 'reactivate', label: 'Reactivate customer', onClick: reactivate }] : []),
-    ...(canDelete
-      ? [
-          { type: 'divider' as const },
-          {
-            key: 'delete',
-            danger: true,
-            disabled: hasSales,
-            label: hasSales ? (
-              <Tooltip title="This customer has sales and cannot be deleted. Deactivate them instead.">Delete permanently</Tooltip>
-            ) : (
-              'Delete permanently'
-            ),
-            onClick: remove,
-          },
-        ]
-      : []),
-  ];
-
+  const hasMenu = canUpdate || canDelete;
   return (
-    <>
-      <Space wrap>
-        <Button onClick={() => navigate('/customers')}>Back</Button>
-        {canUpdate && (
-          <Button type="primary" icon={<EditOutlined />} onClick={() => navigate(`/customers/${c.id}/edit`)}>
-            Edit
-          </Button>
-        )}
-        {items.length > 0 && (
-          <Dropdown menu={{ items }} trigger={['click']}>
-            <Button loading={setActive.isPending || del.isPending}>
-              More <DownOutlined />
+    <div className="flex flex-wrap items-center gap-2">
+      <Button asChild variant="outline">
+        <Link to="/customers">
+          <ArrowLeft className="size-4" /> Back
+        </Link>
+      </Button>
+      {canUpdate && (
+        <Button asChild>
+          <Link to={`/customers/${c.id}/edit`}>
+            <Pencil className="size-4" /> Edit
+          </Link>
+        </Button>
+      )}
+      {hasMenu && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" disabled={setActive.isPending || del.isPending}>
+              More actions <ChevronDown className="size-4" />
             </Button>
-          </Dropdown>
-        )}
-      </Space>
-    </>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-56">
+            {canUpdate && c.isActive && (
+              <DropdownMenuItem onSelect={deactivate}>
+                <UserX className="size-4" /> Deactivate customer
+              </DropdownMenuItem>
+            )}
+            {canUpdate && !c.isActive && (
+              <DropdownMenuItem onSelect={reactivate}>
+                <UserCheck className="size-4" /> Reactivate customer
+              </DropdownMenuItem>
+            )}
+            {canDelete && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" disabled={hasSales} onSelect={remove}>
+                  <Trash2 className="size-4" /> Delete permanently
+                </DropdownMenuItem>
+                {hasSales && <p className="px-2 pb-1.5 text-xs text-muted-foreground">Has sales: deactivate instead.</p>}
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </div>
   );
 }

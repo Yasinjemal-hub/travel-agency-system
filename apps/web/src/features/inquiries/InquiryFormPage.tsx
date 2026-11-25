@@ -1,268 +1,390 @@
-import { useEffect } from 'react';
-import { Alert, Button, Card, Checkbox, Col, DatePicker, Form, Input, InputNumber, Row, Select, Spin, message } from 'antd';
-import dayjs, { type Dayjs } from 'dayjs';
-import { useNavigate, useParams } from 'react-router-dom';
-import { useAuth } from '../../auth/AuthProvider';
-import PageHeader from '../../layout/PageHeader';
-import { DATE_PICKER_FORMAT } from '../../lib/format';
-import { SALES_ROLES } from '../../lib/permissions';
-import { CHANNELS, CHANNEL_LABEL } from '../../lib/workflow';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useForm, useWatch, type Resolver } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { AlertCircle } from 'lucide-react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { toast } from 'sonner';
+import { useAuth } from '@/auth/AuthProvider';
+import { DatePicker, DateTimePicker } from '@/components/app/DatePickers';
+import { FormActions, FormSection, SubmitButton } from '@/components/app/FormSection';
+import { PageHeader } from '@/components/app/PageHeader';
+import { ErrorState } from '@/components/app/States';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
+import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Textarea } from '@/components/ui/textarea';
+import { ApiError } from '@/lib/api';
+import { applyApiErrors, errorText } from '@/lib/errors';
+import { isoToEatParts } from '@/lib/format';
+import { SALES_ROLES } from '@/lib/permissions';
+import { CHANNELS, CHANNEL_LABEL } from '@/lib/workflow';
 import CustomerPicker from '../customers/CustomerPicker';
-import { StaffPicker, errorText, useStaff } from '../shared/common';
-import {
-  TRAVEL_CLASS_LABEL,
-  TRIP_TYPE_LABEL,
-  useCreateInquiry,
-  useInquiry,
-  useUpdateInquiry,
-  type InquiryPayload,
-  type TravelClass,
-  type TripType,
-} from './api';
+import { StaffCombobox, useStaff } from '../shared/records';
+import { TRAVEL_CLASS_LABEL, TRIP_TYPE_LABEL, useCreateInquiry, useInquiry, useUpdateInquiry, type TravelClass, type TripType } from './api';
+import { EMPTY_INQUIRY, fromInquiry, inquirySchema, toInquiryPayload, type InquiryFormValues } from './inquiryForm';
 
-interface FormValues {
-  customerId?: string;
-  tripType: TripType;
-  origin: string;
-  destination: string;
-  travelDate?: Dayjs;
-  returnDate?: Dayjs | null;
-  adults: number;
-  children: number;
-  infants: number;
-  travelClass?: TravelClass;
-  preferredAirline?: string;
-  channel: string;
-  budget?: number | null;
-  budgetCurrency?: string;
-  nextFollowUpAt?: Dayjs | null;
-  notes?: string;
-  assignToMe?: boolean;
-  assignedTo?: string;
-}
-
-const IATA_RULE = { pattern: /^[A-Za-z]{3}$/, message: 'Use the 3-letter airport code, e.g. ADD' };
-const day = (d?: Dayjs | null) => (d ? d.format('YYYY-MM-DD') : undefined);
+const Req = () => <span className="text-destructive">*</span>;
+/** Today's calendar day in Addis Ababa (the agency's business day). */
+const todayEat = () => isoToEatParts(new Date().toISOString()).date;
+const dayToDate = (d: string) => new Date(`${d}T00:00:00`);
 
 export default function InquiryFormPage() {
   const { id } = useParams();
   const editing = !!id;
   const navigate = useNavigate();
   const { user } = useAuth();
-  const [form] = Form.useForm<FormValues>();
   const existing = useInquiry(id);
   const create = useCreateInquiry();
   const update = useUpdateInquiry(id ?? '');
   const { allowed: canPickStaff } = useStaff([]);
   const isSalesRole = user?.role === 'SALES_AGENT' || user?.role === 'MANAGER';
-  const tripType = Form.useWatch('tripType', form);
+  const [generalError, setGeneralError] = useState<string>();
+  const inFlight = useRef(false);
 
+  const schema = useMemo(() => inquirySchema({ creating: !editing, today: todayEat() }), [editing]);
+  const form = useForm<InquiryFormValues>({ resolver: zodResolver(schema) as unknown as Resolver<InquiryFormValues>, defaultValues: EMPTY_INQUIRY });
+  const tripType = useWatch({ control: form.control, name: 'tripType' });
+  const travelDate = useWatch({ control: form.control, name: 'travelDate' });
+
+  const [initialised, setInitialised] = useState(false);
   useEffect(() => {
-    const i = existing.data;
-    if (!i) return;
-    form.setFieldsValue({
-      tripType: i.tripType,
-      origin: i.origin,
-      destination: i.destination,
-      travelDate: dayjs(i.travelDate.slice(0, 10)),
-      returnDate: i.returnDate ? dayjs(i.returnDate.slice(0, 10)) : null,
-      adults: i.adults,
-      children: i.children,
-      infants: i.infants,
-      travelClass: i.travelClass ?? undefined,
-      preferredAirline: i.preferredAirline ?? undefined,
-      channel: i.channel,
-      budget: i.budget ? Number(i.budget) : null,
-      budgetCurrency: i.budgetCurrency ?? 'ETB',
-      nextFollowUpAt: i.nextFollowUpAt ? dayjs(i.nextFollowUpAt) : null,
-      notes: i.notes ?? undefined,
-    });
-  }, [existing.data]);
+    if (existing.data && !initialised) {
+      form.reset(fromInquiry(existing.data));
+      setInitialised(true);
+    }
+  }, [existing.data, initialised, form]);
 
-  const submit = async (v: FormValues) => {
-    const body: InquiryPayload = {
-      tripType: v.tripType,
-      origin: v.origin.toUpperCase(),
-      destination: v.destination.toUpperCase(),
-      travelDate: day(v.travelDate),
-      returnDate: v.tripType === 'ONE_WAY' ? (editing ? null : undefined) : day(v.returnDate) ?? (editing ? null : undefined),
-      adults: v.adults,
-      children: v.children ?? 0,
-      infants: v.infants ?? 0,
-      travelClass: v.travelClass,
-      preferredAirline: v.preferredAirline?.trim() || (editing ? null : undefined),
-      channel: v.channel,
-      budget: v.budget ?? (editing ? null : undefined),
-      budgetCurrency: v.budget ? v.budgetCurrency || 'ETB' : undefined,
-      nextFollowUpAt: v.nextFollowUpAt ? v.nextFollowUpAt.toISOString() : editing ? null : undefined,
-      notes: v.notes?.trim() || (editing ? null : undefined),
-    };
+  if (editing && existing.isPending)
+    return (
+      <div aria-busy className="space-y-4">
+        <Skeleton className="h-8 w-64" />
+        <Skeleton className="h-96 w-full rounded-xl" />
+      </div>
+    );
+  if (editing && existing.isError) {
+    const notFound = (existing.error as ApiError).status === 404;
+    return (
+      <div className="rounded-xl border bg-card shadow-card">
+        <ErrorState title={notFound ? 'Inquiry not found' : 'Could not load this inquiry'} error={existing.error} onRetry={notFound ? undefined : () => existing.refetch()} />
+      </div>
+    );
+  }
+
+  const onSubmit = async (v: InquiryFormValues) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setGeneralError(undefined);
+    const body = toInquiryPayload(v, editing);
     try {
       if (editing) {
         await update.mutateAsync(body);
-        message.success('Inquiry updated');
+        toast.success('Inquiry updated');
         navigate(`/inquiries/${id}`);
       } else {
         const assignedTo = canPickStaff ? v.assignedTo : v.assignToMe && isSalesRole ? user?.id : undefined;
         const created = await create.mutateAsync({ ...body, customerId: v.customerId, assignedTo });
-        message.success(`Inquiry ${created.reference} recorded`);
+        toast.success(`Inquiry ${created.reference} recorded`);
         navigate(`/inquiries/${created.id}`);
       }
     } catch (e) {
-      message.error(errorText(e, 'Could not save the inquiry.'));
+      if (!applyApiErrors(form, e)) setGeneralError(errorText(e, 'Could not save the inquiry.'));
+    } finally {
+      inFlight.current = false;
     }
   };
 
-  if (editing && existing.isPending) return <Spin size="large" style={{ display: 'block', margin: '80px auto' }} />;
-  if (editing && existing.isError) return <Alert type="error" showIcon message="Could not load this inquiry" description={(existing.error as Error)?.message} />;
+  const ref = existing.data?.reference;
+  const pending = form.formState.isSubmitting || create.isPending || update.isPending;
 
-  const title = editing ? `Edit ${existing.data?.reference}` : 'New inquiry';
   return (
     <>
       <PageHeader
-        title={title}
+        title={editing ? `Edit ${ref ?? 'inquiry'}` : 'New inquiry'}
         subtitle={editing ? existing.data?.customer.fullName : 'Record a customer’s travel request.'}
-        crumbs={[{ label: 'Home', to: '/' }, { label: 'Inquiries', to: '/inquiries' }, ...(editing ? [{ label: existing.data!.reference, to: `/inquiries/${id}` }] : []), { label: editing ? 'Edit' : 'New' }]}
+        crumbs={[{ label: 'Home', to: '/' }, { label: 'Inquiries', to: '/inquiries' }, ...(editing && ref ? [{ label: ref, to: `/inquiries/${id}` }] : []), { label: editing ? 'Edit' : 'New' }]}
       />
-      <Card className="modern-card" style={{ maxWidth: 900 }}>
-        <Form<FormValues>
-          form={form}
-          layout="vertical"
-          onFinish={submit}
-          requiredMark="optional"
-          initialValues={{ tripType: 'RETURN', adults: 1, children: 0, infants: 0, channel: 'phone', budgetCurrency: 'ETB', assignToMe: true, travelClass: 'ECONOMY' }}
-        >
-          {!editing && (
-            <Form.Item name="customerId" label="Customer" rules={[{ required: true, message: 'Choose the customer' }]}>
-              <CustomerPicker />
-            </Form.Item>
+
+      <Form {...form}>
+        <form onSubmit={form.handleSubmit(onSubmit)} noValidate className="rounded-xl border bg-card p-4 shadow-card sm:p-6 lg:p-8">
+          {generalError && (
+            <div role="alert" className="mb-6 flex gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+              <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden /> {generalError}
+            </div>
           )}
-          <Row gutter={16}>
-            <Col xs={24} md={8}>
-              <Form.Item name="tripType" label="Trip type" rules={[{ required: true }]}>
-                <Select options={(Object.keys(TRIP_TYPE_LABEL) as TripType[]).map((t) => ({ value: t, label: TRIP_TYPE_LABEL[t] }))} />
-              </Form.Item>
-            </Col>
-            <Col xs={12} md={8}>
-              <Form.Item name="origin" label="From" rules={[{ required: true, message: 'Required' }, IATA_RULE]} normalize={(v: string) => v?.toUpperCase()}>
-                <Input maxLength={3} placeholder="ADD" />
-              </Form.Item>
-            </Col>
-            <Col xs={12} md={8}>
-              <Form.Item
-                name="destination"
-                label="To"
-                dependencies={['origin']}
-                normalize={(v: string) => v?.toUpperCase()}
-                rules={[
-                  { required: true, message: 'Required' },
-                  IATA_RULE,
-                  ({ getFieldValue }) => ({ validator: (_, v) => (v && v === getFieldValue('origin') ? Promise.reject(new Error('Must differ from the origin')) : Promise.resolve()) }),
-                ]}
-              >
-                <Input maxLength={3} placeholder="DXB" />
-              </Form.Item>
-            </Col>
-          </Row>
-          <Row gutter={16}>
-            <Col xs={24} md={8}>
-              <Form.Item name="travelDate" label="Departure date" rules={[{ required: true, message: 'Required' }]}>
-                <DatePicker format={DATE_PICKER_FORMAT} style={{ width: '100%' }} disabledDate={(d) => !editing && d.isBefore(dayjs().startOf('day'))} />
-              </Form.Item>
-            </Col>
-            {tripType !== 'ONE_WAY' && (
-              <Col xs={24} md={8}>
-                <Form.Item
-                  name="returnDate"
-                  label="Return date"
-                  dependencies={['travelDate']}
-                  rules={[
-                    { required: tripType === 'RETURN', message: 'Required for a return trip' },
-                    ({ getFieldValue }) => ({
-                      validator: (_, v: Dayjs | null) => (v && getFieldValue('travelDate') && v.isBefore(getFieldValue('travelDate'), 'day') ? Promise.reject(new Error('Cannot be before departure')) : Promise.resolve()),
-                    }),
-                  ]}
-                >
-                  <DatePicker format={DATE_PICKER_FORMAT} style={{ width: '100%' }} />
-                </Form.Item>
-              </Col>
-            )}
-            <Col xs={24} md={8}>
-              <Form.Item name="travelClass" label="Class">
-                <Select options={(Object.keys(TRAVEL_CLASS_LABEL) as TravelClass[]).map((t) => ({ value: t, label: TRAVEL_CLASS_LABEL[t] }))} />
-              </Form.Item>
-            </Col>
-          </Row>
-          <Row gutter={16}>
-            <Col xs={8} md={4}>
-              <Form.Item name="adults" label="Adults" rules={[{ required: true }]}>
-                <InputNumber min={1} max={99} precision={0} style={{ width: '100%' }} />
-              </Form.Item>
-            </Col>
-            <Col xs={8} md={4}>
-              <Form.Item name="children" label="Children">
-                <InputNumber min={0} max={99} precision={0} style={{ width: '100%' }} />
-              </Form.Item>
-            </Col>
-            <Col xs={8} md={4}>
-              <Form.Item name="infants" label="Infants">
-                <InputNumber min={0} max={99} precision={0} style={{ width: '100%' }} />
-              </Form.Item>
-            </Col>
-            <Col xs={24} md={12}>
-              <Form.Item name="preferredAirline" label="Preferred airline">
-                <Input maxLength={100} placeholder="Any" />
-              </Form.Item>
-            </Col>
-          </Row>
-          <Row gutter={16}>
-            <Col xs={24} md={8}>
-              <Form.Item name="channel" label="Received via" rules={[{ required: true }]}>
-                <Select options={CHANNELS.map((c) => ({ value: c, label: CHANNEL_LABEL[c] }))} />
-              </Form.Item>
-            </Col>
-            <Col xs={16} md={10}>
-              <Form.Item name="budget" label="Budget">
-                <InputNumber min={0} precision={2} style={{ width: '100%' }} placeholder="Optional" />
-              </Form.Item>
-            </Col>
-            <Col xs={8} md={6}>
-              <Form.Item name="budgetCurrency" label="Currency" normalize={(v: string) => v?.toUpperCase()} rules={[{ pattern: /^[A-Za-z]{3}$/, message: '3 letters' }]}>
-                <Input maxLength={3} />
-              </Form.Item>
-            </Col>
-          </Row>
-          <Row gutter={16}>
-            <Col xs={24} md={12}>
-              <Form.Item name="nextFollowUpAt" label="Next follow-up">
-                <DatePicker showTime={{ format: 'HH:mm' }} format={`${DATE_PICKER_FORMAT} HH:mm`} style={{ width: '100%' }} />
-              </Form.Item>
-            </Col>
+
+          <FormSection title="Trip" description="Where and when the customer wants to travel.">
             {!editing && (
-              <Col xs={24} md={12}>
-                {canPickStaff ? (
-                  <Form.Item name="assignedTo" label="Assign to" extra="Sales agents and managers can own inquiries.">
-                    <StaffPicker roles={SALES_ROLES} placeholder="Leave unassigned" />
-                  </Form.Item>
-                ) : isSalesRole ? (
-                  <Form.Item name="assignToMe" label="Owner" valuePropName="checked">
-                    <Checkbox>Assign to me</Checkbox>
-                  </Form.Item>
-                ) : null}
-              </Col>
+              <FormField
+                control={form.control}
+                name="customerId"
+                render={({ field, fieldState }) => (
+                  <FormItem className="lg:col-span-2">
+                    <FormLabel>
+                      Customer <Req />
+                    </FormLabel>
+                    <CustomerPicker id="customerId" value={field.value} onChange={field.onChange} invalid={!!fieldState.error} />
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
             )}
-          </Row>
-          <Form.Item name="notes" label="Notes">
-            <Input.TextArea rows={3} maxLength={5000} showCount placeholder="Seat preferences, flexibility, anything the customer mentioned" />
-          </Form.Item>
-          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-            <Button onClick={() => navigate(editing ? `/inquiries/${id}` : '/inquiries')}>Cancel</Button>
-            <Button type="primary" htmlType="submit" loading={create.isPending || update.isPending}>
-              {editing ? 'Save changes' : 'Record inquiry'}
+            <FormField
+              control={form.control}
+              name="tripType"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Trip type</FormLabel>
+                  <Select value={field.value} onValueChange={(v) => field.onChange(v as TripType)}>
+                    <FormControl>
+                      <SelectTrigger className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                      {(Object.keys(TRIP_TYPE_LABEL) as TripType[]).map((t) => (
+                        <SelectItem key={t} value={t}>
+                          {TRIP_TYPE_LABEL[t]}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="travelClass"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Class</FormLabel>
+                  <Select value={field.value} onValueChange={(v) => field.onChange(v as TravelClass)}>
+                    <FormControl>
+                      <SelectTrigger className="w-full">
+                        <SelectValue placeholder="Any class" />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                      {(Object.keys(TRAVEL_CLASS_LABEL) as TravelClass[]).map((t) => (
+                        <SelectItem key={t} value={t}>
+                          {TRAVEL_CLASS_LABEL[t]}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </FormItem>
+              )}
+            />
+            {(['origin', 'destination'] as const).map((name) => (
+              <FormField
+                key={name}
+                control={form.control}
+                name={name}
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>
+                      {name === 'origin' ? 'From' : 'To'} <Req />
+                    </FormLabel>
+                    <FormControl>
+                      <Input maxLength={3} autoComplete="off" placeholder={name === 'origin' ? 'ADD' : 'DXB'} className="font-mono uppercase" {...field} onChange={(e) => field.onChange(e.target.value.toUpperCase())} />
+                    </FormControl>
+                    <FormDescription>3-letter airport code</FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            ))}
+            <FormField
+              control={form.control}
+              name="travelDate"
+              render={({ field, fieldState }) => (
+                <FormItem>
+                  <FormLabel>
+                    Departure date <Req />
+                  </FormLabel>
+                  <DatePicker id="travelDate" value={field.value} onChange={field.onChange} invalid={!!fieldState.error} disabled={editing ? undefined : (d) => d < dayToDate(todayEat())} placeholder="Select departure" />
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            {tripType !== 'ONE_WAY' && (
+              <FormField
+                control={form.control}
+                name="returnDate"
+                render={({ field, fieldState }) => (
+                  <FormItem>
+                    <FormLabel>
+                      Return date {tripType === 'RETURN' && <Req />}
+                    </FormLabel>
+                    <DatePicker id="returnDate" value={field.value} onChange={field.onChange} invalid={!!fieldState.error} disabled={travelDate ? (d) => d < dayToDate(travelDate) : undefined} placeholder="Select return" />
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            )}
+          </FormSection>
+
+          <FormSection title="Travellers" description="Fares are priced per traveller type." columns={3}>
+            {(
+              [
+                ['adults', 'Adults', 1],
+                ['children', 'Children', 0],
+                ['infants', 'Infants', 0],
+              ] as const
+            ).map(([name, label, min]) => (
+              <FormField
+                key={name}
+                control={form.control}
+                name={name}
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>
+                      {label} {min > 0 && <Req />}
+                    </FormLabel>
+                    <FormControl>
+                      <Input type="number" inputMode="numeric" min={min} max={99} step={1} {...field} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            ))}
+          </FormSection>
+
+          <FormSection title="Preferences" description="Optional details that help you find the right fare.">
+            <FormField
+              control={form.control}
+              name="preferredAirline"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Preferred airline</FormLabel>
+                  <FormControl>
+                    <Input maxLength={100} placeholder="Any" {...field} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="channel"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Received via</FormLabel>
+                  <Select value={field.value} onValueChange={field.onChange}>
+                    <FormControl>
+                      <SelectTrigger className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                      {CHANNELS.map((c) => (
+                        <SelectItem key={c} value={c}>
+                          {CHANNEL_LABEL[c]}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <div className="grid grid-cols-[1fr_7rem] gap-3">
+              <FormField
+                control={form.control}
+                name="budget"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Budget</FormLabel>
+                    <FormControl>
+                      <Input type="number" inputMode="decimal" min={0} step="0.01" placeholder="Optional" {...field} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="budgetCurrency"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Currency</FormLabel>
+                    <FormControl>
+                      <Input maxLength={3} className="font-mono uppercase" {...field} onChange={(e) => field.onChange(e.target.value.toUpperCase())} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+            <FormField
+              control={form.control}
+              name="nextFollowUpAt"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Next follow-up</FormLabel>
+                  <DateTimePicker id="nextFollowUpAt" value={field.value} onChange={field.onChange} placeholder="No follow-up planned" />
+                  <FormDescription>Time is Addis Ababa time (EAT).</FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            {!editing && canPickStaff && (
+              <FormField
+                control={form.control}
+                name="assignedTo"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Assign to</FormLabel>
+                    <StaffCombobox id="assignedTo" roles={SALES_ROLES} value={field.value} onChange={field.onChange} placeholder="Leave unassigned" />
+                    <FormDescription>Sales agents and managers can own inquiries.</FormDescription>
+                  </FormItem>
+                )}
+              />
+            )}
+            {!editing && !canPickStaff && isSalesRole && (
+              <FormField
+                control={form.control}
+                name="assignToMe"
+                render={({ field }) => (
+                  <FormItem className="flex flex-row items-center gap-2 self-end pb-2">
+                    <FormControl>
+                      <Checkbox checked={field.value} onCheckedChange={(c) => field.onChange(c === true)} />
+                    </FormControl>
+                    <FormLabel className="font-normal">Assign to me</FormLabel>
+                  </FormItem>
+                )}
+              />
+            )}
+          </FormSection>
+
+          <FormSection title="Notes" description="What the customer told you." columns={1}>
+            <FormField
+              control={form.control}
+              name="notes"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Notes</FormLabel>
+                  <FormControl>
+                    <Textarea rows={3} maxLength={5000} placeholder="Seat preferences, flexibility, anything the customer mentioned" {...field} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </FormSection>
+
+          <FormActions>
+            <Button asChild type="button" variant="outline">
+              <Link to={editing ? `/inquiries/${id}` : '/inquiries'}>Cancel</Link>
             </Button>
-          </div>
-        </Form>
-      </Card>
+            <SubmitButton pending={pending}>{editing ? 'Save changes' : 'Record inquiry'}</SubmitButton>
+          </FormActions>
+        </form>
+      </Form>
     </>
   );
 }
