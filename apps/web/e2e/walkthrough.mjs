@@ -55,12 +55,12 @@ async function seed() {
   // An unassigned inquiry, for the "pick it up yourself" view of a sales agent.
   const travelDate = new Date(Date.now() + 60 * 864e5).toISOString().slice(0, 10);
   const open = await api('POST', '/inquiries', admin, { customerId: cust.body.id, tripType: 'ONE_WAY', origin: 'ADD', destination: 'NBO', travelDate, adults: 1, channel: 'phone' });
-  return { users, customer: cust.body, unassignedInquiry: open.body };
+  return { users, customer: cust.body, unassignedInquiry: open.body, adminToken: admin };
 }
 
 let PAGE;
 async function main() {
-  const { users, customer, unassignedInquiry } = await seed();
+  const { users, customer, unassignedInquiry, adminToken } = await seed();
   const browser = await chromium.launch({ executablePath: CHROME, headless: true });
   const ctx = await browser.newContext({ viewport: { width: WIDTH, height: WIDTH < 800 ? 812 : 900 } });
   const page = await ctx.newPage();
@@ -122,6 +122,12 @@ async function main() {
     const iso = `${y}-${m}-${d}`;
     await scope.locator('button').first().click();
     const pop = page.locator('[data-slot="popover-content"]').last();
+    // Calendars with a year range show month / year dropdowns: jump straight to the month.
+    const yearSel = pop.locator('select[aria-label*="year" i]');
+    if (await yearSel.count()) {
+      await yearSel.selectOption(String(Number(y)));
+      await pop.locator('select[aria-label*="month" i]').selectOption(String(Number(m) - 1));
+    }
     for (let i = 0; i < 36 && !(await pop.locator(`[data-day="${iso}"]`).count()); i++) {
       const shown = await pop.locator('[data-day]').first().getAttribute('data-day');
       await pop.getByRole('button', { name: shown && shown < iso ? /next month/i : /previous month/i }).click();
@@ -140,7 +146,7 @@ async function main() {
     if (await combo.count()) {
       await combo.first().click();
       if (typed) await page.getByPlaceholder('Type to search…').fill(typed);
-      const item = page.locator('[cmdk-item]').filter({ hasText: optionText }).first();
+      const item = page.locator('[cmdk-item], [role="listbox"] [role="option"]').filter({ hasText: optionText }).first();
       await item.waitFor({ timeout: 15000 });
       await item.click();
       return;
@@ -356,18 +362,62 @@ async function main() {
   await fillIn(modalItem('Last name'), 'Tesfaye');
   await selectOpt(modalItem('Type'), 'Child');
   await pickDate(modalItem('Date of birth'), '12/03/2018');
-  await page.locator('.ant-modal-footer').getByRole('button', { name: 'Save' }).click();
+  await page.locator('[role="dialog"]').getByRole('button', { name: 'Save', exact: true }).click();
   ok('passenger added', await toastHas('Passenger added'));
+  // The same name and birth date again: refused, with the reason. The same name alone: confirmable as a different person.
+  await page.locator('[role="dialog"]').waitFor({ state: 'detached', timeout: 10000 }).catch(() => {});
+  await page.getByRole('button', { name: 'Add passenger' }).click();
+  await fillIn(modalItem('First name'), 'Liya');
+  await fillIn(modalItem('Last name'), 'Tesfaye');
+  await selectOpt(modalItem('Type'), 'Child');
+  await pickDate(modalItem('Date of birth'), '12/03/2018');
+  await page.locator('[role="dialog"]').getByRole('button', { name: 'Save', exact: true }).click();
+  ok('same name and birth date is refused with the reason', await page.locator('[role="dialog"] [role="alert"]').filter({ hasText: 'same name and date of birth' }).waitFor({ timeout: 15000 }).then(() => true, () => false));
+  await shot('04a-duplicate-refused');
+  await modalItem('Date of birth').getByRole('button', { name: 'Clear date' }).click();
+  await page.locator('[role="dialog"]').getByRole('button', { name: 'Save', exact: true }).click();
+  const dupDialog = page.getByRole('alertdialog').filter({ hasText: 'Possible duplicate passenger' });
+  ok('a possible duplicate passenger asks for confirmation', await dupDialog.waitFor({ timeout: 15000 }).then(() => true, () => false));
+  await shot('04b-duplicate-confirm');
+  await dupDialog.getByRole('button', { name: 'Yes, a different person' }).click().catch(() => {});
+  ok('confirmed duplicate is added', await toastHas('Passenger added'));
+  await settle();
+  ok('passenger list shows both', (await page.locator('main ul[aria-label="Passengers"] > li').filter({ hasText: 'Liya Tesfaye' }).count()) === 2);
   await page.getByRole('tab', { name: /Payments/ }).click();
   await page.getByRole('button', { name: 'Record payment' }).click();
   await fillIn(modalItem('Amount (ETB)'), 20000);
   await fillIn(modalItem('Channel'), 'Telebirr');
   await fillIn(modalItem('Transaction reference'), 'TX-' + TAG.toUpperCase());
-  await page.locator('.ant-modal-footer').getByRole('button', { name: 'Record payment' }).click();
+  await page.locator('[role="dialog"]').getByRole('button', { name: 'Record payment' }).click();
   ok('agent records a payment (awaiting confirmation)', await toastHas('Payment recorded'));
+  await page.locator('[role="dialog"]').waitFor({ state: 'detached', timeout: 10000 }).catch(() => {});
+  await page.getByRole('button', { name: 'Record payment' }).click();
+  await fillIn(modalItem('Amount (ETB)'), 1000);
+  await fillIn(modalItem('Transaction reference'), 'TX2-' + TAG.toUpperCase());
+  await page.locator('[role="dialog"]').getByRole('button', { name: 'Record payment' }).click();
+  ok('agent records a second payment', await toastHas('Payment recorded'));
   await page.waitForTimeout(800);
-  ok('agent sees no Confirm button', !(await page.getByRole('button', { name: 'Confirm' }).isVisible()));
-  ok('balance shows 20,000 awaiting confirmation', await page.getByText('20,000.00').first().isVisible());
+  await settle();
+  ok('agent sees no Confirm button', !(await page.getByRole('button', { name: 'Confirm' }).first().isVisible()));
+  ok('balance shows 21,000 awaiting confirmation (20,000 + 1,000)', await page.getByRole('group', { name: 'Awaiting confirmation' }).getByText('21,000.00').waitFor({ timeout: 15000 }).then(() => true, () => false));
+
+  // Edit while someone else saves the sale: the second save is refused with a plain message; the retry keeps their change.
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await fillIn(modalItem('PNR'), 'ABC123');
+  {
+    const saleId = saleUrl.split('/').pop();
+    let tok = adminToken;
+    let got = await api('GET', '/sales/' + saleId, tok);
+    if (got.status === 401) { tok = (await api('POST', '/auth/login', null, ADMIN)).body.accessToken; got = await api('GET', '/sales/' + saleId, tok); }
+    const cur = got.body;
+    await api('PATCH', '/sales/' + saleId, tok, { version: cur.version, notes: 'Changed by a colleague' });
+  }
+  await page.locator('[role="dialog"]').getByRole('button', { name: 'Save', exact: true }).click();
+  ok('a stale edit is refused with a plain message', await toastHas('Someone else changed this sale'));
+  await page.waitForTimeout(1500);
+  await page.locator('[role="dialog"]').getByRole('button', { name: 'Save', exact: true }).click();
+  ok('the retry saves', await toastHas('Sale updated'));
+  ok("the retry keeps the colleague's change and adds the PNR", (await page.getByText('Changed by a colleague').first().waitFor({ timeout: 15000 }).then(() => true, () => false)) && (await page.locator('main').getByText('ABC123').first().waitFor({ timeout: 15000 }).then(() => true, () => false)));
   await shot('04-sale-agent');
 
   // Agent opens a support case for the sale
@@ -388,11 +438,20 @@ async function main() {
   // ── Finance confirms the payment
   await login('fin');
   await go(saleUrl);
-  await page.getByRole('button', { name: 'Confirm' }).click();
+  const payRow = (t) => page.locator('main ul[aria-label="Payments"] > li').filter({ hasText: t });
+  await payRow('20,000.00').getByRole('button', { name: 'Confirm' }).click();
   ok('finance confirms the payment', await toastHas('confirmed'));
   await page.waitForTimeout(800);
   ok('outstanding now 33,000', await page.getByText('33,000.00').first().isVisible());
-  ok('status tag shows Partially paid', await page.getByText('Partially paid').isVisible());
+  ok('status tag shows Partially paid', await page.getByText('Partially paid').first().isVisible());
+  await payRow('1,000.00').getByRole('button', { name: /More actions/ }).click();
+  ok('finance can mark a payment failed or cancel it', (await menuItem('Mark as failed').isVisible()) && (await menuItem('Cancel (recorded by mistake)').isVisible()));
+  await menuItem('Mark as failed').click();
+  ok('rejecting needs a reason (button disabled while empty)', await page.locator('[role="dialog"]').getByRole('button', { name: 'Mark failed' }).isDisabled());
+  await fillIn(modalItem('Reason'), 'Transfer bounced');
+  await page.locator('[role="dialog"]').getByRole('button', { name: 'Mark failed' }).click();
+  ok('finance marks the payment failed', await toastHas('marked failed'));
+  ok('the failed payment shows its reason', await payRow('1,000.00').getByText('Transfer bounced').waitFor({ timeout: 15000 }).then(() => true, () => false));
   ok('finance sees Refund on the confirmed payment', await page.getByRole('button', { name: 'Refund' }).isVisible());
   ok('finance has no Edit / Change status on the sale', !(await page.getByRole('button', { name: /Change status/ }).isVisible()));
   await shot('06-sale-finance');
@@ -432,7 +491,7 @@ async function main() {
   await go(WEB + '/sales');
   await settle();
   await settle();
-  ok('sales list shows per-currency totals', await page.locator('.stat-card').first().waitFor({ timeout: 60000 }).then(() => true, () => false));
+  ok('sales list shows per-currency totals', await page.getByRole('group', { name: /sales in ETB/ }).first().waitFor({ timeout: 60000 }).then(() => true, () => false));
   await shot('09-sales-list');
   await go(WEB + '/support?open=all&q=' + TAG);
   await settle();
@@ -448,6 +507,30 @@ async function main() {
   const opts = await page.locator('[cmdk-item]').allTextContents();
   ok('manager assign picker lists only sales agents and managers', opts.length > 0 && opts.every((t) => /Sales agent|Manager/.test(t)), `${opts.length} options`);
   await shot('11-manager-assign');
+  await page.keyboard.press('Escape');
+
+  // New direct sale with two flights
+  await go(WEB + '/sales/new');
+  await selectOpt(item('Customer'), `${TAG} Hanna`, TAG);
+  const flight = (n) => page.locator(`fieldset[aria-label="Flight ${n}"]`);
+  const fillFlight = async (n, no, from, to, d, dep, arr) => {
+    await fillIn(fieldIn(flight(n), 'Airline'), 'Ethiopian Airlines');
+    await fillIn(fieldIn(flight(n), 'Flight no.'), no);
+    await fillIn(fieldIn(flight(n), 'From'), from);
+    await fillIn(fieldIn(flight(n), 'To'), to);
+    await pickDate(fieldIn(flight(n), 'Departs (EAT)'), day(d) + ' ' + dep);
+    await pickDate(fieldIn(flight(n), 'Arrives (EAT)'), day(d) + ' ' + arr);
+  };
+  await fillFlight(1, 'ET 302', 'ADD', 'NBO', 20, '08:00', '10:30');
+  await page.getByRole('button', { name: 'Add flight' }).click();
+  await fillFlight(2, 'ET 303', 'NBO', 'ADD', 27, '12:00', '14:30');
+  await fillIn(item('Fares total'), 24000);
+  ok('new sale previews the amount due', await page.getByText('24,000.00 ETB').first().isVisible());
+  await shot('13-sale-new');
+  await page.getByRole('button', { name: 'Create sale' }).click();
+  ok('direct sale is created', await page.waitForURL(/\/sales\/[0-9a-f-]{36}$/, { timeout: 30000 }).then(() => true, () => false));
+  await page.getByRole('tab', { name: /Flights/ }).click();
+  ok('direct sale has both flights in order', (await page.locator('main ol[aria-label="Flights"] > li').allTextContents()).map((t) => t.match(/ET 30\d/)?.[0]).join(',') === 'ET 302,ET 303');
 
   // ── A sales agent on an unassigned inquiry: told why they cannot work it yet, offered "Assign to me".
   // (Another agent's inquiry is not visible to them at all: the API answers 404.)

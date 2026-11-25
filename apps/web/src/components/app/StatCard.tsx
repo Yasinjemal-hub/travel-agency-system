@@ -26,7 +26,7 @@ export function StatCard({
     <div role="group" aria-label={label} className="flex items-start justify-between gap-3 rounded-xl border bg-card p-4 shadow-card">
       <div className="min-w-0">
         <div className="text-sm text-muted-foreground">{label}</div>
-        <div className="mt-1 truncate text-2xl font-semibold tabular-nums text-navy">{value ?? '–'}</div>
+        <div className="mt-1 text-xl leading-tight font-semibold break-words tabular-nums text-navy sm:text-2xl">{value ?? '–'}</div>
         {hint && <div className="mt-0.5 text-xs text-muted-foreground">{hint}</div>}
       </div>
       {icon && <div className={cn('grid size-10 shrink-0 place-items-center rounded-lg', tones[tone])}>{icon}</div>}
