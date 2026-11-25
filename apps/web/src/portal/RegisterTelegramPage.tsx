@@ -1,7 +1,17 @@
-import { useEffect, useState } from 'react';
-import { Alert, Button, Card, Form, Input, Result, Spin, Tag, Typography } from 'antd';
+import { useEffect, useRef, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { z } from 'zod';
+import { AlertCircle, AlertTriangle, CheckCircle2, Info, Loader2, Send } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
-import { ApiError } from '../lib/api';
+import { PASSWORD_PATTERN } from '@/auth/passwordSchema';
+import { PasswordInput } from '@/components/app/PasswordInput';
+import { Button } from '@/components/ui/button';
+import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
+import { Input } from '@/components/ui/input';
+import { ApiError } from '@/lib/api';
+import { formatDateTime } from '@/lib/format';
+import { PORTAL_BRAND } from './PortalPages';
 import { portalFetch } from './portalApi';
 
 interface Prefill {
@@ -18,81 +28,159 @@ const BAD_TITLES: Record<string, string> = {
   TOKEN_USED: 'This link was already used',
   INVALID_TOKEN: 'This link is not valid',
 };
+const TOKEN_CODES = ['TOKEN_EXPIRED', 'TOKEN_USED', 'INVALID_TOKEN'];
+
+const schema = z
+  .object({
+    fullName: z.string().trim().min(2, 'Enter your full name'),
+    email: z.string().trim().email('Enter a valid email address'),
+    phone: z.string().trim().min(1, 'Enter your phone number'),
+    nationality: z.string().trim(),
+    password: z.string().min(8, 'At least 8 characters').regex(PASSWORD_PATTERN, 'Use both letters and numbers'),
+    passwordConfirm: z.string().min(1, 'Confirm your password'),
+  })
+  .refine((v) => v.password === v.passwordConfirm, { path: ['passwordConfirm'], message: 'Passwords do not match' });
+type Values = z.infer<typeof schema>;
+
+function Shell({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="flex min-h-svh items-start justify-center bg-background p-4 sm:items-center">
+      <div className="w-full max-w-lg rounded-xl border bg-card p-6 shadow-card sm:p-8">
+        <p className="text-sm font-semibold text-navy">{PORTAL_BRAND}</p>
+        {children}
+      </div>
+    </div>
+  );
+}
 
 /** The personal link from the Telegram bot. The Telegram identity is shown but never editable or sent: the server holds it. */
 export default function RegisterTelegramPage() {
   const { token = '' } = useParams();
   const [view, setView] = useState<View>({ kind: 'loading' });
-  const [error, setError] = useState<{ code: string; message: string } | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inFlight = useRef(false);
+  const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: { fullName: '', email: '', phone: '', nationality: '', password: '', passwordConfirm: '' } });
 
   useEffect(() => {
     let cancelled = false;
     portalFetch<Prefill>(`/register/telegram/${encodeURIComponent(token)}`, { auth: false })
-      .then((prefill) => !cancelled && setView({ kind: 'form', prefill }))
+      .then((prefill) => {
+        if (cancelled) return;
+        form.reset({ ...form.getValues(), fullName: [prefill.firstName, prefill.lastName].filter(Boolean).join(' ') });
+        setView({ kind: 'form', prefill });
+      })
       .catch((e) => !cancelled && setView({ kind: 'bad', code: e instanceof ApiError ? e.code : 'ERROR', message: e instanceof ApiError ? e.message : 'Something went wrong' }));
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [token, form]);
 
-  if (view.kind === 'loading') return <Spin size="large" fullscreen tip="Checking your link…" />;
-  if (view.kind === 'bad') {
+  if (view.kind === 'loading')
     return (
-      <Result status="warning" title={BAD_TITLES[view.code] ?? 'Something went wrong'} subTitle={view.message}
-        extra={<Typography.Text>Open our Telegram bot and send <b>/start</b> to get a new personal link.</Typography.Text>} />
+      <div aria-busy className="flex min-h-svh items-center justify-center gap-2 text-muted-foreground">
+        <Loader2 className="size-5 animate-spin" aria-hidden /> Checking your link…
+      </div>
     );
-  }
-  if (view.kind === 'done') {
+  if (view.kind === 'bad')
     return (
-      <Result status="success" title="Registration successful!"
-        subTitle={view.notified ? 'Your account was created and linked to your Telegram account. We sent you a confirmation on Telegram.' : 'Your account was created and linked to your Telegram account.'}
-        extra={<Link to="/portal/login"><Button type="primary">Go to my customer portal</Button></Link>} />
+      <Shell>
+        <div className="mt-6 flex flex-col items-center text-center">
+          <span className="grid size-12 place-items-center rounded-full bg-amber-50 text-warning">
+            <AlertTriangle className="size-6" aria-hidden />
+          </span>
+          <h1 className="mt-4 text-xl font-semibold text-navy">{BAD_TITLES[view.code] ?? 'Something went wrong'}</h1>
+          <p className="mt-2 text-sm text-muted-foreground">{view.message}</p>
+          <p className="mt-4 text-sm">
+            Open our Telegram bot and send <b>/start</b> to get a new personal link.
+          </p>
+        </div>
+      </Shell>
     );
-  }
+  if (view.kind === 'done')
+    return (
+      <Shell>
+        <div className="mt-6 flex flex-col items-center text-center">
+          <span className="grid size-12 place-items-center rounded-full bg-green-50 text-success">
+            <CheckCircle2 className="size-6" aria-hidden />
+          </span>
+          <h1 className="mt-4 text-xl font-semibold text-navy">Registration successful</h1>
+          <p className="mt-2 text-sm text-muted-foreground">
+            {view.notified ? 'Your account was created and linked to your Telegram account. We sent you a confirmation on Telegram.' : 'Your account was created and linked to your Telegram account.'}
+          </p>
+          <Button asChild className="mt-6">
+            <Link to="/portal/login">Go to my customer portal</Link>
+          </Button>
+        </div>
+      </Shell>
+    );
 
   const { prefill } = view;
   const tgName = [prefill.firstName, prefill.lastName].filter(Boolean).join(' ');
-  const onFinish = async (v: Record<string, string>) => {
-    setBusy(true);
+  const submit = async (v: Values) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setError(null);
     try {
       const r = await portalFetch<{ telegramNotified: boolean }>(`/register/telegram/${encodeURIComponent(token)}`, {
-        method: 'POST', auth: false,
-        body: { fullName: v.fullName, email: v.email, phone: v.phone, password: v.password, passwordConfirm: v.passwordConfirm, ...(v.nationality ? { nationality: v.nationality } : {}) },
+        method: 'POST',
+        auth: false,
+        body: { fullName: v.fullName.trim(), email: v.email.trim(), phone: v.phone.trim(), password: v.password, passwordConfirm: v.passwordConfirm, ...(v.nationality.trim() ? { nationality: v.nationality.trim() } : {}) },
       });
       setView({ kind: 'done', notified: r.telegramNotified });
     } catch (e) {
-      if (e instanceof ApiError && ['TOKEN_EXPIRED', 'TOKEN_USED', 'INVALID_TOKEN'].includes(e.code)) setView({ kind: 'bad', code: e.code, message: e.message });
-      else setError({ code: e instanceof ApiError ? e.code : 'ERROR', message: e instanceof ApiError ? e.message : 'Something went wrong. Try again.' });
+      if (e instanceof ApiError && TOKEN_CODES.includes(e.code)) setView({ kind: 'bad', code: e.code, message: e.message });
+      else setError(e instanceof ApiError ? e.message : 'Something went wrong. Try again.');
     } finally {
-      setBusy(false);
+      inFlight.current = false;
     }
   };
+  const text = (name: keyof Values, label: string, props: React.ComponentProps<typeof Input> = {}, hint?: string) => (
+    <FormField
+      control={form.control}
+      name={name}
+      render={({ field }) => (
+        <FormItem>
+          <FormLabel>{label}</FormLabel>
+          <FormControl>{name === 'password' || name === 'passwordConfirm' ? <PasswordInput autoComplete="new-password" {...field} /> : <Input {...props} {...field} />}</FormControl>
+          {hint && <FormDescription>{hint}</FormDescription>}
+          <FormMessage />
+        </FormItem>
+      )}
+    />
+  );
 
   return (
-    <div style={{ maxWidth: 520, margin: '6vh auto', padding: 16 }}>
-      <Card>
-        <Typography.Title level={3}>Complete your registration</Typography.Title>
-        <Alert type="info" showIcon style={{ marginBottom: 16 }}
-          message={<>Your Telegram account <Tag color="blue">{prefill.username ? `@${prefill.username}` : tgName || 'detected'}</Tag> will be linked to your customer profile automatically.</>} />
-        {error && <Alert type="error" showIcon role="alert" style={{ marginBottom: 16 }} message={error.message} />}
-        <Form layout="vertical" requiredMark={false} onFinish={onFinish} initialValues={{ fullName: tgName }}>
-          <Form.Item name="fullName" label="Full name" rules={[{ required: true, min: 2, message: 'Enter your full name' }]}><Input autoComplete="name" /></Form.Item>
-          <Form.Item name="email" label="Email address" rules={[{ required: true, type: 'email', message: 'Enter a valid email address' }]}><Input autoComplete="email" /></Form.Item>
-          <Form.Item name="phone" label="Phone number" extra="For example +251911223344 or 0911223344"
-            rules={[{ required: true, message: 'Enter your phone number' }]}><Input autoComplete="tel" /></Form.Item>
-          <Form.Item name="nationality" label="Nationality (optional)"><Input /></Form.Item>
-          <Form.Item name="password" label="Password" hasFeedback
-            rules={[{ required: true, min: 8, message: 'At least 8 characters' }, { pattern: /^(?=.*[A-Za-z])(?=.*\d).+$/, message: 'Use both letters and numbers' }]}><Input.Password autoComplete="new-password" /></Form.Item>
-          <Form.Item name="passwordConfirm" label="Confirm password" dependencies={['password']} hasFeedback
-            rules={[{ required: true, message: 'Confirm your password' }, ({ getFieldValue }) => ({ validator: (_, v) => (!v || getFieldValue('password') === v ? Promise.resolve() : Promise.reject(new Error('Passwords do not match'))) })]}><Input.Password autoComplete="new-password" /></Form.Item>
-          <Button type="primary" htmlType="submit" block size="large" loading={busy}>Create my account</Button>
-        </Form>
-        <Typography.Paragraph type="secondary" style={{ marginTop: 12, marginBottom: 0 }}>
-          This link is personal and can be used once. It expires at {new Date(prefill.expiresAt).toLocaleTimeString()}.
-        </Typography.Paragraph>
-      </Card>
-    </div>
+    <Shell>
+      <h1 className="mt-4 text-2xl font-semibold text-navy">Complete your registration</h1>
+      <div role="note" className="mt-4 flex gap-2 rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900">
+        <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
+        <span>
+          Your Telegram account{' '}
+          <span className="inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-xs font-medium ring-1 ring-sky-600/20">
+            <Send className="size-3" aria-hidden /> {prefill.username ? `@${prefill.username}` : tgName || 'detected'}
+          </span>{' '}
+          will be linked to your customer profile automatically.
+        </span>
+      </div>
+      {error && (
+        <div role="alert" className="mt-4 flex gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+          <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden /> {error}
+        </div>
+      )}
+      <Form {...form}>
+        <form onSubmit={form.handleSubmit(submit)} noValidate className="mt-6 space-y-4">
+          {text('fullName', 'Full name', { autoComplete: 'name' })}
+          {text('email', 'Email address', { type: 'email', autoComplete: 'email' })}
+          {text('phone', 'Phone number', { type: 'tel', autoComplete: 'tel' }, 'For example +251911223344 or 0911223344')}
+          {text('nationality', 'Nationality (optional)')}
+          {text('password', 'Password', {}, 'At least 8 characters, with letters and numbers.')}
+          {text('passwordConfirm', 'Confirm password')}
+          <Button type="submit" size="lg" className="w-full" disabled={form.formState.isSubmitting}>
+            {form.formState.isSubmitting && <Loader2 className="size-4 animate-spin" aria-hidden />} Create my account
+          </Button>
+        </form>
+      </Form>
+      <p className="mt-4 text-xs text-muted-foreground">This link is personal and can be used once. It expires {formatDateTime(prefill.expiresAt)} (EAT).</p>
+    </Shell>
   );
 }

@@ -382,7 +382,7 @@ async function main() {
   await dupDialog.getByRole('button', { name: 'Yes, a different person' }).click().catch(() => {});
   ok('confirmed duplicate is added', await toastHas('Passenger added'));
   await settle();
-  ok('passenger list shows both', (await page.locator('main ul[aria-label="Passengers"] > li').filter({ hasText: 'Liya Tesfaye' }).count()) === 2);
+  ok('passenger list shows both', await page.locator('main ul[aria-label="Passengers"] > li').filter({ hasText: 'Liya Tesfaye' }).nth(1).waitFor({ timeout: 15000 }).then(() => true, () => false));
   await page.getByRole('tab', { name: /Payments/ }).click();
   await page.getByRole('button', { name: 'Record payment' }).click();
   await fillIn(modalItem('Amount (ETB)'), 20000);
@@ -431,8 +431,8 @@ async function main() {
   await page.getByRole('button', { name: 'Open case' }).click();
   await page.waitForURL(/\/support\/[0-9a-f-]{36}$/, { timeout: 15000 });
   const caseUrl = page.url();
-  ok('agent opens a support case', /SUP-/.test(await page.locator('.page-title').textContent()));
-  ok('sales agent sees the case read-only', await page.getByText('You can follow this case').isVisible());
+  ok('agent opens a support case', await page.locator('main h1').filter({ hasText: /SUP-/ }).first().waitFor({ timeout: 30000 }).then(() => true, () => false));
+  ok('sales agent sees the case read-only', await page.getByText('You can follow this case').first().waitFor({ timeout: 15000 }).then(() => true, () => false));
   await shot('05-case-agent');
 
   // ── Finance confirms the payment
@@ -459,23 +459,28 @@ async function main() {
   // ── Support agent works the case
   await login('sup');
   await go(caseUrl);
+  // Unassigned: statuses that need an owner are offered but disabled, with the reason.
+  await page.getByRole('button', { name: /Change status/ }).click();
+  ok('statuses needing an owner are disabled while unassigned', (await menuItem('In progress').getAttribute('aria-disabled')) === 'true' && (await menuItem('In progress').textContent()).includes('assign someone first'));
+  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Take case' }).click();
   ok('support agent takes the case', await toastHas('You now own'));
   await page.waitForTimeout(600);
   await page.locator('textarea').last().fill('Checked fare rules: change fee 1,500 ETB.');
   await page.getByRole('button', { name: 'Add note' }).click();
   ok('internal note added', await toastHas('Internal note added'));
-  await page.getByText('Reply to customer').first().click();
+  await page.getByRole('tab', { name: 'Reply to customer' }).click();
   await page.locator('textarea').last().fill('We can move your return by two days for a 1,500 ETB change fee.');
   await page.getByRole('button', { name: 'Send reply' }).click();
-  await page.locator('.ant-modal-confirm').getByRole('button', { name: 'Send reply' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Send reply' }).click();
   ok('public reply sent after confirmation', await toastHas('Reply sent'));
   await page.waitForTimeout(600);
   await page.getByRole('button', { name: /Change status/ }).click();
   await menuItem('Resolved').click();
-  ok('Resolve requires a resolution (button disabled while empty)', await page.locator('.ant-modal-footer button.ant-btn-primary').isDisabled());
-  await page.locator('.ant-modal-content textarea').fill('Return moved by two days; fee explained.');
-  await page.locator('.ant-modal-footer button.ant-btn-primary').click();
+  const resolveBtn = page.locator('[role="dialog"]').getByRole('button', { name: 'Resolved', exact: true });
+  ok('Resolve requires a resolution (button disabled while empty)', await resolveBtn.isDisabled());
+  await page.locator('[role="dialog"] textarea').fill('Return moved by two days; fee explained.');
+  await resolveBtn.click();
   ok('case resolved', await toastHas('Resolved'));
   await page.waitForTimeout(600);
   ok('resolution shown on the case', await page.getByText('Return moved by two days').first().isVisible());
@@ -493,9 +498,18 @@ async function main() {
   await settle();
   ok('sales list shows per-currency totals', await page.getByRole('group', { name: /sales in ETB/ }).first().waitFor({ timeout: 60000 }).then(() => true, () => false));
   await shot('09-sales-list');
+  // Open cases are the default view; the resolved case shows under "Resolved & closed" and "All cases".
+  await go(WEB + '/support?q=' + TAG);
+  await settle();
+  ok('open-cases view hides the resolved case', await page.getByText('No cases match these filters').first().waitFor({ timeout: 30000 }).then(() => true, () => false));
+  await page.getByRole('combobox', { name: 'Open or finished' }).click();
+  await page.locator('[role="listbox"] [role="option"]').filter({ hasText: 'Resolved & closed' }).click();
+  await settle();
+  ok('finished view shows it (and the address remembers the view)', (await page.locator('main').getByText('Change return date').locator('visible=true').first().waitFor({ timeout: 30000 }).then(() => true, () => false)) && page.url().includes('open=false'));
   await go(WEB + '/support?open=all&q=' + TAG);
   await settle();
-  ok('support list (all cases) shows the resolved case', await page.getByText('Change return date').isVisible());
+  ok('support list (all cases) shows the resolved case', await page.locator('main').getByText('Change return date').locator('visible=true').first().waitFor({ timeout: 30000 }).then(() => true, () => false));
+  if (WIDTH < 768) ok('support list shows cards on phones', await page.locator('main ul[aria-label] li').first().isVisible());
   await shot('10-support-list');
   await go(inquiryUrl);
   ok('converted inquiry links to its sale', await page.getByText('Converted to sale').first().waitFor({ timeout: 15000 }).then(() => true, () => false));
