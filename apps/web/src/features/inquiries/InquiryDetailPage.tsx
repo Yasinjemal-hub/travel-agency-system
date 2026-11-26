@@ -155,7 +155,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 
 function TripCard({ inq }: { inq: InquiryDetail }) {
   return (
-    <section aria-labelledby="trip-title" className="h-fit rounded-xl border bg-card p-5 shadow-card">
+    <section aria-labelledby="trip-title" className="card-lift h-fit rounded-xl border bg-card p-5 shadow-card">
       <h2 id="trip-title" className="mb-2 flex items-center gap-2 text-base font-semibold text-navy">
         <Plane className="size-4 text-primary" aria-hidden /> Trip request
       </h2>
@@ -435,7 +435,7 @@ function OptionsTab({ inq, canWork }: { inq: InquiryDetail; canWork: boolean }) 
       ) : (
         <ul aria-label="Price options" className="space-y-3">
           {inq.options.map((o) => (
-            <li key={o.id} className="rounded-lg border p-4">
+            <li key={o.id} className="card-lift rounded-lg border bg-card p-4">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2 font-semibold">

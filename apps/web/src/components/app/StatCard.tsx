@@ -23,10 +23,10 @@ export function StatCard({
     sky: 'bg-sky-50 text-sky-700',
   } as const;
   return (
-    <div role="group" aria-label={label} className="flex items-start justify-between gap-3 rounded-xl border bg-card p-4 shadow-card">
+    <div role="group" aria-label={label} className="card-lift @container flex items-start justify-between gap-3 rounded-xl border bg-card p-4 shadow-card">
       <div className="min-w-0">
         <div className="text-sm text-muted-foreground">{label}</div>
-        <div className="mt-1 text-xl leading-tight font-semibold break-words tabular-nums text-navy sm:text-2xl">{value ?? '–'}</div>
+        <div className="mt-1 text-[clamp(1.05rem,11cqi,1.5rem)] leading-tight font-semibold break-normal tabular-nums text-navy">{value ?? '–'}</div>
         {hint && <div className="mt-0.5 text-xs text-muted-foreground">{hint}</div>}
       </div>
       {icon && <div className={cn('grid size-10 shrink-0 place-items-center rounded-lg', tones[tone])}>{icon}</div>}

@@ -19,9 +19,13 @@ import { cn } from '@/lib/utils';
 import { TICKET_STATUS, type TicketStatus } from '@/lib/workflow';
 import { PortalAuthProvider, usePortalAuth } from './PortalAuthProvider';
 import { portalFetch } from './portalApi';
+import { BRAND } from '@/lib/brand';
+import { PageBanner } from '@/components/app/PageBanner';
+import portalBanner from '@/assets/images/banner-portal.webp';
+import { PhotoBackdrop } from './PhotoBackdrop';
 import PortalMessagesPage from './PortalMessagesPage';
 
-export const PORTAL_BRAND = 'Sky Link Travel Agency';
+export const PORTAL_BRAND = BRAND;
 
 function Brand({ light }: { light?: boolean }) {
   return (
@@ -58,8 +62,9 @@ function PortalLogin() {
     }
   };
   return (
-    <div className="flex min-h-svh items-center justify-center bg-background p-4">
-      <div className="w-full max-w-md rounded-xl border bg-card p-6 shadow-card sm:p-8">
+    <div className="relative isolate flex min-h-svh items-center justify-center p-4">
+      <PhotoBackdrop />
+      <div className="w-full max-w-md rounded-xl border bg-card/95 p-6 shadow-2xl backdrop-blur sm:p-8">
         <Brand />
         <h1 className="mt-6 text-2xl font-semibold text-navy">Customer portal</h1>
         <p className="mt-1 text-sm text-muted-foreground">Sign in with the email and password you chose when you registered.</p>
@@ -141,7 +146,7 @@ function RequireCustomer() {
   );
   return (
     <div className="min-h-svh bg-background">
-      <header className="bg-navy">
+      <header className="bg-sidebar">
         <div className="mx-auto flex h-16 max-w-6xl items-center gap-4 px-4">
           <Link to="/portal/profile">
             <Brand light />
@@ -185,8 +190,11 @@ function RequireCustomer() {
           </nav>
         )}
       </header>
-      <main id="main" className="mx-auto w-full max-w-6xl p-4 sm:p-6">
-        <Outlet />
+      <main id="main" className="relative isolate">
+        <PageBanner image={portalBanner} />
+        <div className="mx-auto w-full max-w-6xl p-4 sm:p-6">
+          <Outlet />
+        </div>
       </main>
     </div>
   );
@@ -222,7 +230,7 @@ function ProfilePage() {
   if (q.error || !q.data) return <ErrorState title="Could not load your profile" error={q.error} onRetry={() => q.refetch()} />;
   const p = q.data;
   return (
-    <section aria-labelledby="profile-title" className="rounded-xl border bg-card p-5 shadow-card sm:p-6">
+    <section aria-labelledby="profile-title" className="card-lift rounded-xl border bg-card p-5 shadow-card sm:p-6">
       <h1 id="profile-title" className="text-xl font-semibold text-navy">
         My profile
       </h1>
@@ -288,7 +296,7 @@ function TripsPage() {
       ) : (
         <ul aria-label="My trips" className="space-y-4">
           {q.data.map((t) => (
-            <li key={t.id} className="rounded-xl border bg-card p-5 shadow-card">
+            <li key={t.id} className="card-lift rounded-xl border bg-card p-5 shadow-card">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-semibold text-navy">{t.reference}</span>

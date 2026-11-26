@@ -190,7 +190,7 @@ function Row({ label, children, className }: { label: ReactNode; children: React
 
 function BookingCard({ sale }: { sale: SaleDetail }) {
   return (
-    <section aria-labelledby="booking-title" className="rounded-xl border bg-card p-5 shadow-card">
+    <section aria-labelledby="booking-title" className="card-lift rounded-xl border bg-card p-5 shadow-card">
       <h2 id="booking-title" className="mb-2 flex items-center gap-2 text-base font-semibold text-navy">
         <Receipt className="size-4 text-primary" aria-hidden /> Booking
       </h2>
@@ -230,7 +230,7 @@ function BookingCard({ sale }: { sale: SaleDetail }) {
 function PriceCard({ sale }: { sale: SaleDetail }) {
   const money = (v: string) => <span className="tabular-nums">{formatMoney(v, sale.currency)}</span>;
   return (
-    <section aria-labelledby="price-title" className="rounded-xl border bg-card p-5 shadow-card">
+    <section aria-labelledby="price-title" className="card-lift rounded-xl border bg-card p-5 shadow-card">
       <h2 id="price-title" className="mb-2 flex items-center gap-2 text-base font-semibold text-navy">
         <CreditCard className="size-4 text-primary" aria-hidden /> Price
       </h2>
@@ -487,7 +487,7 @@ function FlightsTab({ segments }: { segments: Segment[] }) {
       {[...segments]
         .sort((a, b) => a.sequence - b.sequence)
         .map((s) => (
-          <li key={s.id} className="flex gap-3 rounded-lg border p-4">
+          <li key={s.id} className="card-lift flex gap-3 rounded-lg border bg-card p-4">
             <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-blue-50 text-xs font-semibold text-primary">{s.sequence}</span>
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-baseline justify-between gap-x-3">

@@ -119,7 +119,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 
 function CaseCard({ c }: { c: CaseDetail }) {
   return (
-    <section aria-labelledby="case-title" className="h-fit rounded-xl border bg-card p-5 shadow-card">
+    <section aria-labelledby="case-title" className="card-lift h-fit rounded-xl border bg-card p-5 shadow-card">
       <h2 id="case-title" className="mb-2 flex items-center gap-2 text-base font-semibold text-navy">
         <LifeBuoy className="size-4 text-primary" aria-hidden /> Case
       </h2>

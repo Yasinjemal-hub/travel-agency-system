@@ -1,10 +1,11 @@
-import { Inbox, LifeBuoy, type LucideIcon, Plane, Receipt, Users } from 'lucide-react';
+// Sidebar icons: Akar Icons (MIT), https://akaricons.com
+import { ChatQuestion, Inbox, PeopleGroup, Plane, Receipt } from 'akar-icons';
 import { can, type Area, type Role } from '@/lib/permissions';
 
 export interface NavItem {
   to: string;
   label: string;
-  icon: LucideIcon;
+  icon: typeof PeopleGroup;
   /** The item shows when the role may READ this area. */
   area: Area;
 }
@@ -18,10 +19,10 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     label: 'Work',
     items: [
-      { to: '/customers', label: 'Customers', icon: Users, area: 'CUSTOMERS' },
+      { to: '/customers', label: 'Customers', icon: PeopleGroup, area: 'CUSTOMERS' },
       { to: '/inquiries', label: 'Inquiries', icon: Plane, area: 'INQUIRIES' },
       { to: '/sales', label: 'Sales', icon: Receipt, area: 'SALES' },
-      { to: '/support', label: 'Support cases', icon: LifeBuoy, area: 'SUPPORT' },
+      { to: '/support', label: 'Support cases', icon: ChatQuestion, area: 'SUPPORT' },
       { to: '/inbox', label: 'Agent inbox', icon: Inbox, area: 'CONVERSATIONS' },
     ],
   },

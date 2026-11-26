@@ -12,6 +12,7 @@ import { Input } from '@/components/ui/input';
 import { ApiError } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
 import { PORTAL_BRAND } from './PortalPages';
+import { PhotoBackdrop } from './PhotoBackdrop';
 import { portalFetch } from './portalApi';
 
 interface Prefill {
@@ -44,8 +45,9 @@ type Values = z.infer<typeof schema>;
 
 function Shell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex min-h-svh items-start justify-center bg-background p-4 sm:items-center">
-      <div className="w-full max-w-lg rounded-xl border bg-card p-6 shadow-card sm:p-8">
+    <div className="relative isolate flex min-h-svh items-start justify-center p-4 sm:items-center">
+      <PhotoBackdrop />
+      <div className="w-full max-w-lg rounded-xl border bg-card/95 p-6 shadow-2xl backdrop-blur sm:p-8">
         <p className="text-sm font-semibold text-navy">{PORTAL_BRAND}</p>
         {children}
       </div>

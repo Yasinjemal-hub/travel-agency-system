@@ -12,7 +12,9 @@ import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '
 import { Input } from '@/components/ui/input';
 import { errorText } from '@/lib/errors';
 import { useAuth } from './AuthProvider';
+import { BRAND } from '@/lib/brand';
 import { loginSchema, type LoginValues } from './passwordSchema';
+import heroImage from '@/assets/images/login-staff-4k.webp';
 
 const REMEMBER_KEY = 'tams.rememberedEmail';
 
@@ -25,22 +27,6 @@ const readRemembered = () => {
   }
 };
 
-function Scene() {
-  return (
-    <svg className="pointer-events-none absolute inset-x-0 bottom-0 h-[55%] w-full" viewBox="0 0 800 400" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
-      <defs>
-        <linearGradient id="sun" x1="0" x2="1">
-          <stop offset="0" stopColor="#f97316" stopOpacity="0.9" />
-          <stop offset="1" stopColor="#fdba74" stopOpacity="0.5" />
-        </linearGradient>
-      </defs>
-      <circle cx="610" cy="140" r="70" fill="url(#sun)" opacity="0.85" />
-      <path d="M0 320 L120 210 L210 280 L330 150 L450 290 L560 200 L690 300 L800 230 V400 H0Z" fill="#0b1f3a" opacity="0.55" />
-      <path d="M0 360 L100 290 L200 340 L320 250 L430 345 L560 275 L680 350 L800 300 V400 H0Z" fill="#0b1f3a" opacity="0.8" />
-      <path d="M-20 120 C 180 40, 420 40, 640 110" fill="none" stroke="#ffffff" strokeOpacity="0.45" strokeWidth="2" strokeDasharray="3 9" strokeLinecap="round" />
-    </svg>
-  );
-}
 
 export default function LoginPage() {
   const { user, login } = useAuth();
@@ -75,13 +61,16 @@ export default function LoginPage() {
 
   return (
     <div className="grid min-h-screen bg-background font-sans text-base text-foreground lg:grid-cols-[1.1fr_1fr]">
-      <section aria-label="Welcome" className="relative hidden overflow-hidden bg-gradient-to-b from-[#123b72] via-[#0f2c56] to-navy p-12 text-white lg:flex lg:flex-col">
+      <section aria-label="Welcome" className="relative hidden overflow-hidden bg-navy p-12 text-white lg:flex lg:flex-col">
+        {/* Photo: Unsplash licence (free commercial use). The tint keeps the white text readable on any part of it. */}
+        <img src={heroImage} alt="" aria-hidden className="absolute inset-0 h-full w-full object-cover" fetchPriority="high" decoding="async" />
+        <div aria-hidden className="absolute inset-0 bg-gradient-to-b from-navy/75 via-navy/35 to-navy/90" />
         <div className="relative z-10 flex items-center gap-3">
           <span className="grid size-10 place-items-center rounded-lg bg-gradient-to-br from-sky to-primary">
             <Compass className="size-5" aria-hidden />
           </span>
           <span className="leading-tight">
-            <span className="block font-semibold">SkyRoute Travel</span>
+            <span className="block font-semibold">{BRAND}</span>
             <span className="block text-xs text-[#b7c9e2]">Agency Management System</span>
           </span>
         </div>
@@ -92,7 +81,6 @@ export default function LoginPage() {
           <h2 className="text-5xl leading-[1.05] font-bold tracking-tight">Your Journey Starts Here.</h2>
           <p className="mt-4 text-lg text-[#d6e2f2]">One workspace for your customers, their trips and every conversation, so your team spends its time on travellers, not paperwork.</p>
         </div>
-        <Scene />
       </section>
 
       <section className="flex items-center justify-center p-6 sm:p-10">
@@ -101,7 +89,7 @@ export default function LoginPage() {
             <span className="grid size-10 place-items-center rounded-lg bg-gradient-to-br from-sky to-primary text-white">
               <Compass className="size-5" aria-hidden />
             </span>
-            <span className="font-semibold text-navy">SkyRoute Travel</span>
+            <span className="font-semibold text-navy">{BRAND}</span>
           </div>
           <div className="rounded-xl border bg-card p-8 shadow-card">
             <h1 className="text-2xl font-semibold tracking-tight text-navy">Welcome back</h1>

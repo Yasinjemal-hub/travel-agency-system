@@ -11,6 +11,7 @@ import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const arg = (name, fallback) => { const i = process.argv.indexOf(name); return i > -1 ? process.argv[i + 1] : fallback; };
@@ -564,6 +565,76 @@ async function main() {
   await page.getByRole('menuitem', { name: 'Delete permanently' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete permanently' }).click();
   ok('admin deletes a customer without sales after confirming', await page.waitForURL((u) => u.pathname === '/customers', { timeout: 30000 }).then(() => true, () => false));
+
+  // ── Customer portal (own browser context) + staff inbox receiving it live
+  {
+    const cust = await (await browser.newContext({ viewport: { width: WIDTH, height: WIDTH < 800 ? 812 : 900 } })).newPage();
+    cust.setDefaultTimeout(30000);
+    cust.setDefaultNavigationTimeout(180000);
+    const fitsCust = async (n) => {
+      ok(`no sideways scroll @${WIDTH}px: ${n}`, await cust.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+      await cust.waitForFunction(() => document.getAnimations().every((x) => x.playState !== 'running'), null, { timeout: 3000 }).catch(() => {});
+      await cust.screenshot({ path: path.join(OUT, n + '.png'), fullPage: true, timeout: 90000 }).catch(() => {});
+    };
+    const custLabel = (l) => cust.getByLabel(new RegExp('^' + escapeRe(l) + '$'));
+
+    await cust.goto(WEB + '/register/telegram/not-a-real-token-1234567');
+    ok('registration link that is not valid says so, with the API message', await cust.getByText('This link is not valid').waitFor({ timeout: 30000 }).then(() => true, () => false));
+    await fitsCust('20-register-invalid');
+
+    const regToken = execFileSync('node', [path.join(HERE, 'seed-portal-token.cjs'), TAG], { cwd: path.resolve(HERE, '../../api'), encoding: 'utf8' }).trim();
+    const custEmail = `${TAG}-portal@test.local`;
+    await cust.goto(WEB + '/register/telegram/' + regToken);
+    await custLabel('Full name').waitFor({ timeout: 30000 });
+    ok('registration shows the Telegram account that will be linked', await cust.getByText(`@${TAG}_tg`).isVisible());
+    await custLabel('Full name').fill(`${TAG} Portal Customer`);
+    await custLabel('Email address').fill(custEmail);
+    await custLabel('Phone number').fill('+2519' + String(Math.floor(Math.random() * 1e8)).padStart(8, '0'));
+    await custLabel('Password').fill(PW);
+    await custLabel('Confirm password').fill('Different#1');
+    await cust.getByRole('button', { name: 'Create my account' }).click();
+    ok('registration checks the two passwords match', await cust.getByText('Passwords do not match').isVisible());
+    await custLabel('Confirm password').fill(PW);
+    await fitsCust('21-register-form');
+    await cust.getByRole('button', { name: 'Create my account' }).click();
+    ok('registration succeeds', await cust.getByText('Registration successful').waitFor({ timeout: 30000 }).then(() => true, () => false));
+
+    await cust.getByRole('link', { name: 'Go to my customer portal' }).click();
+    await custLabel('Email').fill(custEmail);
+    await custLabel('Password').fill(PW);
+    await cust.getByRole('button', { name: 'Sign in' }).click();
+    ok('customer signs in to the portal', await cust.waitForURL(/\/portal\/profile/, { timeout: 30000 }).then(() => true, () => false));
+    ok('portal profile shows their details', await cust.getByText(custEmail).waitFor({ timeout: 30000 }).then(() => true, () => false));
+    await fitsCust('22-portal-profile');
+    await cust.goto(WEB + '/portal/trips');
+    ok('portal trips: a new customer has none yet', await cust.getByText('You have no trips yet').waitFor({ timeout: 30000 }).then(() => true, () => false));
+    await cust.goto(WEB + '/portal/messages');
+    await cust.getByRole('button', { name: 'New conversation' }).first().click();
+    await cust.locator('[role="dialog"] textarea').fill(`Hello from ${TAG}, can I change my seat?`);
+    await cust.getByRole('button', { name: 'Start conversation' }).click();
+    ok('customer starts a conversation', await cust.waitForURL(/\/portal\/messages\/[0-9a-f-]{36}$/, { timeout: 30000 }).then(() => true, () => false));
+    ok('their message shows in the thread', await cust.getByText(`Hello from ${TAG}`).last().waitFor({ timeout: 30000 }).then(() => true, () => false));
+    await fitsCust('23-portal-messages');
+
+    // Staff: the conversation is in the inbox; a new customer message arrives live (no reload).
+    await login('agent');
+    await go(WEB + '/inbox');
+    await settle();
+    await page.getByLabel('Search conversations').fill(TAG);
+    const item = page.locator('main ul[aria-label="Conversation list"] li').filter({ hasText: `${TAG} Portal Customer` }).first();
+    ok('staff inbox lists the conversation the portal customer started', await item.waitFor({ timeout: 30000 }).then(() => true, () => false));
+    await item.locator('button').click();
+    await page.getByText(`Hello from ${TAG}`).last().waitFor({ timeout: 30000 }).catch(() => {});
+    await page.waitForTimeout(1500); // let the live stream connect
+    await cust.getByLabel('Your message').fill(`Second message ${TAG}`);
+    await cust.getByRole('button', { name: 'Send', exact: true }).click();
+    ok('staff inbox receives the new message live, without reloading', await page.getByText(`Second message ${TAG}`).last().waitFor({ timeout: 30000 }).then(() => true, () => false));
+    await page.getByLabel('Reply to the customer').fill(`Yes, done. ${TAG}`);
+    await page.getByRole('button', { name: 'Send reply' }).click();
+    ok("the customer sees the agent's reply live", await cust.getByText(`Yes, done. ${TAG}`).last().waitFor({ timeout: 30000 }).then(() => true, () => false));
+    await shot('24-inbox-live');
+    await cust.context().close();
+  }
 
   await browser.close();
   console.log(`\nSUMMARY ${results.filter((r) => r.ok).length}/${results.length} passed`);

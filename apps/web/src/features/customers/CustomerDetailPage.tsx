@@ -77,7 +77,7 @@ export default function CustomerDetailPage() {
     <>
       <PageHeader title={c.fullName} crumbs={[{ label: 'Home', to: '/' }, { label: 'Customers', to: '/customers' }, { label: c.fullName }]} actions={<CustomerActions c={c} />} />
 
-      <section className="mb-6 flex flex-col gap-4 rounded-xl border bg-card p-5 shadow-card sm:flex-row sm:items-center">
+      <section className="card-lift mb-6 flex flex-col gap-4 rounded-xl border bg-card p-5 shadow-card sm:flex-row sm:items-center">
         <Avatar className="size-14">
           <AvatarFallback className="text-lg font-semibold text-white" style={{ background: avatarTone(c.fullName) }}>
             {initials(c.fullName)}

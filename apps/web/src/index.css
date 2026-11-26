@@ -21,18 +21,18 @@
   }
 }
 
-/* Brand tokens (the same values as the old theme/tokens.ts). */
+/* Theme: sidebar #102A43, header and cards #FFFFFF, primary and active navigation #1769AA, page #F1F5F9. */
 :root {
   --radius: 0.625rem; /* 10 px controls; cards use --radius-xl (14 px) */
 
-  --background: #f6f8fb;
+  --background: #f1f5f9;
   --foreground: #1b2b41;
   --card: #ffffff;
   --card-foreground: #1b2b41;
   --popover: #ffffff;
   --popover-foreground: #1b2b41;
 
-  --primary: #123b72;
+  --primary: #1769aa;
   --primary-foreground: #ffffff;
   --secondary: #eef2f7;
   --secondary-foreground: #1b2b41;
@@ -43,7 +43,7 @@
   --cta-foreground: #ffffff;
   /* not "--muted": the old styles.css uses that name for grey text (removed in Task 11) */
   --surface-muted: #eef2f7;
-  --muted-foreground: #64748b;
+  --muted-foreground: #5b6b80;
 
   --destructive: #dc2626;
   --destructive-foreground: #ffffff;
@@ -52,20 +52,25 @@
   --warning: #d97706;
   --warning-foreground: #ffffff;
 
-  --border: #e3e8ef;
+  --border: #e2e8f0;
   --input: #d5dce6;
-  --ring: #123b72;
+  --ring: #1769aa;
 
   --navy: #0b1f3a;
   --sky: #38bdf8;
-  --sidebar: #0b1f3a;
-  --sidebar-foreground: #cbd5e1;
-  --sidebar-primary: #f97316;
+  /* Top bar */
+  --header: #ffffff;
+  --header-foreground: #0b1f3a;
+  --header-border: #e2e8f0;
+  --sidebar: #102a43;
+  --sidebar-muted: #9fb3c8; /* section labels on the sidebar (6.8:1) */
+  --sidebar-foreground: #e6edf5;
+  --sidebar-primary: #9fd3ff; /* active item edge marker */
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #13294a;
+  --sidebar-accent: #1769aa; /* active navigation */
   --sidebar-accent-foreground: #ffffff;
-  --sidebar-border: #1c3354;
-  --sidebar-ring: #38bdf8;
+  --sidebar-border: #1f3a57;
+  --sidebar-ring: #7cc4fa;
 }
 
 @theme inline {
@@ -120,7 +125,11 @@
   --color-ring: var(--ring);
   --color-navy: var(--navy);
   --color-sky: var(--sky);
+  --color-header: var(--header);
+  --color-header-foreground: var(--header-foreground);
+  --color-header-border: var(--header-border);
   --color-sidebar: var(--sidebar);
+  --color-sidebar-muted: var(--sidebar-muted);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
   --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
@@ -128,4 +137,22 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+}
+
+/* Cards rise a little on hover and settle back down when the pointer leaves. Off for people who ask for less motion. */
+@utility card-lift {
+  transition:
+    transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  will-change: transform;
+  &:hover {
+    transform: translateY(-4px);
+    box-shadow: 0 14px 30px -12px rgb(11 31 58 / 0.28);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+    &:hover {
+      transform: none;
+    }
+  }
 }

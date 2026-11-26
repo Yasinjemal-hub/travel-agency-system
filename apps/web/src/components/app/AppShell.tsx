@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, Compass, KeyRound, LogOut, Menu, PanelLeftClose, PanelLeftOpen, UserRound } from 'lucide-react';
+import { ChevronDown, KeyRound, LogOut, Menu, UserRound } from 'lucide-react';
+import { Globe, PanelLeft } from 'akar-icons';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/auth/AuthProvider';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
@@ -9,7 +10,10 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { visibleNav } from './nav';
+import { BRAND } from '@/lib/brand';
 import { NotificationsBell } from './NotificationsBell';
+import { PageBanner } from './PageBanner';
+import bannerImage from '@/assets/images/banner-staff.webp';
 
 const COLLAPSED_KEY = 'sidebar-collapsed';
 const initials = (name = '') => (name.trim().split(/\s+/).map((p) => p[0]).slice(0, 2).join('') || '?').toUpperCase();
@@ -23,14 +27,14 @@ const ROLE_LABEL: Record<string, string> = {
 
 function Brand({ collapsed }: { collapsed?: boolean }) {
   return (
-    <Link to="/customers" className="flex items-center gap-3 rounded-lg px-2 py-1.5 focus-visible:outline-2" aria-label="SkyRoute Travel, home">
-      <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-sky to-primary text-white">
-        <Compass className="size-5" aria-hidden />
+    <Link to="/customers" className="flex items-center gap-3 rounded-lg px-2 py-1.5 focus-visible:outline-2" aria-label={`${BRAND}, home`}>
+      <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-sky to-primary text-white">
+        <Globe className="size-5" aria-hidden />
       </span>
       {!collapsed && (
         <span className="min-w-0 leading-tight">
-          <span className="block truncate font-semibold text-white">SkyRoute Travel</span>
-          <span className="block truncate text-xs text-sidebar-foreground/80">Agency Management</span>
+          <span className="block truncate text-lg font-bold text-white">{BRAND}</span>
+          <span className="block truncate text-sm text-sidebar-foreground">Agency Management</span>
         </span>
       )}
     </Link>
@@ -44,8 +48,8 @@ function NavGroups({ collapsed, onNavigate }: { collapsed?: boolean; onNavigate?
     <nav aria-label="Main" className="flex flex-col gap-5">
       {visibleNav(user?.role).map((g) => (
         <div key={g.label}>
-          {!collapsed && <p className="mb-1.5 px-3 text-[11px] font-semibold tracking-wider text-sidebar-foreground/60 uppercase">{g.label}</p>}
-          <ul className="flex flex-col gap-0.5">
+          {!collapsed && <p className="mb-2 px-3 text-[13px] font-bold tracking-wider text-sidebar-muted uppercase">{g.label}</p>}
+          <ul className="flex flex-col gap-1">
             {g.items.map(({ to, label, icon: Icon }) => {
               const active = pathname === to || pathname.startsWith(to + '/');
               const link = (
@@ -54,12 +58,12 @@ function NavGroups({ collapsed, onNavigate }: { collapsed?: boolean; onNavigate?
                   onClick={onNavigate}
                   aria-current={active ? 'page' : undefined}
                   className={cn(
-                    'relative flex items-center gap-3 rounded-lg px-3 py-2 text-[14px] font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-accent hover:text-white',
-                    active && 'bg-sidebar-accent text-white before:absolute before:inset-y-1.5 before:left-0 before:w-[3px] before:rounded-full before:bg-sidebar-primary',
+                    'relative flex items-center gap-3.5 rounded-lg px-3 py-3 text-[20px] leading-6 font-semibold text-sidebar-foreground transition-colors hover:bg-white/10 hover:text-white',
+                    active && 'bg-sidebar-accent text-white shadow-sm hover:bg-sidebar-accent before:absolute before:inset-y-1.5 before:left-0 before:w-[3px] before:rounded-full before:bg-sidebar-primary',
                     collapsed && 'justify-center px-0',
                   )}
                 >
-                  <Icon className="size-[18px] shrink-0" aria-hidden />
+                  <Icon className="size-6 shrink-0" aria-hidden />
                   {collapsed ? <span className="sr-only">{label}</span> : label}
                 </NavLink>
               );
@@ -80,6 +84,68 @@ function NavGroups({ collapsed, onNavigate }: { collapsed?: boolean; onNavigate?
         </div>
       ))}
     </nav>
+  );
+}
+
+/** The signed-in person and their account actions, at the bottom of the sidebar (icons with tooltips when collapsed). */
+function SidebarAccount({ collapsed }: { collapsed?: boolean }) {
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const role = ROLE_LABEL[user?.role ?? ''] ?? user?.role;
+  const actions = [
+    { label: 'My profile', icon: UserRound, run: () => navigate('/profile'), active: pathname === '/profile' },
+    { label: 'Change password', icon: KeyRound, run: () => navigate('/change-password'), active: pathname === '/change-password' },
+    { label: 'Sign out', icon: LogOut, run: () => logout(), danger: true },
+  ];
+  const withTip = (label: string, el: React.ReactElement) =>
+    collapsed ? (
+      <Tooltip>
+        <TooltipTrigger asChild>{el}</TooltipTrigger>
+        <TooltipContent side="right">{label}</TooltipContent>
+      </Tooltip>
+    ) : (
+      el
+    );
+  return (
+    <div aria-label="Account" role="group" className="space-y-1">
+      {withTip(
+        `${user?.name ?? ''} · ${role ?? ''}`,
+        <div className={cn('flex items-center gap-3 rounded-lg px-2 py-2', collapsed && 'justify-center px-0')} tabIndex={collapsed ? 0 : undefined}>
+          <Avatar className="size-10 shrink-0">
+            <AvatarFallback className="bg-sidebar-accent text-sm font-semibold text-white">{initials(user?.name)}</AvatarFallback>
+          </Avatar>
+          {!collapsed && (
+            <span className="min-w-0 leading-tight">
+              <span className="block truncate text-base font-semibold text-white">{user?.name}</span>
+              <span className="block truncate text-sm text-sidebar-muted">{role}</span>
+            </span>
+          )}
+        </div>,
+      )}
+      {actions.map(({ label, icon: Icon, run, active, danger }) => (
+        <div key={label}>
+          {withTip(
+            label,
+            <button
+              type="button"
+              onClick={run}
+              aria-current={active ? 'page' : undefined}
+              aria-label={collapsed ? label : undefined}
+              className={cn(
+                'flex w-full items-center gap-3 rounded-lg px-3 py-2 text-[17px] font-semibold text-sidebar-foreground transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-sidebar-ring',
+                active && 'bg-sidebar-accent text-white hover:bg-sidebar-accent',
+                danger && 'text-red-200 hover:bg-red-500/20 hover:text-white',
+                collapsed && 'justify-center px-0',
+              )}
+            >
+              <Icon className="size-5 shrink-0" aria-hidden />
+              {!collapsed && label}
+            </button>,
+          )}
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -108,7 +174,7 @@ export default function AppShell() {
         <aside
           className={cn(
             'sticky top-0 hidden h-screen shrink-0 flex-col border-r border-sidebar-border bg-sidebar transition-[width] duration-200 lg:flex',
-            collapsed ? 'w-[72px]' : 'w-64',
+            collapsed ? 'w-[80px]' : 'w-[19rem]',
           )}
         >
           <div className={cn('flex h-16 items-center', collapsed ? 'justify-center px-2' : 'px-3')}>
@@ -117,22 +183,24 @@ export default function AppShell() {
           <div className={cn('flex-1 overflow-y-auto py-4', collapsed ? 'px-2' : 'px-3')}>
             <NavGroups collapsed={collapsed} />
           </div>
-          <div className={cn('border-t border-sidebar-border p-3', collapsed && 'flex justify-center px-2')}>
+          <div className={cn('space-y-2 border-t border-sidebar-border p-3', collapsed && 'px-2')}>
+            <SidebarAccount collapsed={collapsed} />
+            <div className="border-t border-sidebar-border pt-2" />
             <Button
               variant="ghost"
               size={collapsed ? 'icon' : 'sm'}
-              className="w-full justify-start text-sidebar-foreground hover:bg-sidebar-accent hover:text-white"
+              className="w-full justify-start text-base font-semibold text-sidebar-foreground hover:bg-white/10 hover:text-white"
               onClick={() => setCollapsed((c) => !c)}
               aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             >
-              {collapsed ? <PanelLeftOpen className="size-[18px]" /> : <><PanelLeftClose className="size-[18px]" /> Collapse</>}
+              {collapsed ? <PanelLeft className="size-5 rotate-180" aria-hidden /> : <><PanelLeft className="size-5" aria-hidden /> Collapse</>}
             </Button>
           </div>
         </aside>
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b bg-card/95 px-4 backdrop-blur md:px-6">
+        <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-header-border bg-header px-4 text-header-foreground shadow-sm md:px-6">
           {!locked && (
             <Button variant="ghost" size="icon" className="lg:hidden" aria-label="Open menu" onClick={() => setDrawer(true)}>
               <Menu className="size-5" />
@@ -145,6 +213,7 @@ export default function AppShell() {
           )}
           <div className="ml-auto flex items-center gap-1.5">
             {!locked && <NotificationsBell />}
+            {locked && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" className="h-11 gap-2.5 px-2" aria-label="Account menu">
@@ -178,23 +247,30 @@ export default function AppShell() {
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
+            )}
           </div>
         </header>
 
         <Sheet open={drawer} onOpenChange={setDrawer}>
-          <SheetContent side="left" className="w-72 border-sidebar-border bg-sidebar p-0 text-sidebar-foreground [&>button]:text-white">
+          <SheetContent side="left" className="w-[19rem] border-sidebar-border bg-sidebar p-0 text-sidebar-foreground [&>button]:text-white">
             <SheetTitle className="sr-only">Menu</SheetTitle>
             <SheetDescription className="sr-only">Main navigation</SheetDescription>
             <div className="flex h-16 items-center px-3">
               <Brand />
             </div>
-            <div className="px-3 py-4">
-              <NavGroups onNavigate={() => setDrawer(false)} />
+            <div className="flex h-[calc(100%-4rem)] flex-col">
+              <div className="flex-1 overflow-y-auto px-3 py-4">
+                <NavGroups onNavigate={() => setDrawer(false)} />
+              </div>
+              <div className="border-t border-sidebar-border p-3">
+                <SidebarAccount />
+              </div>
             </div>
           </SheetContent>
         </Sheet>
 
-        <main id="main" tabIndex={-1} className="min-w-0 flex-1 p-4 outline-none md:p-6 lg:p-8">
+        <main id="main" tabIndex={-1} className="relative isolate min-w-0 flex-1 p-4 outline-none md:p-6 lg:p-8">
+          <PageBanner image={bannerImage} />
           <Outlet />
         </main>
       </div>

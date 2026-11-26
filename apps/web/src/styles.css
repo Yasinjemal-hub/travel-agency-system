@@ -1,13 +1,12 @@
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 
 :root {
+  /* --primary and --border come from index.css (the new theme); this file is removed in Task 11. */
   --navy: #0b1f3a;
-  --primary: #123b72;
   --sky: #38bdf8;
   --orange: #f97316;
-  --bg: #f6f8fb;
+  --bg: #f1f5f9; /* matches the new theme background (this file is removed in Task 11) */
   --surface: #ffffff;
-  --border: #e3e8ef;
   --text: #1b2b41;
   --muted: #64748b;
   --radius-control: 10px;
