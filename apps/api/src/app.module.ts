@@ -22,6 +22,7 @@ import { EmailModule } from './modules/integrations/email/email.module';
 import { SchedulerModule } from './modules/scheduler/scheduler.module';
 import { CustomerPortalModule } from './modules/customer-portal/customer-portal.module';
 import { ConversationsModule } from './modules/conversations/conversations.module';
+import { ReportsModule } from './modules/reports/reports.module';
 import { correlationMiddleware } from './common/correlation/correlation';
 import { AuditInterceptor } from './common/interceptors/audit.interceptor';
 
@@ -49,6 +50,7 @@ import { AuditInterceptor } from './common/interceptors/audit.interceptor';
     EventsModule,
     CustomerPortalModule,
     ConversationsModule,
+    ReportsModule,
   ],
   providers: [
     {
