@@ -1,10 +1,13 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { Controller, Get, Query, Res, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiProduces, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '@prisma/client';
+import { Response } from 'express';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
+import { RateLimit } from '../../common/rate-limit/rate-limit.guard';
+import { ExportQueryDto } from './dto/export-query.dto';
 import {
   AgentReportQueryDto,
   CustomerReportQueryDto,
@@ -13,6 +16,7 @@ import {
   RevenueReportQueryDto,
   SalesReportQueryDto,
 } from './dto/report-query.dto';
+import { ExportService } from './export.service';
 import { ReportsService } from './reports.service';
 
 @ApiTags('Reports')
@@ -20,15 +24,43 @@ import { ReportsService } from './reports.service';
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @ApiBearerAuth()
 export class ReportsController {
-  constructor(private readonly reportsService: ReportsService) {}
+  constructor(
+    private readonly reportsService: ReportsService,
+    private readonly exportService: ExportService,
+  ) {}
+
+  // ───────────────────────── 1. Customers ─────────────────────────
 
   @Get('customers')
   @RequirePermission('REPORTS', 'READ')
   @ApiOperation({ summary: 'Customer acquisition and spending report' })
   @ApiResponse({ status: 200, description: 'Paginated customer report with spending totals' })
-  getCustomerReport(@Query() query: CustomerReportQueryDto) {
-    return this.reportsService.getCustomerReport(query);
+  getCustomerReport(
+    @Query() query: CustomerReportQueryDto,
+    @CurrentUser() actor?: { id: string; role: UserRole },
+  ) {
+    return this.reportsService.getCustomerReport(query, actor);
   }
+
+  @Get('customers/export')
+  @RequirePermission('REPORTS', 'READ')
+  @RateLimit({ scope: 'report-export', limit: 20, windowSeconds: 60 })
+  @ApiOperation({ summary: 'Export customer report as Excel (.xlsx), PDF (.pdf), or CSV (.csv)' })
+  @ApiProduces(
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/pdf',
+    'text/csv',
+  )
+  exportCustomers(
+    @Query() query: CustomerReportQueryDto,
+    @Query() exportQuery: ExportQueryDto,
+    @CurrentUser() actor: { id: string; role: UserRole; name?: string },
+    @Res() res: Response,
+  ) {
+    return this.exportService.exportCustomers(query, exportQuery.format, actor, res);
+  }
+
+  // ───────────────────────── 2. Inquiries ─────────────────────────
 
   @Get('inquiries')
   @RequirePermission('REPORTS', 'READ')
@@ -41,6 +73,26 @@ export class ReportsController {
     return this.reportsService.getInquiryReport(query, actor);
   }
 
+  @Get('inquiries/export')
+  @RequirePermission('REPORTS', 'READ')
+  @RateLimit({ scope: 'report-export', limit: 20, windowSeconds: 60 })
+  @ApiOperation({ summary: 'Export inquiries report as Excel (.xlsx), PDF (.pdf), or CSV (.csv)' })
+  @ApiProduces(
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/pdf',
+    'text/csv',
+  )
+  exportInquiries(
+    @Query() query: InquiryReportQueryDto,
+    @Query() exportQuery: ExportQueryDto,
+    @CurrentUser() actor: { id: string; role: UserRole; name?: string },
+    @Res() res: Response,
+  ) {
+    return this.exportService.exportInquiries(query, exportQuery.format, actor, res);
+  }
+
+  // ───────────────────────── 3. Sales ─────────────────────────
+
   @Get('sales')
   @RequirePermission('REPORTS', 'READ')
   @ApiOperation({ summary: 'Sales ledger report with pricing breakdown and ticket status' })
@@ -51,6 +103,26 @@ export class ReportsController {
   ) {
     return this.reportsService.getSalesReport(query, actor);
   }
+
+  @Get('sales/export')
+  @RequirePermission('REPORTS', 'READ')
+  @RateLimit({ scope: 'report-export', limit: 20, windowSeconds: 60 })
+  @ApiOperation({ summary: 'Export sales report as Excel (.xlsx), PDF (.pdf), or CSV (.csv)' })
+  @ApiProduces(
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/pdf',
+    'text/csv',
+  )
+  exportSales(
+    @Query() query: SalesReportQueryDto,
+    @Query() exportQuery: ExportQueryDto,
+    @CurrentUser() actor: { id: string; role: UserRole; name?: string },
+    @Res() res: Response,
+  ) {
+    return this.exportService.exportSales(query, exportQuery.format, actor, res);
+  }
+
+  // ───────────────────────── 4. Payments ─────────────────────────
 
   @Get('payments')
   @RequirePermission('REPORTS', 'READ')
@@ -63,6 +135,26 @@ export class ReportsController {
     return this.reportsService.getPaymentReport(query, actor);
   }
 
+  @Get('payments/export')
+  @RequirePermission('REPORTS', 'READ')
+  @RateLimit({ scope: 'report-export', limit: 20, windowSeconds: 60 })
+  @ApiOperation({ summary: 'Export payments report as Excel (.xlsx), PDF (.pdf), or CSV (.csv)' })
+  @ApiProduces(
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/pdf',
+    'text/csv',
+  )
+  exportPayments(
+    @Query() query: PaymentReportQueryDto,
+    @Query() exportQuery: ExportQueryDto,
+    @CurrentUser() actor: { id: string; role: UserRole; name?: string },
+    @Res() res: Response,
+  ) {
+    return this.exportService.exportPayments(query, exportQuery.format, actor, res);
+  }
+
+  // ───────────────────────── 5. Revenue ─────────────────────────
+
   @Get('revenue')
   @RequirePermission('REPORTS', 'READ')
   @ApiOperation({ summary: 'Revenue performance trends grouped by day or month' })
@@ -74,6 +166,26 @@ export class ReportsController {
     return this.reportsService.getRevenueReport(query, actor);
   }
 
+  @Get('revenue/export')
+  @RequirePermission('REPORTS', 'READ')
+  @RateLimit({ scope: 'report-export', limit: 20, windowSeconds: 60 })
+  @ApiOperation({ summary: 'Export revenue report as Excel (.xlsx), PDF (.pdf), or CSV (.csv)' })
+  @ApiProduces(
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/pdf',
+    'text/csv',
+  )
+  exportRevenue(
+    @Query() query: RevenueReportQueryDto,
+    @Query() exportQuery: ExportQueryDto,
+    @CurrentUser() actor: { id: string; role: UserRole; name?: string },
+    @Res() res: Response,
+  ) {
+    return this.exportService.exportRevenue(query, exportQuery.format, actor, res);
+  }
+
+  // ───────────────────────── 6. Agent Performance ─────────────────────────
+
   @Get('agents')
   @RequirePermission('REPORTS', 'READ')
   @ApiOperation({ summary: 'Sales agent performance report with conversion rates and revenue' })
@@ -83,5 +195,23 @@ export class ReportsController {
     @CurrentUser() actor: { id: string; role: UserRole },
   ) {
     return this.reportsService.getAgentPerformanceReport(query, actor);
+  }
+
+  @Get('agents/export')
+  @RequirePermission('REPORTS', 'READ')
+  @RateLimit({ scope: 'report-export', limit: 20, windowSeconds: 60 })
+  @ApiOperation({ summary: 'Export agent performance report as Excel (.xlsx), PDF (.pdf), or CSV (.csv)' })
+  @ApiProduces(
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/pdf',
+    'text/csv',
+  )
+  exportAgents(
+    @Query() query: AgentReportQueryDto,
+    @Query() exportQuery: ExportQueryDto,
+    @CurrentUser() actor: { id: string; role: UserRole; name?: string },
+    @Res() res: Response,
+  ) {
+    return this.exportService.exportAgents(query, exportQuery.format, actor, res);
   }
 }

@@ -261,6 +261,8 @@ model Inquiry {
   @@index([assignedTo, status], map: "idx_inquiries_assigned_status")
   @@index([customerId, createdAt], map: "idx_inquiries_customer_created")
   @@index([nextFollowUpAt], map: "idx_inquiries_next_follow_up")
+  @@index([createdAt], map: "idx_inquiries_created_at")
+  @@index([status, createdAt], map: "idx_inquiries_status_created")
   @@map("inquiries")
 }
 
@@ -365,6 +367,9 @@ model Sale {
   @@index([salesAgentId, createdAt], map: "idx_sales_agent_created")
   @@index([ticketStatus, createdAt], map: "idx_sales_status_created")
   @@index([paymentDueDate], map: "idx_sales_payment_due")
+  @@index([saleDate], map: "idx_sales_sale_date")
+  @@index([salesAgentId, saleDate], map: "idx_sales_agent_sale_date")
+  @@index([ticketStatus, saleDate], map: "idx_sales_status_sale_date")
   @@map("sales")
 }
 
@@ -470,6 +475,8 @@ model Payment {
   @@index([saleId, paidAt], map: "idx_payments_sale_paid")
   @@index([status, paidAt], map: "idx_payments_status_paid")
   @@index([refundOfId], map: "idx_payments_refund_of")
+  @@index([paidAt], map: "idx_payments_paid_at")
+  @@index([currency, status], map: "idx_payments_currency_status")
   @@map("payments")
 }
 
@@ -770,6 +777,7 @@ model AuditLog {
   @@index([entityType, entityId])
   @@index([userId])
   @@index([createdAt])
+  @@index([action, createdAt], map: "idx_audit_logs_action_created")
   @@map("audit_logs")
 }
 

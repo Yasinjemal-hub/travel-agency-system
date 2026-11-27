@@ -2,16 +2,22 @@ import {
   Injectable,
   ConflictException,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateUserDto, UpdateUserDto, ResetPasswordDto } from './dto/users.dto';
 import { PaginationQueryDto, PaginatedResult } from '../../common/dto/pagination-query.dto';
 import { UserRole, Prisma } from '@prisma/client';
+import { AuditService } from '../audit/audit.service';
+import { AuditContext } from '../../common/decorators/audit-context.decorator';
 
 @Injectable()
 export class UsersService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    @Optional() private auditService?: AuditService,
+  ) { }
 
   async findAll(query: PaginationQueryDto & { role?: UserRole }) {
     const { page = 1, pageSize = 25, q, role } = query;
@@ -71,7 +77,7 @@ export class UsersService {
     return user;
   }
 
-  async create(dto: CreateUserDto) {
+  async create(dto: CreateUserDto, audit?: AuditContext) {
     // Login looks users up by the lower-cased address, so that is how they must be stored (and compared for duplicates).
     const email = dto.email.toLowerCase().trim();
     const existing = await this.prisma.user.findUnique({
@@ -83,7 +89,7 @@ export class UsersService {
 
     const passwordHash = await bcrypt.hash(dto.temporaryPassword, 12);
 
-    return this.prisma.user.create({
+    const user = await this.prisma.user.create({
       data: {
         name: dto.name,
         email,
@@ -102,10 +108,30 @@ export class UsersService {
         createdAt: true,
       },
     });
+
+    if (this.auditService) {
+      await this.auditService.log({
+        userId: audit?.userId,
+        action: 'USER_CREATED',
+        entityType: 'user',
+        entityId: user.id,
+        before: null,
+        after: {
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          role: user.role,
+          isActive: user.isActive,
+        },
+        ipAddress: audit?.ipAddress,
+      });
+    }
+
+    return user;
   }
 
-  async update(id: string, dto: UpdateUserDto) {
-    await this.findOne(id);
+  async update(id: string, dto: UpdateUserDto, audit?: AuditContext) {
+    const current = await this.findOne(id);
 
     if (dto.email) {
       const emailConflict = await this.prisma.user.findFirst({
@@ -117,12 +143,11 @@ export class UsersService {
     }
 
     // A deactivated user or one whose role changed must log in again: existing refresh tokens are revoked.
-    const current = await this.prisma.user.findUnique({ where: { id }, select: { role: true, isActive: true } });
     if ((dto.isActive === false && current?.isActive) || (dto.role && current && dto.role !== current.role)) {
       await this.prisma.refreshToken.deleteMany({ where: { userId: id } });
     }
 
-    return this.prisma.user.update({
+    const updated = await this.prisma.user.update({
       where: { id },
       data: {
         ...(dto.name && { name: dto.name }),
@@ -140,10 +165,42 @@ export class UsersService {
         createdAt: true,
       },
     });
+
+    if (this.auditService) {
+      const isRoleChange = dto.role && current && dto.role !== current.role;
+      const isDeactivation = dto.isActive === false && current.isActive;
+      const action = isDeactivation
+        ? 'USER_DEACTIVATED'
+        : isRoleChange
+          ? 'ROLE_CHANGED'
+          : 'USER_UPDATED';
+
+      await this.auditService.log({
+        userId: audit?.userId,
+        action,
+        entityType: 'user',
+        entityId: id,
+        before: {
+          name: current.name,
+          email: current.email,
+          role: current.role,
+          isActive: current.isActive,
+        },
+        after: {
+          name: updated.name,
+          email: updated.email,
+          role: updated.role,
+          isActive: updated.isActive,
+        },
+        ipAddress: audit?.ipAddress,
+      });
+    }
+
+    return updated;
   }
 
-  async resetPassword(id: string, dto: ResetPasswordDto) {
-    await this.findOne(id);
+  async resetPassword(id: string, dto: ResetPasswordDto, audit?: AuditContext) {
+    const current = await this.findOne(id);
     const passwordHash = await bcrypt.hash(dto.temporaryPassword, 12);
 
     await this.prisma.user.update({
@@ -156,6 +213,18 @@ export class UsersService {
       },
     });
     await this.prisma.refreshToken.deleteMany({ where: { userId: id } }); // the old password's sessions end now
+
+    if (this.auditService) {
+      await this.auditService.log({
+        userId: audit?.userId,
+        action: 'PASSWORD_RESET',
+        entityType: 'user',
+        entityId: id,
+        before: { id, mustChangePassword: current.mustChangePassword },
+        after: { id, mustChangePassword: true },
+        ipAddress: audit?.ipAddress,
+      });
+    }
 
     return { message: 'Password reset successfully. User must change it at next login.' };
   }

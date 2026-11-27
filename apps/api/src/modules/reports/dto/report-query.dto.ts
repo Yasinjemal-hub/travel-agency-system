@@ -18,7 +18,7 @@ export class BaseReportQueryDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  page: number = 1;
+  page?: number = 1;
 
   @ApiPropertyOptional({ default: 25, minimum: 1, maximum: 100 })
   @IsOptional()
@@ -26,7 +26,7 @@ export class BaseReportQueryDto {
   @IsInt()
   @Min(1)
   @Max(100)
-  pageSize: number = 25;
+  pageSize?: number = 25;
 
   @ApiPropertyOptional({ description: 'Filter start date (inclusive, YYYY-MM-DD or ISO string)' })
   @IsOptional()
@@ -86,6 +86,11 @@ export class SalesReportQueryDto extends BaseReportQueryDto {
 }
 
 export class PaymentReportQueryDto extends BaseReportQueryDto {
+  @ApiPropertyOptional({ description: 'Filter by sales agent UUID' })
+  @IsOptional()
+  @IsUUID()
+  salesAgentId?: string;
+
   @ApiPropertyOptional({ enum: PaymentStatus, description: 'Filter by payment status' })
   @IsOptional()
   @IsEnum(PaymentStatus)

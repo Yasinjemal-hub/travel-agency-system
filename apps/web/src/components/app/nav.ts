@@ -1,3 +1,14 @@
+import type { ComponentType } from 'react';
+import {
+  Award,
+  CreditCard,
+  DollarSign,
+  LayoutDashboard,
+  LineChart,
+  ShieldCheck,
+  TrendingUp,
+  Users,
+} from 'lucide-react';
 // Sidebar icons: Akar Icons (MIT), https://akaricons.com
 import { ChatQuestion, Inbox, PeopleGroup, Plane, Receipt } from 'akar-icons';
 import { can, type Area, type Role } from '@/lib/permissions';
@@ -5,17 +16,36 @@ import { can, type Area, type Role } from '@/lib/permissions';
 export interface NavItem {
   to: string;
   label: string;
-  icon: typeof PeopleGroup;
-  /** The item shows when the role may READ this area. */
-  area: Area;
+  icon: ComponentType<any>;
+  /** The item shows when the role may READ this area, or passes custom role check. */
+  area?: Area;
+  checkRole?: (role: Role) => boolean;
 }
+
 export interface NavGroup {
-  label: 'Work' | 'People' | 'Admin';
+  label: string;
   items: NavItem[];
 }
 
-/** People (Staff) and Admin (Destinations) are filled in when those screens exist (plan Task 10). */
 export const NAV_GROUPS: NavGroup[] = [
+  {
+    label: 'Analytics',
+    items: [
+      { to: '/analytics', label: 'Overview', icon: LayoutDashboard, checkRole: () => true },
+      {
+        to: '/analytics/financial',
+        label: 'Financial Analytics',
+        icon: DollarSign,
+        checkRole: (role) => ['ADMIN', 'MANAGER', 'FINANCE_OFFICER'].includes(role),
+      },
+      {
+        to: '/analytics/sales-performance',
+        label: 'Sales Performance',
+        icon: TrendingUp,
+        checkRole: (role) => ['ADMIN', 'MANAGER', 'SALES_AGENT'].includes(role),
+      },
+    ],
+  },
   {
     label: 'Work',
     items: [
@@ -26,12 +56,54 @@ export const NAV_GROUPS: NavGroup[] = [
       { to: '/inbox', label: 'Agent inbox', icon: Inbox, area: 'CONVERSATIONS' },
     ],
   },
-  { label: 'People', items: [] },
-  { label: 'Admin', items: [] },
+  {
+    label: 'Reports',
+    items: [
+      { to: '/reports/customers', label: 'Customer Reports', icon: Users, area: 'CUSTOMERS' },
+      { to: '/reports/inquiries', label: 'Inquiry Reports', icon: Plane, area: 'INQUIRIES' },
+      {
+        to: '/reports/sales',
+        label: 'Sales Reports',
+        icon: Receipt,
+        checkRole: (role) => ['ADMIN', 'MANAGER', 'SALES_AGENT', 'FINANCE_OFFICER'].includes(role),
+      },
+      {
+        to: '/reports/payments',
+        label: 'Payment Reports',
+        icon: CreditCard,
+        checkRole: (role) => ['ADMIN', 'MANAGER', 'FINANCE_OFFICER', 'SALES_AGENT'].includes(role),
+      },
+      {
+        to: '/reports/revenue',
+        label: 'Revenue Reports',
+        icon: LineChart,
+        checkRole: (role) => ['ADMIN', 'MANAGER', 'FINANCE_OFFICER', 'SALES_AGENT'].includes(role),
+      },
+      {
+        to: '/reports/agents',
+        label: 'Agent Performance',
+        icon: Award,
+        checkRole: (role) => ['ADMIN', 'MANAGER', 'SALES_AGENT'].includes(role),
+      },
+    ],
+  },
+  {
+    label: 'System',
+    items: [
+      { to: '/system/audit-logs', label: 'Audit Logs', icon: ShieldCheck, area: 'USERS_AUDIT' },
+    ],
+  },
 ];
 
-/** The menu for a role: only items it may read, and no empty groups. */
+/** The menu for a role: only items it may access, and no empty groups. */
 export function visibleNav(role: Role | undefined): NavGroup[] {
   if (!role) return [];
-  return NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => can(role, i.area, 'READ')) })).filter((g) => g.items.length > 0);
+  return NAV_GROUPS.map((g) => ({
+    ...g,
+    items: g.items.filter((i) => {
+      if (i.checkRole) return i.checkRole(role);
+      if (i.area) return can(role, i.area, 'READ');
+      return true;
+    }),
+  })).filter((g) => g.items.length > 0);
 }

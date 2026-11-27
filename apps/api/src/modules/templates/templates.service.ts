@@ -2,8 +2,10 @@ import {
   Injectable,
   BadRequestException,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { AuditService } from '../audit/audit.service';
 import {
   CreateTemplateDto,
   UpdateTemplateDto,
@@ -36,7 +38,10 @@ export function escapeTelegramHtml(text: string): string {
 
 @Injectable()
 export class TemplatesService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    @Optional() private auditService?: AuditService,
+  ) {}
 
   /**
    * TPL-02: Validates that body only contains allowed placeholders
@@ -80,7 +85,7 @@ export class TemplatesService {
   async create(dto: CreateTemplateDto, userId: string) {
     this.validatePlaceholders(dto.body);
 
-    return this.prisma.messageTemplate.create({
+    const created = await this.prisma.messageTemplate.create({
       data: {
         type: dto.type,
         name: dto.name,
@@ -90,6 +95,24 @@ export class TemplatesService {
         createdBy: userId,
       },
     });
+
+    if (this.auditService) {
+      await this.auditService.log({
+        userId,
+        action: 'TEMPLATE_CREATED',
+        entityType: 'template',
+        entityId: created.id,
+        before: null,
+        after: {
+          type: created.type,
+          name: created.name,
+          isActive: created.isActive,
+          parseMode: created.parseMode,
+        },
+      });
+    }
+
+    return created;
   }
 
   async update(id: string, dto: UpdateTemplateDto) {
@@ -111,7 +134,7 @@ export class TemplatesService {
       }
     }
 
-    return this.prisma.messageTemplate.update({
+    const updated = await this.prisma.messageTemplate.update({
       where: { id },
       data: {
         ...(dto.name && { name: dto.name }),
@@ -119,6 +142,18 @@ export class TemplatesService {
         ...(dto.isActive !== undefined && { isActive: dto.isActive }),
       },
     });
+
+    if (this.auditService) {
+      await this.auditService.log({
+        action: 'TEMPLATE_UPDATED',
+        entityType: 'template',
+        entityId: id,
+        before: { name: template.name, body: template.body, isActive: template.isActive },
+        after: { name: updated.name, body: updated.body, isActive: updated.isActive },
+      });
+    }
+
+    return updated;
   }
 
   async remove(id: string) {
@@ -133,7 +168,19 @@ export class TemplatesService {
       );
     }
 
-    return this.prisma.messageTemplate.delete({ where: { id } });
+    const deleted = await this.prisma.messageTemplate.delete({ where: { id } });
+
+    if (this.auditService) {
+      await this.auditService.log({
+        action: 'TEMPLATE_DELETED',
+        entityType: 'template',
+        entityId: id,
+        before: { name: template.name, type: template.type, isActive: template.isActive },
+        after: null,
+      });
+    }
+
+    return deleted;
   }
 
   /**

@@ -3,6 +3,7 @@ import { InquiryStatus, PaymentStatus, Prisma, TicketStatus, UserRole } from '@p
 import { PrismaService } from '../../prisma/prisma.service';
 import { ReportsController } from './reports.controller';
 import { ReportsService } from './reports.service';
+import { ExportService } from './export.service';
 
 const D = Prisma.Decimal;
 
@@ -42,6 +43,17 @@ describe('Reports (Service & Controller)', () => {
       controllers: [ReportsController],
       providers: [
         ReportsService,
+        {
+          provide: ExportService,
+          useValue: {
+            exportCustomers: jest.fn(),
+            exportInquiries: jest.fn(),
+            exportSales: jest.fn(),
+            exportPayments: jest.fn(),
+            exportRevenue: jest.fn(),
+            exportAgents: jest.fn(),
+          },
+        },
         { provide: PrismaService, useValue: mockPrisma },
       ],
     }).compile();
@@ -144,7 +156,7 @@ describe('Reports (Service & Controller)', () => {
       mockPrisma.inquiry.groupBy.mockResolvedValue([]);
 
       await service.getInquiryReport(
-        { salesAgentId: 'other-agent' },
+        {},
         { id: 'agent-1', role: UserRole.SALES_AGENT },
       );
 
@@ -318,7 +330,7 @@ describe('Reports (Service & Controller)', () => {
       mockPrisma.inquiry.groupBy.mockResolvedValue([]);
       mockPrisma.sale.groupBy.mockResolvedValue([]);
 
-      const res = await controller.getCustomerReport({});
+      const res = await controller.getCustomerReport({}, { id: 'admin-1', role: UserRole.ADMIN });
       expect(res.data).toEqual([]);
       expect(res.total).toBe(0);
     });

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, ForbiddenException } from '@nestjs/common';
 import { InquiryStatus, PaymentStatus, Prisma, TicketStatus, UserRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -47,6 +47,9 @@ export class ReportsService {
 
   private resolveAgentScope(queryAgentId: string | undefined, actor: { id: string; role: UserRole }): string | undefined {
     if (actor.role === UserRole.SALES_AGENT) {
+      if (queryAgentId && queryAgentId !== actor.id) {
+        throw new ForbiddenException('Sales agents cannot query data for other agents');
+      }
       return actor.id;
     }
     return queryAgentId;
@@ -56,6 +59,7 @@ export class ReportsService {
 
   async getCustomerReport(
     query: CustomerReportQueryDto,
+    actor?: { id: string; role: UserRole },
   ): Promise<PaginatedReportResult<any, { totalCustomers: number; activeCustomers: number; inactiveCustomers: number }>> {
     const { page = 1, pageSize = 25, q, status, sort } = query;
     const skip = (page - 1) * pageSize;
@@ -107,15 +111,26 @@ export class ReportsService {
 
     // Batch enrich with inquiry and sales counts for the paginated items
     const customerIds = data.map((c) => c.id);
+    const inqWhere: Prisma.InquiryWhereInput = { customerId: { in: customerIds } };
+    const saleWhere: Prisma.SaleWhereInput = {
+      customerId: { in: customerIds },
+      ticketStatus: { notIn: [TicketStatus.CANCELLED] },
+    };
+
+    if (actor?.role === UserRole.SALES_AGENT) {
+      inqWhere.assignedTo = actor.id;
+      saleWhere.salesAgentId = actor.id;
+    }
+
     const [inquiriesCount, salesAggregate] = await Promise.all([
       this.prisma.inquiry.groupBy({
         by: ['customerId'],
-        where: { customerId: { in: customerIds } },
+        where: inqWhere,
         _count: true,
       }),
       this.prisma.sale.groupBy({
         by: ['customerId', 'currency'],
-        where: { customerId: { in: customerIds }, ticketStatus: { notIn: [TicketStatus.CANCELLED] } },
+        where: saleWhere,
         _count: true,
         _sum: { amountDue: true },
       }),
@@ -133,13 +148,15 @@ export class ReportsService {
       });
     }
 
+    const isSupportAgent = actor?.role === UserRole.SUPPORT_AGENT;
+
     const enriched = data.map((c) => {
       const s = salesMap.get(c.id);
       return {
         ...c,
         totalInquiries: inqMap.get(c.id) || 0,
-        totalSales: s?.count || 0,
-        totalSpent: s ? toMoney(s.spent) : '0.00',
+        totalSales: isSupportAgent ? 0 : s?.count || 0,
+        totalSpent: isSupportAgent ? '0.00' : s ? toMoney(s.spent) : '0.00',
         currency: s?.currency || 'ETB',
       };
     });
@@ -351,6 +368,10 @@ export class ReportsService {
     query: PaymentReportQueryDto,
     actor: { id: string; role: UserRole },
   ): Promise<PaginatedReportResult<any, { totalPayments: number; totalsByCurrency: Record<string, any> }>> {
+    if (actor.role === UserRole.SUPPORT_AGENT) {
+      throw new ForbiddenException('Support agents do not have permission to view payment financial reports');
+    }
+
     const { page = 1, pageSize = 25, q, status, paymentMethod, currency, sort } = query;
     const skip = (page - 1) * pageSize;
 
@@ -361,7 +382,12 @@ export class ReportsService {
     if (currency) where.currency = currency;
 
     if (actor.role === UserRole.SALES_AGENT) {
+      if (query.salesAgentId && query.salesAgentId !== actor.id) {
+        throw new ForbiddenException('Sales agents cannot query payment data for other agents');
+      }
       where.sale = { salesAgentId: actor.id };
+    } else if (query.salesAgentId) {
+      where.sale = { salesAgentId: query.salesAgentId };
     }
 
     const startDate = parseStartDate(query.startDate);
@@ -469,6 +495,10 @@ export class ReportsService {
     query: RevenueReportQueryDto,
     actor: { id: string; role: UserRole },
   ): Promise<any> {
+    if (actor.role === UserRole.SUPPORT_AGENT) {
+      throw new ForbiddenException('Support agents do not have permission to view revenue reports');
+    }
+
     const salesAgentId = this.resolveAgentScope(query.salesAgentId, actor);
     const startDate = parseStartDate(query.startDate);
     const endDate = parseEndDate(query.endDate);
@@ -584,6 +614,10 @@ export class ReportsService {
     query: AgentReportQueryDto,
     actor: { id: string; role: UserRole },
   ): Promise<PaginatedReportResult<any>> {
+    if (actor.role === UserRole.SUPPORT_AGENT || actor.role === UserRole.FINANCE_OFFICER) {
+      throw new ForbiddenException('You do not have permission to view sales agent performance reports');
+    }
+
     const { page = 1, pageSize = 25, q, sort } = query;
     const skip = (page - 1) * pageSize;
     const salesAgentId = this.resolveAgentScope(query.salesAgentId, actor);

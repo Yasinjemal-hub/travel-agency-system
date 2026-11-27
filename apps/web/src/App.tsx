@@ -20,6 +20,16 @@ import SaleDetailPage from './features/sales/SaleDetailPage';
 import SupportListPage from './features/support/SupportListPage';
 import SupportFormPage from './features/support/SupportFormPage';
 import SupportDetailPage from './features/support/SupportDetailPage';
+import AnalyticsOverviewPage from './features/analytics/AnalyticsOverviewPage';
+import FinancialAnalyticsPage from './features/analytics/FinancialAnalyticsPage';
+import SalesPerformancePage from './features/analytics/SalesPerformancePage';
+import CustomerReportsPage from './features/reports/CustomerReportsPage';
+import InquiryReportsPage from './features/reports/InquiryReportsPage';
+import SalesReportsPage from './features/reports/SalesReportsPage';
+import PaymentReportsPage from './features/reports/PaymentReportsPage';
+import RevenueReportsPage from './features/reports/RevenueReportsPage';
+import AgentReportsPage from './features/reports/AgentReportsPage';
+import AuditLogsPage from './features/audit/AuditLogsPage';
 import PortalRoutes from './portal/PortalPages';
 import RegisterTelegramPage from './portal/RegisterTelegramPage';
 
@@ -60,6 +70,18 @@ export default function App() {
         }
       >
         <Route path="/" element={<Navigate to="/customers" replace />} />
+        <Route path="/analytics" element={<AnalyticsOverviewPage />} />
+        <Route path="/analytics/overview" element={<Navigate to="/analytics" replace />} />
+        <Route path="/analytics/financial" element={<FinancialAnalyticsPage />} />
+        <Route path="/analytics/sales-performance" element={<SalesPerformancePage />} />
+        <Route path="/reports/customers" element={<CustomerReportsPage />} />
+        <Route path="/reports/inquiries" element={<InquiryReportsPage />} />
+        <Route path="/reports/sales" element={<SalesReportsPage />} />
+        <Route path="/reports/payments" element={<PaymentReportsPage />} />
+        <Route path="/reports/revenue" element={<RevenueReportsPage />} />
+        <Route path="/reports/agents" element={<AgentReportsPage />} />
+        <Route path="/system/audit-logs" element={<AuditLogsPage />} />
+        <Route path="/audit-logs" element={<Navigate to="/system/audit-logs" replace />} />
         <Route path="/change-password" element={<ChangePasswordPage />} />
         <Route path="/profile" element={<ProfilePage />} />
         <Route path="/customers" element={<CustomerListPage />} />

@@ -48,22 +48,26 @@ function NavGroups({ collapsed, onNavigate }: { collapsed?: boolean; onNavigate?
     <nav aria-label="Main" className="flex flex-col gap-5">
       {visibleNav(user?.role).map((g) => (
         <div key={g.label}>
-          {!collapsed && <p className="mb-2 px-3 text-[13px] font-bold tracking-wider text-sidebar-muted uppercase">{g.label}</p>}
+          {!collapsed && <p className="mb-2 px-3 text-[11px] font-bold tracking-wider text-sidebar-muted uppercase">{g.label}</p>}
           <ul className="flex flex-col gap-1">
             {g.items.map(({ to, label, icon: Icon }) => {
-              const active = pathname === to || pathname.startsWith(to + '/');
+              const active =
+                pathname === to ||
+                (to === '/analytics'
+                  ? pathname === '/analytics/overview'
+                  : to !== '/' && pathname.startsWith(to + '/'));
               const link = (
                 <NavLink
                   to={to}
                   onClick={onNavigate}
                   aria-current={active ? 'page' : undefined}
                   className={cn(
-                    'relative flex items-center gap-3.5 rounded-lg px-3 py-3 text-[20px] leading-6 font-semibold text-sidebar-foreground transition-colors hover:bg-white/10 hover:text-white',
-                    active && 'bg-sidebar-accent text-white shadow-sm hover:bg-sidebar-accent before:absolute before:inset-y-1.5 before:left-0 before:w-[3px] before:rounded-full before:bg-sidebar-primary',
+                    'relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm leading-5 font-medium text-sidebar-foreground transition-colors hover:bg-white/10 hover:text-white',
+                    active && 'bg-sidebar-accent font-semibold text-white shadow-sm hover:bg-sidebar-accent before:absolute before:inset-y-1.5 before:left-0 before:w-[3px] before:rounded-full before:bg-sidebar-primary',
                     collapsed && 'justify-center px-0',
                   )}
                 >
-                  <Icon className="size-6 shrink-0" aria-hidden />
+                  <Icon className="size-5 shrink-0" aria-hidden />
                   {collapsed ? <span className="sr-only">{label}</span> : label}
                 </NavLink>
               );
