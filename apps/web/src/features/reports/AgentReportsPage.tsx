@@ -10,6 +10,7 @@ import { ExportDropdown } from './ExportDropdown';
 import { formatMoney } from '@/lib/format';
 import { fromSortParam } from '@/lib/listQuery';
 import { apiFetch } from '@/lib/api';
+import { toAgentReport } from './adapters';
 
 interface AgentReportItem {
   agentId: string;
@@ -37,7 +38,7 @@ export default function AgentReportsPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [sort, setSort] = useState<string | undefined>('totalSalesAmount:desc');
-  const [currency, setCurrency] = useState<string>('USD');
+  const [currency, setCurrency] = useState<string>('ETB');
   const [startDate, setStartDate] = useState<string | undefined>(undefined);
   const [endDate, setEndDate] = useState<string | undefined>(undefined);
 
@@ -54,7 +55,7 @@ export default function AgentReportsPage() {
 
   const { data, isLoading, error, refetch } = useQuery<AgentReportResponse>({
     queryKey: ['reports', 'agents', queryParams],
-    queryFn: () => apiFetch<AgentReportResponse>('/reports/agents', { query: queryParams }),
+    queryFn: () => apiFetch<any>('/reports/agents', { query: queryParams }).then((r): AgentReportResponse => toAgentReport(r, pageSize)),
   });
 
   const columns: ColumnDef<AgentReportItem>[] = [

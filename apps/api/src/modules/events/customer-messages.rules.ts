@@ -1,3 +1,4 @@
+import { AGENCY_NAME } from '../integrations/telegram/telegram-templates';
 import { NotificationType } from '@prisma/client';
 import {
   DepartureReminderPayload,
@@ -18,7 +19,7 @@ import {
  * Options sent to the customer are queued by the inquiry itself (see InquiriesService.sendOptions); the delivery
  * layer treats them like every other customer message.
  */
-export const AGENCY_SIGNATURE = 'Sky Link Travel Agency';
+export const AGENCY_SIGNATURE = AGENCY_NAME;
 
 export interface CustomerMessageDraft {
   customerId: string;

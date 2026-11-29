@@ -1,3 +1,4 @@
+import { AGENCY_NAME, formatDate } from '../integrations/telegram/telegram-templates';
 import {
   Injectable,
   BadRequestException,
@@ -714,7 +715,8 @@ export class InquiriesService {
       .map(
         (opt, idx) =>
           `Option ${idx + 1}: ${opt.airline} (${opt.flightNumbers})\n` +
-          `• Departs: ${opt.departAt.toISOString()}\n` +
+          `• Departs: ${formatDate(opt.departAt, true)} (Addis Ababa time)\n` +
+          `• Arrives: ${formatDate(opt.arriveAt, true)} (Addis Ababa time)\n` +
           `• Price: ${opt.totalPrice} ${opt.currency}\n` +
           `• Baggage: ${opt.baggage || 'Standard'}\n` +
           `• Conditions: ${opt.conditions || 'Standard'}`,
@@ -725,7 +727,7 @@ export class InquiriesService {
       `Hello ${inquiry.customer.fullName},\n\n` +
       `Here are the flight options for route ${inquiry.origin} - ${inquiry.destination}:\n\n` +
       `${optionsText}\n\n` +
-      `Sky Link Travel Agency`;
+      AGENCY_NAME;
 
     const activeChat = inquiry.customer.telegramChats?.find((c) => c.chatId);
     const canSendViaTelegram = Boolean(activeChat);
@@ -763,6 +765,7 @@ export class InquiriesService {
             type: 'PRICE_RESPONSE',
             customerId: inquiry.customerId,
             chatId: BigInt(preview.recipientChatId!),
+            subject: `Flight options ${inquiry.origin} → ${inquiry.destination} (${inquiry.reference})`,
             body: preview.renderedText,
             status: 'QUEUED',
             relatedType: 'inquiry',

@@ -177,6 +177,7 @@ describe('Advanced Security Improvements (Phase 5, Step 7)', () => {
         where: expect.objectContaining({ salesAgentId: 'agent-1' }),
         _count: true,
         _sum: { amountDue: true },
+        _max: { saleDate: true },
       });
     });
 

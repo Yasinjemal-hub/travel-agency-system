@@ -19,7 +19,11 @@ import {
   CustomerFilterDto,
   HistoryQueryDto,
   UpdateCustomerStatusDto,
+  AssignCustomerAgentDto,
+  SendCustomerEmailDto,
 } from './dto/customer.dto';
+import { CustomerEmailService } from './customer-email.service';
+import { RateLimit } from '../../common/rate-limit/rate-limit.guard';
 import { SkipAutoAudit } from '../../common/decorators/skip-audit.decorator';
 import { AuditCtx, AuditContext } from '../../common/decorators/audit-context.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -33,13 +37,49 @@ import { UserRole } from '@prisma/client';
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @ApiBearerAuth()
 export class CustomersController {
-  constructor(private readonly customersService: CustomersService) {}
+  constructor(
+    private readonly customersService: CustomersService,
+    private readonly customerEmail: CustomerEmailService,
+  ) {}
 
   @Get()
   @RequirePermission('CUSTOMERS', 'READ')
   @ApiOperation({ summary: 'List and search customers (CUS-03)' })
-  findAll(@Query() query: CustomerFilterDto) {
-    return this.customersService.findAll(query);
+  findAll(@Query() query: CustomerFilterDto, @CurrentUser() user: { id: string }) {
+    return this.customersService.findAll(query, user);
+  }
+
+  @Patch(':id/assign-agent')
+  @SkipAutoAudit()
+  @RequirePermission('CUSTOMERS', 'UPDATE')
+  @ApiOperation({
+    summary:
+      'Assign, reassign or release the account agent. Admin/Manager: anyone (or null to unassign). Sales/Support agent: claim an unassigned customer for themselves, or release their own.',
+  })
+  assignAgent(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AssignCustomerAgentDto,
+    @CurrentUser() user: { id: string; role: UserRole },
+    @AuditCtx() audit: AuditContext,
+  ) {
+    return this.customersService.assignAgent(id, dto, user, audit);
+  }
+
+  @Post(':id/email')
+  @SkipAutoAudit()
+  @RateLimit({ scope: 'customer-email', limit: 10, windowSeconds: 60 })
+  @RequirePermission('CUSTOMERS', 'UPDATE')
+  @ApiOperation({
+    summary:
+      'E-mail the customer. Admin/Manager: any customer; Sales/Support agent: only customers assigned to them. Queued through the customer e-mail queue, shown in the timeline and audited.',
+  })
+  sendEmail(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SendCustomerEmailDto,
+    @CurrentUser() user: { id: string; role: UserRole },
+    @AuditCtx() audit: AuditContext,
+  ) {
+    return this.customerEmail.send(id, dto, user, audit);
   }
 
   @Post()

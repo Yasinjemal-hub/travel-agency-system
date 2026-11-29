@@ -268,6 +268,42 @@ export class ChangeSaleStatusDto {
   reason?: string;
 }
 
+/** One passenger's e-ticket number (13 digits, as the database CHECK chk_passengers_ticket_number requires). */
+export class PassengerTicketDto {
+  @ApiProperty({ description: 'Passenger on this sale' })
+  @IsUUID()
+  passengerId!: string;
+
+  @ApiProperty({ example: '0711234567890', description: '13-digit e-ticket number' })
+  @Transform(({ value }) => (typeof value === 'string' ? value.replace(/[\s-]/g, '') : value))
+  @Matches(/^[0-9]{13}$/, { message: 'ticketNumber must be 13 digits' })
+  ticketNumber!: string;
+}
+
+/**
+ * POST /sales/:id/issue-tickets (SAL-07): the evidence that moves a Paid sale to Ticket Issued.
+ * Ticket Issued is never set through PATCH /sales/:id/status; this is the only way in.
+ */
+export class IssueTicketsDto {
+  @ApiProperty({ example: 3, description: 'Version of the sale this change is based on' })
+  @IsInt()
+  @Min(1)
+  version!: number;
+
+  @ApiProperty({ type: [PassengerTicketDto], description: 'A ticket number for every passenger on the sale' })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => PassengerTicketDto)
+  tickets!: PassengerTicketDto[];
+
+  @ApiPropertyOptional({ example: '2026-11-28T09:30:00Z', description: 'When the tickets were issued (default: now)' })
+  @IsOptional()
+  @IsDateString()
+  issuedAt?: string;
+}
+
 export const SALE_SORT_FIELDS = ['createdAt', 'saleDate', 'amountDue', 'updatedAt'] as const;
 export type SaleSortField = (typeof SALE_SORT_FIELDS)[number];
 

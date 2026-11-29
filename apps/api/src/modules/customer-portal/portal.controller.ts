@@ -8,12 +8,15 @@ import { CustomerJwtGuard } from './customer-jwt.guard';
 import { PortalDataService } from './portal-data.service';
 import { PortalLoginDto, PortalPreferencesDto } from './dto/register.dto';
 import { CreatePortalCaseReplyDto, CreatePortalSupportCaseDto } from './dto/support-portal.dto';
+import { BookingChangeRequestDto } from './dto/portal-requests.dto';
 
 const COOKIE = 'customerRefreshToken';
 const COOKIE_PATH = '/api/v1/portal/auth'; // not sent to staff routes; the staff cookie is not sent here
 
 const setCookie = (res: Response, value: string) =>
   res.cookie(COOKIE, value, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', maxAge: CUSTOMER_REFRESH_TTL_MS, path: COOKIE_PATH });
+
+const customerIdOf = (req: Request): string => (req.user as { customerId: string }).customerId;
 
 /** Customer portal API. Separate session (key, audience, cookie) from the staff API; nothing here accepts a customer id. */
 @ApiExcludeController()
@@ -61,20 +64,95 @@ export class PortalController {
   @Get('me')
   @UseGuards(CustomerJwtGuard)
   me(@Req() req: Request) {
-    return this.data.profile((req.user as { customerId: string }).customerId);
+    return this.data.profile(customerIdOf(req));
   }
 
   @Patch('me/preferences')
   @SkipAutoAudit()
   @UseGuards(CustomerJwtGuard)
   preferences(@Req() req: Request, @Body() dto: PortalPreferencesDto) {
-    return this.data.setEmailNotifications((req.user as { customerId: string }).customerId, dto.emailNotifications);
+    return this.data.setEmailNotifications(customerIdOf(req), dto.emailNotifications);
   }
+
+  // ───────────────────────── Dashboard ─────────────────────────
+
+  @Get('dashboard')
+  @UseGuards(CustomerJwtGuard)
+  dashboard(@Req() req: Request) {
+    return this.data.dashboard(customerIdOf(req));
+  }
+
+  // ───────────────────────── Trips & Bookings ─────────────────────────
 
   @Get('trips')
   @UseGuards(CustomerJwtGuard)
   trips(@Req() req: Request) {
-    return this.data.trips((req.user as { customerId: string }).customerId);
+    return this.data.trips(customerIdOf(req));
+  }
+
+  @Get('bookings')
+  @UseGuards(CustomerJwtGuard)
+  bookings(@Req() req: Request) {
+    return this.data.bookings(customerIdOf(req));
+  }
+
+  @Get('bookings/:id')
+  @UseGuards(CustomerJwtGuard)
+  bookingDetail(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string) {
+    return this.data.bookingDetail(customerIdOf(req), id);
+  }
+
+  @Post('bookings/:id/request')
+  @SkipAutoAudit()
+  @UseGuards(CustomerJwtGuard)
+  requestBookingChange(
+    @Req() req: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: BookingChangeRequestDto,
+  ) {
+    return this.data.requestBookingChange(customerIdOf(req), id, dto);
+  }
+
+  // ───────────────────────── Inquiries ─────────────────────────
+
+  @Get('inquiries')
+  @UseGuards(CustomerJwtGuard)
+  inquiries(@Req() req: Request) {
+    return this.data.inquiries(customerIdOf(req));
+  }
+
+  // ───────────────────────── Saved Passengers ─────────────────────────
+
+  @Get('passengers')
+  @UseGuards(CustomerJwtGuard)
+  passengers(@Req() req: Request) {
+    return this.data.passengers(customerIdOf(req));
+  }
+
+  // ───────────────────────── Payments ─────────────────────────
+
+  @Get('payments')
+  @UseGuards(CustomerJwtGuard)
+  payments(@Req() req: Request) {
+    return this.data.payments(customerIdOf(req));
+  }
+
+  // ───────────────────────── Notifications ─────────────────────────
+
+  @Get('notifications')
+  @UseGuards(CustomerJwtGuard)
+  notifications(@Req() req: Request) {
+    return this.data.notifications(customerIdOf(req));
+  }
+
+  @Patch('notifications/:id/read')
+  @SkipAutoAudit()
+  @UseGuards(CustomerJwtGuard)
+  markNotificationRead(
+    @Req() req: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.data.markNotificationRead(customerIdOf(req), id);
   }
 
   // ───────────────────────── Support Cases ─────────────────────────
@@ -82,20 +160,20 @@ export class PortalController {
   @Get('support-cases')
   @UseGuards(CustomerJwtGuard)
   listSupportCases(@Req() req: Request) {
-    return this.data.listSupportCases((req.user as { customerId: string }).customerId);
+    return this.data.listSupportCases(customerIdOf(req));
   }
 
   @Get('support-cases/:id')
   @UseGuards(CustomerJwtGuard)
   getSupportCase(@Req() req: Request, @Param('id', ParseUUIDPipe) id: string) {
-    return this.data.getSupportCase((req.user as { customerId: string }).customerId, id);
+    return this.data.getSupportCase(customerIdOf(req), id);
   }
 
   @Post('support-cases')
   @SkipAutoAudit()
   @UseGuards(CustomerJwtGuard)
   createSupportCase(@Req() req: Request, @Body() dto: CreatePortalSupportCaseDto) {
-    return this.data.createSupportCase((req.user as { customerId: string }).customerId, dto);
+    return this.data.createSupportCase(customerIdOf(req), dto);
   }
 
   @Post('support-cases/:id/reply')
@@ -106,6 +184,6 @@ export class PortalController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: CreatePortalCaseReplyDto,
   ) {
-    return this.data.addCaseReply((req.user as { customerId: string }).customerId, id, dto);
+    return this.data.addCaseReply(customerIdOf(req), id, dto);
   }
 }

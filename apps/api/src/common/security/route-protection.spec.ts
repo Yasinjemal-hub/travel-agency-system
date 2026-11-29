@@ -38,6 +38,18 @@ const CUSTOMER_PORTAL = new Set([
   'GET portal/me',
   'GET portal/trips',
   'PATCH portal/me/preferences',
+  // Dashboard & Bookings
+  'GET portal/dashboard',
+  'GET portal/bookings',
+  'GET portal/bookings/:id',
+  'POST portal/bookings/:id/request',
+  // Inquiries & Passengers & Payments
+  'GET portal/inquiries',
+  'GET portal/passengers',
+  'GET portal/payments',
+  // Notifications
+  'GET portal/notifications',
+  'PATCH portal/notifications/:id/read',
   // Support cases (reviewed Phase 4.8): every query is scoped by the token's customerId; internal notes filtered in the query.
   'GET portal/support-cases',
   'GET portal/support-cases/:id',

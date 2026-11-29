@@ -66,11 +66,15 @@ export class ExportService {
     res: Response,
   ) {
     this.prepareHeaders(res, 'customer_report', format);
-    const result = await this.reportsService.getCustomerReport({
-      ...query,
-      page: 1,
-      pageSize: Math.min(query.pageSize || MAX_EXPORT_RECORDS, MAX_EXPORT_RECORDS),
-    });
+    // Pass the actor: the report scopes sales totals to a sales agent's own sales (same as the on-screen report).
+    const result = await this.reportsService.getCustomerReport(
+      {
+        ...query,
+        page: 1,
+        pageSize: MAX_EXPORT_RECORDS, // the whole filtered set: the DTO defaults pageSize to 25 (one screen page)
+      },
+      actor,
+    );
 
     const exportData: ReportExportData = {
       title: 'Customer Acquisition and Spending Report',
@@ -123,7 +127,7 @@ export class ExportService {
       {
         ...query,
         page: 1,
-        pageSize: Math.min(query.pageSize || MAX_EXPORT_RECORDS, MAX_EXPORT_RECORDS),
+        pageSize: MAX_EXPORT_RECORDS, // the whole filtered set: the DTO defaults pageSize to 25 (one screen page)
       },
       actor,
     );
@@ -178,7 +182,7 @@ export class ExportService {
       {
         ...query,
         page: 1,
-        pageSize: Math.min(query.pageSize || MAX_EXPORT_RECORDS, MAX_EXPORT_RECORDS),
+        pageSize: MAX_EXPORT_RECORDS, // the whole filtered set: the DTO defaults pageSize to 25 (one screen page)
       },
       actor,
     );
@@ -236,7 +240,7 @@ export class ExportService {
       {
         ...query,
         page: 1,
-        pageSize: Math.min(query.pageSize || MAX_EXPORT_RECORDS, MAX_EXPORT_RECORDS),
+        pageSize: MAX_EXPORT_RECORDS, // the whole filtered set: the DTO defaults pageSize to 25 (one screen page)
       },
       actor,
     );
@@ -249,6 +253,7 @@ export class ExportService {
       columns: [
         { header: 'Reference', key: 'paymentReference', width: 16 },
         { header: 'Sale Reference', key: 'saleReference', width: 16 },
+        { header: 'Customer', key: 'customerName', width: 20 },
         { header: 'Method', key: 'method', width: 16 },
         { header: 'Channel', key: 'channel', width: 18 },
         { header: 'Status', key: 'status', width: 14 },
@@ -261,6 +266,7 @@ export class ExportService {
       rows: result.data.map((p) => ({
         paymentReference: p.paymentReference,
         saleReference: p.sale?.reference || 'N/A',
+        customerName: p.sale?.customer?.fullName || 'N/A',
         method: p.method,
         channel: p.channel || 'N/A',
         status: p.status,
@@ -335,7 +341,7 @@ export class ExportService {
       {
         ...query,
         page: 1,
-        pageSize: Math.min(query.pageSize || MAX_EXPORT_RECORDS, MAX_EXPORT_RECORDS),
+        pageSize: MAX_EXPORT_RECORDS, // the whole filtered set: the DTO defaults pageSize to 25 (one screen page)
       },
       actor,
     );

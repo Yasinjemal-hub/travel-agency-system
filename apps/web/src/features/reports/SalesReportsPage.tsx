@@ -13,6 +13,7 @@ import { TICKET_STATUS, type TicketStatus } from '@/lib/workflow';
 import { formatMoney, formatDate } from '@/lib/format';
 import { fromSortParam } from '@/lib/listQuery';
 import { apiFetch } from '@/lib/api';
+import { toSalesReport } from './adapters';
 
 interface SalesReportItem {
   id: string;
@@ -63,7 +64,7 @@ export default function SalesReportsPage() {
 
   const { data, isLoading, error, refetch } = useQuery<SalesReportResponse>({
     queryKey: ['reports', 'sales', queryParams],
-    queryFn: () => apiFetch<SalesReportResponse>('/reports/sales', { query: queryParams }),
+    queryFn: () => apiFetch<any>('/reports/sales', { query: queryParams }).then((r): SalesReportResponse => toSalesReport(r, pageSize)),
   });
 
   const columns: ColumnDef<SalesReportItem>[] = [

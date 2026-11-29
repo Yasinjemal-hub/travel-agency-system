@@ -12,6 +12,7 @@ import { formatDate } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useCustomer } from './api';
 import { avatarTone, initials } from './CustomerListPage';
+import AccountAgent from './profile/AccountAgent';
 import CustomerActions from './profile/CustomerActions';
 import OverviewTab from './profile/OverviewTab';
 import { formatAmount, paymentLines, totalSpentByCurrency } from './profile/paymentSummary';
@@ -112,6 +113,9 @@ export default function CustomerDetailPage() {
             <span className="inline-flex items-center gap-1.5">
               <CalendarDays className="size-4" aria-hidden /> Customer since {formatDate(c.createdAt)}
             </span>
+          </div>
+          <div className="mt-2">
+            <AccountAgent c={c} />
           </div>
         </div>
       </section>

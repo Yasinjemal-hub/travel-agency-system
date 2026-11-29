@@ -10,6 +10,7 @@ import { ExportDropdown } from './ExportDropdown';
 import { formatMoney } from '@/lib/format';
 import { fromSortParam } from '@/lib/listQuery';
 import { apiFetch } from '@/lib/api';
+import { toRevenueReport } from './adapters';
 
 interface RevenueReportItem {
   period: string; // e.g. "2026-11" or "2026-11-27"
@@ -34,7 +35,7 @@ export default function RevenueReportsPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [sort, setSort] = useState<string | undefined>('period:desc');
-  const [currency, setCurrency] = useState<string>('USD');
+  const [currency, setCurrency] = useState<string>('ETB');
   const [interval, setInterval] = useState<'month' | 'day'>('month');
   const [startDate, setStartDate] = useState<string | undefined>(undefined);
   const [endDate, setEndDate] = useState<string | undefined>(undefined);
@@ -53,7 +54,7 @@ export default function RevenueReportsPage() {
 
   const { data, isLoading, error, refetch } = useQuery<RevenueReportResponse>({
     queryKey: ['reports', 'revenue', queryParams],
-    queryFn: () => apiFetch<RevenueReportResponse>('/reports/revenue', { query: queryParams }),
+    queryFn: () => apiFetch<any>('/reports/revenue', { query: queryParams }).then((r) => toRevenueReport(r, page, pageSize)),
   });
 
   const columns: ColumnDef<RevenueReportItem>[] = [

@@ -13,6 +13,7 @@ import {
   Max,
   registerDecorator,
   ValidationOptions,
+  ValidateIf,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
@@ -319,6 +320,43 @@ export class CustomerFilterDto extends PaginationQueryDto {
   @IsOptional()
   @IsCalendarDate()
   createdTo?: string;
+
+  @ApiPropertyOptional({ description: 'Account agent: a staff user id, "me" or "unassigned"' })
+  @IsOptional()
+  @ValidateIf((o) => o.assignedAgentId !== 'me' && o.assignedAgentId !== 'unassigned')
+  @IsUUID('all', { message: 'assignedAgentId must be a user ID, "me" or "unassigned"' })
+  assignedAgentId?: string;
+}
+
+/** Roles that can be a customer's account agent. */
+export const CUSTOMER_AGENT_ROLES = ['SALES_AGENT', 'SUPPORT_AGENT', 'MANAGER'] as const;
+
+export class AssignCustomerAgentDto {
+  @ApiPropertyOptional({
+    description:
+      'Staff user to assign; null to unassign. Omit to assign yourself. Admins and managers may assign any active sales agent, support agent or manager; agents may only claim an unassigned customer or release their own.',
+    nullable: true,
+  })
+  @IsOptional()
+  @ValidateIf((o) => o.assignedAgentId !== null)
+  @IsUUID('all', { message: 'assignedAgentId must be a user ID or null' })
+  assignedAgentId?: string | null;
+}
+
+export class SendCustomerEmailDto {
+  @ApiProperty({ example: 'Your trip to Dubai', maxLength: 150 })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @IsNotEmpty({ message: 'Subject is required' })
+  @MaxLength(150)
+  subject!: string;
+
+  @ApiProperty({ example: 'Dear customer, your ticket is ready...', maxLength: 1500 })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @IsNotEmpty({ message: 'Message is required' })
+  @MaxLength(1500)
+  message!: string;
 }
 
 

@@ -22,6 +22,7 @@ import {
   CreateSaleDto,
   UpdateSaleDto,
   ChangeSaleStatusDto,
+  IssueTicketsDto,
   SaleListQueryDto,
   SaleSegmentDto,
   SaleSortField,
@@ -721,6 +722,83 @@ export class SalesService {
         id,
         { ticketStatus: before.ticketStatus },
         { ticketStatus: dto.status, ...(dto.reason ? { reason: dto.reason } : {}) },
+      );
+    });
+
+    return this.findOne(id, actor);
+  }
+
+  // ───────────────────────── ticket issue (SAL-07) ─────────────────────────
+
+  /**
+   * POST /sales/:id/issue-tickets. The evidence EVIDENCE_REQUIRED.TICKET_ISSUED asks for: a PNR on the sale,
+   * a 13-digit ticket number for every passenger and the issue date. Only a fully paid sale can be issued.
+   */
+  async issueTickets(id: string, dto: IssueTicketsDto, actor: SalesActor) {
+    await this.prisma.$transaction(async (tx) => {
+      const before = await this.lockSale(tx, id);
+      this.assertCanAccess(before, actor);
+      this.assertVersion(before, dto.version);
+
+      if (before.ticketStatus !== TicketStatus.PAID) {
+        throw bad('ISSUE_REQUIRES_PAID', `Sale ${before.reference} is ${before.ticketStatus}; tickets can be issued only once it is Paid`, {
+          status: before.ticketStatus,
+        });
+      }
+      if (!before.pnr) throw bad('PNR_REQUIRED', 'Add the booking PNR to the sale before issuing tickets');
+
+      const passengers = await tx.passenger.findMany({ where: { saleId: id }, select: { id: true, fullName: true } });
+      if (passengers.length === 0) throw bad('NO_PASSENGERS', 'The sale has no passengers to issue tickets for');
+
+      const byPassenger = new Map<string, string>();
+      for (const t of dto.tickets) {
+        if (byPassenger.has(t.passengerId)) throw bad('DUPLICATE_PASSENGER', 'Each passenger can have only one ticket number');
+        byPassenger.set(t.passengerId, t.ticketNumber);
+      }
+      if (new Set(byPassenger.values()).size !== byPassenger.size) {
+        throw bad('DUPLICATE_TICKET_NUMBER', 'Two passengers cannot share a ticket number');
+      }
+      const known = new Set(passengers.map((p) => p.id));
+      const unknown = [...byPassenger.keys()].filter((pid) => !known.has(pid));
+      if (unknown.length) throw bad('UNKNOWN_PASSENGER', 'A ticket number was given for a passenger not on this sale', { passengerIds: unknown });
+      const missing = passengers.filter((p) => !byPassenger.has(p.id));
+      if (missing.length) {
+        throw bad('TICKET_NUMBER_REQUIRED', `Every passenger needs a ticket number: missing for ${missing.map((p) => p.fullName).join(', ')}`, {
+          passengerIds: missing.map((p) => p.id),
+        });
+      }
+
+      const issuedAt = dto.issuedAt ? new Date(dto.issuedAt) : new Date();
+      if (issuedAt.getTime() > Date.now() + 5 * 60_000) throw bad('ISSUE_DATE_IN_FUTURE', 'The issue date cannot be in the future');
+
+      const payments = await tx.payment.findMany({
+        where: { saleId: id, status: { in: [PaymentStatus.CONFIRMED, PaymentStatus.REFUNDED] } },
+        select: { isRefund: true },
+      });
+      validateTicketTransition(
+        before.ticketStatus,
+        TicketStatus.TICKET_ISSUED,
+        payments.some((p) => !p.isRefund),
+        payments.some((p) => p.isRefund),
+        actor.role,
+      );
+
+      for (const [passengerId, ticketNumber] of byPassenger) {
+        await tx.passenger.update({ where: { id: passengerId }, data: { ticketNumber } });
+      }
+      await tx.sale.update({
+        where: { id },
+        data: { ticketStatus: TicketStatus.TICKET_ISSUED, issuedAt, version: { increment: 1 } },
+      });
+
+      await this.audit(
+        tx,
+        actor,
+        'sales',
+        'STATUS_CHANGE',
+        id,
+        { ticketStatus: before.ticketStatus },
+        { ticketStatus: TicketStatus.TICKET_ISSUED, pnr: before.pnr, issuedAt: issuedAt.toISOString(), tickets: dto.tickets.length },
       );
     });
 

@@ -1,7 +1,7 @@
 import { Controller, Get, Post, Patch, Param, Body, Query, UseGuards, ParseUUIDPipe } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { SalesService, SalesActor } from './sales.service';
-import { CreateSaleDto, UpdateSaleDto, ChangeSaleStatusDto, SaleListQueryDto } from './dto/sale.dto';
+import { CreateSaleDto, UpdateSaleDto, ChangeSaleStatusDto, IssueTicketsDto, SaleListQueryDto } from './dto/sale.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
@@ -73,6 +73,19 @@ export class SalesController {
     @AuditCtx() audit: AuditContext,
   ) {
     return this.salesService.changeStatus(id, dto, actorOf(user, audit));
+  }
+
+  @Post(':id/issue-tickets')
+  @SkipAutoAudit()
+  @RequirePermission('SALES', 'UPDATE')
+  @ApiOperation({ summary: 'Issue tickets on a Paid sale: a ticket number per passenger and the issue date (SAL-07)' })
+  issueTickets(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: IssueTicketsDto,
+    @CurrentUser() user: any,
+    @AuditCtx() audit: AuditContext,
+  ) {
+    return this.salesService.issueTickets(id, dto, actorOf(user, audit));
   }
 
   @Get(':id/history')

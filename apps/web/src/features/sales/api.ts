@@ -229,6 +229,11 @@ export const useCreateSale = () => useSaleMutation((body: CreateSalePayload) => 
 export const useUpdateSale = (id: string) => useSaleMutation((body: UpdateSalePayload) => apiFetch<SaleDetail>(`/sales/${id}`, { method: 'PATCH', body }));
 export const useSaleStatus = (id: string) =>
   useSaleMutation((body: { status: TicketStatus; version: number; reason?: string }) => apiFetch(`/sales/${id}/status`, { method: 'PATCH', body }));
+/** SAL-07: a Paid sale becomes Ticket issued with a 13-digit ticket number for every passenger. */
+export const useIssueTickets = (id: string) =>
+  useSaleMutation((body: { version: number; tickets: { passengerId: string; ticketNumber: string }[]; issuedAt?: string }) =>
+    apiFetch<SaleDetail>(`/sales/${id}/issue-tickets`, { method: 'POST', body }),
+  );
 export const useAddPassenger = (saleId: string) =>
   useSaleMutation((body: PassengerInput) => apiFetch<Passenger>(`/sales/${saleId}/passengers`, { method: 'POST', body }));
 export const useUpdatePassenger = () =>

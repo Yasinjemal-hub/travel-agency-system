@@ -19,6 +19,8 @@ import {
   CUSTOMER_SORT_PATTERN,
   CustomerSortField,
   HistoryQueryDto,
+  AssignCustomerAgentDto,
+  CUSTOMER_AGENT_ROLES,
 } from './dto/customer.dto';
 import { hasPermission } from '../../common/constants/permissions.matrix';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
@@ -29,6 +31,12 @@ import { PassportCryptoService, maskPassport } from '../../common/crypto/passpor
 const TELEGRAM_SUMMARY = {
   select: { chatId: true, username: true, status: true, linkedAt: true },
 } as const;
+
+/** The account agent as the API returns it. */
+const AGENT_SUMMARY = { select: { id: true, name: true, email: true, role: true } } as const;
+
+/** Admins and managers assign anyone; agents only claim / release themselves. */
+const isManagerialRole = (role: UserRole) => role === UserRole.ADMIN || role === UserRole.MANAGER;
 
 /** Deep OFFSET pagination gets slow and can overflow int4; cap it. */
 const MAX_OFFSET = 1_000_000;
@@ -275,7 +283,7 @@ export class CustomersService {
    * GIN indexes are used; an OR with a relation subquery would force a seq scan.
    * Rows are then hydrated through Prisma in id order.
    */
-  async findAll(query: PaginationQueryDto & CustomerFilterDto) {
+  async findAll(query: PaginationQueryDto & CustomerFilterDto, actor?: { id: string }) {
     const {
       page = 1,
       pageSize = 25,
@@ -288,6 +296,7 @@ export class CustomersService {
       customerType,
       createdFrom,
       createdTo,
+      assignedAgentId,
     } = query;
     const skip = (page - 1) * pageSize;
     if (skip > MAX_OFFSET) {
@@ -349,6 +358,10 @@ export class CustomersService {
       conds.push(customerType === 'VIP' ? vip : Prisma.sql`NOT ${vip}`);
     }
 
+    if (assignedAgentId === 'unassigned') conds.push(Prisma.sql`c.assigned_agent_id IS NULL`);
+    else if (assignedAgentId === 'me') conds.push(actor ? Prisma.sql`c.assigned_agent_id = ${actor.id}::uuid` : Prisma.sql`FALSE`);
+    else if (assignedAgentId) conds.push(Prisma.sql`c.assigned_agent_id = ${assignedAgentId}::uuid`);
+
     if (from) conds.push(Prisma.sql`c.created_at >= ${from}`);
     if (to) conds.push(toExclusive ? Prisma.sql`c.created_at < ${to}` : Prisma.sql`c.created_at <= ${to}`);
 
@@ -370,6 +383,7 @@ export class CustomersService {
           where: { id: { in: ids } },
           include: {
             telegramChats: TELEGRAM_SUMMARY,
+            assignedAgent: AGENT_SUMMARY,
             _count: { select: { inquiries: true, sales: true, supportCases: true } },
           },
         })
@@ -428,6 +442,7 @@ export class CustomersService {
           take: 10,
           orderBy: { createdAt: 'desc' },
         },
+        assignedAgent: AGENT_SUMMARY,
       },
     });
 
@@ -452,6 +467,74 @@ export class CustomersService {
       notifications: customer.notifications.map(serializeNotification),
       telegramStatus,
     };
+  }
+
+  /**
+   * Assigns, reassigns or releases the customer's account agent.
+   *  - ADMIN / MANAGER: any active sales agent, support agent or manager, or null to unassign.
+   *  - SALES_AGENT / SUPPORT_AGENT: claim an UNASSIGNED customer for themselves (assignedAgentId omitted or their own id),
+   *    or release a customer assigned to them (null). They can never take another agent's customer.
+   *  - Anyone else: refused (FINANCE_OFFICER cannot even reach this: CUSTOMERS:UPDATE).
+   * The claim is a conditional update, so two agents claiming at once cannot both win.
+   */
+  async assignAgent(id: string, dto: AssignCustomerAgentDto, actor: { id: string; role: UserRole }, audit?: AuditContext) {
+    const managerial = isManagerialRole(actor.role);
+    const isAgent = actor.role === UserRole.SALES_AGENT || actor.role === UserRole.SUPPORT_AGENT;
+    if (!managerial && !isAgent) {
+      throw new ForbiddenException({ code: 'ASSIGN_FORBIDDEN', message: 'Your role cannot assign customer agents' });
+    }
+    // undefined = "assign me"; null = unassign
+    const target = dto.assignedAgentId === undefined ? actor.id : dto.assignedAgentId;
+
+    return this.prisma.$transaction(async (tx) => {
+      const before = await tx.customer.findUnique({ where: { id }, select: { id: true, assignedAgentId: true } });
+      if (!before) throw new NotFoundException(`Customer with ID ${id} not found`);
+
+      if (!managerial) {
+        if (target !== null && target !== actor.id) {
+          throw new ForbiddenException({ code: 'ASSIGN_FORBIDDEN', message: 'Agents can only assign customers to themselves; ask a manager to assign someone else' });
+        }
+        if (target === actor.id && before.assignedAgentId && before.assignedAgentId !== actor.id) {
+          throw new ForbiddenException({ code: 'ALREADY_ASSIGNED', message: 'This customer already has an account agent; ask a manager to reassign' });
+        }
+        if (target === null && before.assignedAgentId !== actor.id) {
+          throw new ForbiddenException({ code: 'ASSIGN_FORBIDDEN', message: 'You can only release customers assigned to you' });
+        }
+      }
+
+      if (target) {
+        const agent = await tx.user.findUnique({ where: { id: target }, select: { isActive: true, role: true } });
+        if (!agent || !agent.isActive || !(CUSTOMER_AGENT_ROLES as readonly string[]).includes(agent.role)) {
+          throw new BadRequestException({ code: 'INVALID_AGENT', message: 'The account agent must be an active sales agent, support agent or manager' });
+        }
+      }
+
+      if (before.assignedAgentId === target) {
+        return tx.customer.findUnique({ where: { id }, select: { id: true, assignedAgent: AGENT_SUMMARY } });
+      }
+
+      // Agents: only while the row still holds what we checked (no lost race with another claim).
+      const { count } = await tx.customer.updateMany({
+        where: managerial ? { id } : { id, assignedAgentId: before.assignedAgentId },
+        data: { assignedAgentId: target },
+      });
+      if (count === 0) {
+        throw new ConflictException({ code: 'ALREADY_ASSIGNED', message: "Someone else changed this customer's agent just now; reload and try again" });
+      }
+
+      await tx.auditLog.create({
+        data: {
+          userId: audit?.userId ?? actor.id,
+          action: target === null ? 'UNASSIGN_AGENT' : before.assignedAgentId ? 'REASSIGN_AGENT' : 'ASSIGN_AGENT',
+          entityType: 'customers',
+          entityId: id,
+          before: JSON.stringify({ assignedAgentId: before.assignedAgentId }),
+          after: JSON.stringify({ assignedAgentId: target }),
+          ipAddress: audit?.ipAddress ?? null,
+        },
+      });
+      return tx.customer.findUnique({ where: { id }, select: { id: true, assignedAgent: AGENT_SUMMARY } });
+    });
   }
 
   /**

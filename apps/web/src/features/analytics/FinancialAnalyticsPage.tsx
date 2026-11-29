@@ -26,6 +26,7 @@ import { StatusBadge } from '@/components/app/StatusBadge';
 import { formatMoney, formatDateTime } from '@/lib/format';
 import { PAYMENT_STATUS, type PaymentStatus } from '@/lib/workflow';
 import { apiFetch } from '@/lib/api';
+import { toPaymentReport } from '../reports/adapters';
 import {
   fetchDashboardAnalytics,
   type CurrencyFinancialMetrics,
@@ -56,7 +57,7 @@ export default function FinancialAnalyticsPage() {
   const { user } = useAuth();
   const allowedRoles = ['ADMIN', 'MANAGER', 'FINANCE_OFFICER'];
 
-  const [activeCurrency, setActiveCurrency] = useState<string>('USD');
+  const [activeCurrency, setActiveCurrency] = useState<string>('ETB');
   const [startDate, setStartDate] = useState<string | undefined>(undefined);
   const [endDate, setEndDate] = useState<string | undefined>(undefined);
 
@@ -77,9 +78,9 @@ export default function FinancialAnalyticsPage() {
   const { data: recentPayments, isLoading: isPaymentsLoading } = useQuery<PaymentReportResponse>({
     queryKey: ['reports', 'payments', 'recent', { currency: activeCurrency }],
     queryFn: () =>
-      apiFetch<PaymentReportResponse>('/reports/payments', {
+      apiFetch<any>('/reports/payments', {
         query: { page: 1, pageSize: 8, currency: activeCurrency },
-      }),
+      }).then((r): PaymentReportResponse => toPaymentReport(r, 8)),
     enabled: !!user && allowedRoles.includes(user.role),
   });
 
@@ -89,7 +90,7 @@ export default function FinancialAnalyticsPage() {
   }
 
   const financials = dashboardData?.financials ?? {};
-  const availableCurrencies = Object.keys(financials).length > 0 ? Object.keys(financials) : ['USD', 'EUR', 'GBP', 'ETB'];
+  const availableCurrencies = Object.keys(financials).length > 0 ? Object.keys(financials) : ['ETB', 'USD', 'EUR', 'GBP'];
 
   // Current selected currency metrics
   const activeMetrics: CurrencyFinancialMetrics | null = useMemo(() => {

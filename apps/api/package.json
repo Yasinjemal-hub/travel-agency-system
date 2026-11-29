@@ -16,6 +16,7 @@
     "db:seed": "npx prisma db seed",
     "db:studio": "npx prisma studio",
     "db:generate": "npx prisma generate",
+    "db:seed:demo": "ts-node prisma/seed-demo.ts",
     "db:encrypt-passports": "ts-node prisma/encrypt-legacy-passports.ts",
     "db:encrypt-customer-passports": "ts-node prisma/encrypt-customer-passports.ts"
   },

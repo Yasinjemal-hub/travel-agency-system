@@ -21,6 +21,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { formatMoney } from '@/lib/format';
 import { apiFetch } from '@/lib/api';
+import { toAgentReport } from '../reports/adapters';
 import dayjs from 'dayjs';
 
 interface AgentReportItem {
@@ -47,7 +48,7 @@ export default function SalesPerformancePage() {
   const allowedRoles = ['ADMIN', 'MANAGER', 'SALES_AGENT'];
   const isAgent = user?.role === 'SALES_AGENT';
 
-  const [currency, setCurrency] = useState<string>('USD');
+  const [currency, setCurrency] = useState<string>('ETB');
   const [selectedAgentId, setSelectedAgentId] = useState<string>('all');
   const [startDate, setStartDate] = useState<string | undefined>(undefined);
   const [endDate, setEndDate] = useState<string | undefined>(undefined);
@@ -71,7 +72,7 @@ export default function SalesPerformancePage() {
       },
     ],
     queryFn: () =>
-      apiFetch<AgentReportResponse>('/reports/agents', {
+      apiFetch<any>('/reports/agents', {
         query: {
           currency,
           salesAgentId: isAgent ? user?.id : selectedAgentId === 'all' ? undefined : selectedAgentId,
@@ -80,7 +81,7 @@ export default function SalesPerformancePage() {
           page: 1,
           pageSize: 50,
         },
-      }),
+      }).then((r): AgentReportResponse => toAgentReport(r, 50)),
     enabled: !!user && allowedRoles.includes(user.role),
   });
 

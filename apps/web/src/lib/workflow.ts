@@ -76,7 +76,7 @@ export const TICKET_TRANSITIONS: Record<TicketStatus, TicketStatus[]> = {
 /** Why a reachable status still cannot be chosen by hand (the API requires evidence first). */
 export const TICKET_EVIDENCE_REQUIRED: Partial<Record<TicketStatus, string>> = {
   PAID: 'A sale becomes Paid automatically once confirmed payments cover the amount due.',
-  TICKET_ISSUED: 'Issuing needs a ticket number for every passenger and a PNR. Ticket numbers cannot be entered in the system yet.',
+  TICKET_ISSUED: 'Use “Issue tickets” to enter a ticket number for every passenger. The sale needs a PNR first.',
   REFUNDED: 'A sale becomes Refunded through refund payments recorded by finance.',
 };
 

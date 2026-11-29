@@ -55,68 +55,68 @@ export function exportPdfToStream(data: ReportExportData, stream: Writable): Pro
       const scaledWidths = colWidths.map((w) => Math.floor(w * scale));
 
       let currentY = doc.y;
+      const pageHeight = isLandscape ? 595.28 : 841.89;
+      const bottomLimit = pageHeight - 50; // keeps clear of the footer line
+      const PAD_X = 4;
+      const PAD_Y = 4;
 
-      const drawTableHeader = () => {
-        doc.rect(40, currentY, pageWidth, 20).fill('#1E3A8A');
-        let currentX = 40;
-        doc.fontSize(9).fillColor('#FFFFFF');
-
-        data.columns.forEach((col, idx) => {
-          doc.text(col.header, currentX + 4, currentY + 5, {
-            width: scaledWidths[idx] - 8,
-            align: 'left',
-            ellipsis: true,
-          });
-          currentX += scaledWidths[idx];
+      // Rows grow to fit their tallest wrapped cell (pdfkit's `ellipsis` only truncates with a fixed height,
+      // so a fixed row height let long values such as BANK_TRANSFER spill into the next row).
+      // Enum values (BANK_TRANSFER, TRAVEL_COMPLETED) read and wrap better with spaces; PDF only, CSV/Excel keep raw values.
+      const cellText = (v: unknown) => {
+        if (v === undefined || v === null) return '';
+        const t = String(sanitizeCellValue(v));
+        return /^[A-Z]+(_[A-Z]+)+$/.test(t) ? t.replace(/_/g, ' ') : t;
+      };
+      const rowHeight = (cells: string[], fontSize: number) => {
+        doc.fontSize(fontSize);
+        const tallest = Math.max(...cells.map((t, idx) => doc.heightOfString(t || ' ', { width: scaledWidths[idx] - PAD_X * 2 })));
+        return Math.ceil(tallest) + PAD_Y * 2;
+      };
+      const drawCells = (cells: string[], y: number, fontSize: number, color: string) => {
+        let x = 40;
+        doc.fontSize(fontSize).fillColor(color);
+        cells.forEach((t, idx) => {
+          doc.text(t, x + PAD_X, y + PAD_Y, { width: scaledWidths[idx] - PAD_X * 2, align: 'left', lineBreak: true });
+          x += scaledWidths[idx];
         });
+      };
 
-        currentY += 24;
+      const headers = data.columns.map((c) => c.header);
+      const drawTableHeader = () => {
+        const h = rowHeight(headers, 9);
+        doc.rect(40, currentY, pageWidth, h).fill('#1E3A8A');
+        drawCells(headers, currentY, 9, '#FFFFFF');
+        currentY += h + 2;
       };
 
       drawTableHeader();
 
       // Data Rows
-      doc.fontSize(8).fillColor('#1E293B');
-
       for (let r = 0; r < data.rows.length; r++) {
-        // Check page overflow
-        const pageHeight = isLandscape ? 595.28 : 841.89;
-        if (currentY + 22 > pageHeight - 50) {
+        const cells = data.columns.map((col) => cellText(data.rows[r][col.key]));
+        const h = rowHeight(cells, 8);
+
+        if (currentY + h > bottomLimit) {
           doc.addPage();
           currentY = 40;
           drawTableHeader();
         }
 
-        const row = data.rows[r];
         // Alternate zebra shading
-        if (r % 2 === 1) {
-          doc.rect(40, currentY - 2, pageWidth, 16).fill('#F8FAFC');
-        }
-
-        let currentX = 40;
-        doc.fillColor('#1E293B');
-
-        data.columns.forEach((col, idx) => {
-          const rawVal = row[col.key];
-          const textVal = rawVal !== undefined && rawVal !== null ? sanitizeCellValue(rawVal) : '';
-          doc.text(textVal, currentX + 4, currentY + 2, {
-            width: scaledWidths[idx] - 8,
-            align: 'left',
-            ellipsis: true,
-          });
-          currentX += scaledWidths[idx];
-        });
+        if (r % 2 === 1) doc.rect(40, currentY, pageWidth, h).fill('#F8FAFC');
+        drawCells(cells, currentY, 8, '#1E293B');
 
         // Thin row divider
-        doc.strokeColor('#E2E8F0').lineWidth(0.5).moveTo(40, currentY + 14).lineTo(40 + pageWidth, currentY + 14).stroke();
-        currentY += 18;
+        doc.strokeColor('#E2E8F0').lineWidth(0.5).moveTo(40, currentY + h).lineTo(40 + pageWidth, currentY + h).stroke();
+        currentY += h;
       }
 
       // Summary Totals
       if (data.summary && Object.keys(data.summary).length > 0) {
         currentY += 10;
-        const pageHeight = isLandscape ? 595.28 : 841.89;
-        if (currentY + 60 > pageHeight - 50) {
+        const summaryHeight = 16 + Object.keys(data.summary).length * 14;
+        if (currentY + summaryHeight > bottomLimit) {
           doc.addPage();
           currentY = 40;
         }
@@ -131,17 +131,19 @@ export function exportPdfToStream(data: ReportExportData, stream: Writable): Pro
         }
       }
 
-      // Footer page numbering across all pages
+      // Footer page numbering across all pages. The footer sits inside the bottom margin, where pdfkit would
+      // otherwise start a new (blank) page, so the margin is lifted while it is written.
       const range = doc.bufferedPageRange();
       for (let i = range.start; i < range.start + range.count; i++) {
         doc.switchToPage(i);
-        const pageHeight = isLandscape ? 595.28 : 841.89;
-        doc.fontSize(8).fillColor('#94A3B8').text(
-          `Page ${i + 1} of ${range.count}`,
-          40,
-          pageHeight - 30,
-          { align: 'center', width: pageWidth },
-        );
+        const bottomMargin = doc.page.margins.bottom;
+        doc.page.margins.bottom = 0;
+        doc.fontSize(8).fillColor('#94A3B8').text(`Page ${i + 1} of ${range.count}`, 40, pageHeight - 30, {
+          align: 'center',
+          width: pageWidth,
+          lineBreak: false,
+        });
+        doc.page.margins.bottom = bottomMargin;
       }
 
       doc.end();

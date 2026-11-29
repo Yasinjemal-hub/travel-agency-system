@@ -33,13 +33,46 @@ function parseEndDate(d?: string): Date | undefined {
   return isNaN(parsed.getTime()) ? undefined : parsed;
 }
 
-function parseSort(sortStr?: string, defaultSort: Record<string, 'asc' | 'desc'> = { createdAt: 'desc' }): Record<string, 'asc' | 'desc'> {
+type SortDir = 'asc' | 'desc';
+type SortMap = Record<string, (dir: SortDir) => any>;
+
+/**
+ * Turns "field:dir" into a Prisma orderBy. Only whitelisted fields are accepted (the report pages send their
+ * column ids, some of which live on a relation); anything else falls back to the default instead of reaching
+ * Prisma as an unknown field and failing the request.
+ */
+function parseSort(sortStr: string | undefined, defaultSort: Record<string, SortDir>, allowed: SortMap): any {
   if (!sortStr) return defaultSort;
   const [field, order] = sortStr.split(':');
-  if (!field) return defaultSort;
-  const dir = order?.toLowerCase() === 'asc' ? 'asc' : 'desc';
-  return { [field]: dir };
+  const build = field ? allowed[field] : undefined;
+  if (!build) return defaultSort;
+  return build(order?.toLowerCase() === 'asc' ? 'asc' : 'desc');
 }
+
+const by = (f: string) => (dir: SortDir) => ({ [f]: dir });
+const CUSTOMER_SORT: SortMap = {
+  name: by('fullName'), fullName: by('fullName'), phone: by('phone'), email: by('email'),
+  status: by('isActive'), isActive: by('isActive'), nationality: by('nationality'), createdAt: by('createdAt'),
+};
+const INQUIRY_SORT: SortMap = {
+  reference: by('reference'), destination: by('destination'), status: by('status'), createdAt: by('createdAt'),
+  travelDate: by('travelDate'), departureDate: by('travelDate'),
+  customerName: (dir) => ({ customer: { fullName: dir } }),
+  salesAgentName: (dir) => ({ agent: { name: dir } }),
+};
+const SALE_SORT: SortMap = {
+  reference: by('reference'), ticketStatus: by('ticketStatus'), amountDue: by('amountDue'), saleDate: by('saleDate'),
+  createdAt: by('createdAt'), currency: by('currency'),
+  customerName: (dir) => ({ customer: { fullName: dir } }),
+  salesAgentName: (dir) => ({ salesAgent: { name: dir } }),
+};
+const PAYMENT_SORT: SortMap = {
+  paymentReference: by('paymentReference'), method: by('method'), status: by('status'), amount: by('amount'),
+  paidAt: by('paidAt'), currency: by('currency'),
+  saleReference: (dir) => ({ sale: { reference: dir } }),
+  customerName: (dir) => ({ sale: { customer: { fullName: dir } } }),
+};
+const AGENT_SORT: SortMap = { agentName: by('name'), name: by('name'), email: by('email') };
 
 @Injectable()
 export class ReportsService {
@@ -93,7 +126,7 @@ export class ReportsService {
         where,
         skip,
         take: pageSize,
-        orderBy: parseSort(sort, { createdAt: 'desc' }),
+        orderBy: parseSort(sort, { createdAt: 'desc' }, CUSTOMER_SORT),
         select: {
           id: true,
           fullName: true,
@@ -133,18 +166,20 @@ export class ReportsService {
         where: saleWhere,
         _count: true,
         _sum: { amountDue: true },
+        _max: { saleDate: true },
       }),
     ]);
 
     const inqMap = new Map<string, number>();
     for (const inq of inquiriesCount) inqMap.set(inq.customerId, inq._count);
 
-    const salesMap = new Map<string, { count: number; spent: Prisma.Decimal; currency: string }>();
+    const salesMap = new Map<string, { count: number; spent: Prisma.Decimal; currency: string; last: Date | null }>();
     for (const s of salesAggregate) {
       salesMap.set(s.customerId, {
         count: s._count,
         spent: s._sum.amountDue || new Prisma.Decimal(0),
         currency: s.currency,
+        last: s._max?.saleDate ?? null,
       });
     }
 
@@ -158,6 +193,7 @@ export class ReportsService {
         totalSales: isSupportAgent ? 0 : s?.count || 0,
         totalSpent: isSupportAgent ? '0.00' : s ? toMoney(s.spent) : '0.00',
         currency: s?.currency || 'ETB',
+        lastBookingDate: isSupportAgent ? null : s?.last ?? null,
       };
     });
 
@@ -211,7 +247,7 @@ export class ReportsService {
         where,
         skip,
         take: pageSize,
-        orderBy: parseSort(sort, { createdAt: 'desc' }),
+        orderBy: parseSort(sort, { createdAt: 'desc' }, INQUIRY_SORT),
         select: {
           id: true,
           reference: true,
@@ -229,6 +265,9 @@ export class ReportsService {
           },
           agent: {
             select: { id: true, name: true, email: true },
+          },
+          sale: {
+            select: { id: true, reference: true },
           },
         },
       }),
@@ -297,7 +336,7 @@ export class ReportsService {
         where,
         skip,
         take: pageSize,
-        orderBy: parseSort(sort, { saleDate: 'desc' }),
+        orderBy: parseSort(sort, { saleDate: 'desc' }, SALE_SORT),
         select: {
           id: true,
           reference: true,
@@ -411,7 +450,7 @@ export class ReportsService {
         where,
         skip,
         take: pageSize,
-        orderBy: parseSort(sort, { paidAt: 'desc' }),
+        orderBy: parseSort(sort, { paidAt: 'desc' }, PAYMENT_SORT),
         select: {
           id: true,
           paymentReference: true,
@@ -425,7 +464,7 @@ export class ReportsService {
           isRefund: true,
           confirmedAt: true,
           sale: {
-            select: { id: true, reference: true },
+            select: { id: true, reference: true, customer: { select: { id: true, fullName: true } } },
           },
         },
       }),
@@ -640,7 +679,7 @@ export class ReportsService {
         where: userWhere,
         skip,
         take: pageSize,
-        orderBy: parseSort(sort, { name: 'asc' }),
+        orderBy: parseSort(sort, { name: 'asc' }, AGENT_SORT),
         select: { id: true, name: true, email: true },
       }),
       this.prisma.user.count({ where: userWhere }),

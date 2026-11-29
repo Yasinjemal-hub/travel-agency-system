@@ -13,6 +13,7 @@ import { PAYMENT_STATUS, type PaymentStatus } from '@/lib/workflow';
 import { formatMoney, formatDateTime } from '@/lib/format';
 import { fromSortParam } from '@/lib/listQuery';
 import { apiFetch } from '@/lib/api';
+import { toPaymentReport } from './adapters';
 
 interface PaymentReportItem {
   id: string;
@@ -66,7 +67,7 @@ export default function PaymentReportsPage() {
 
   const { data, isLoading, error, refetch } = useQuery<PaymentReportResponse>({
     queryKey: ['reports', 'payments', queryParams],
-    queryFn: () => apiFetch<PaymentReportResponse>('/reports/payments', { query: queryParams }),
+    queryFn: () => apiFetch<any>('/reports/payments', { query: queryParams }).then((r): PaymentReportResponse => toPaymentReport(r, pageSize)),
   });
 
   const columns: ColumnDef<PaymentReportItem>[] = [

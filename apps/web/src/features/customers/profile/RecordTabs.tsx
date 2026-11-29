@@ -1,6 +1,7 @@
 import { Table, Tag, Typography } from 'antd';
 import { formatCalendarDate, formatDate } from '../../../lib/format';
 import type { CustomerDetail } from '../types';
+import { paymentLines } from './paymentSummary';
 import ModuleEmpty from './ModuleEmpty';
 
 const LIMIT = 10;
@@ -141,6 +142,49 @@ export function SalesTab({ c }: { c: CustomerDetail }) {
           ),
         },
         { title: 'Booked On', render: (r) => date(r.createdAt) },
+      ]}
+    />
+  );
+}
+
+export function PaymentsTab({ c }: { c: CustomerDetail }) {
+  const rows = paymentLines(c);
+  return (
+    <RecordTable
+      rows={rows}
+      noun="payments"
+      empty={{
+        title: 'No payments recorded',
+        description: 'Payment receipts and refund logs for this customer will appear here.',
+      }}
+      columns={[
+        {
+          title: 'Sale Ref',
+          render: (r) => (
+            <span style={{ fontWeight: 600, color: '#2563eb' }}>{r.saleReference}</span>
+          ),
+        },
+        {
+          title: 'Method',
+          render: (r) => <span style={{ fontWeight: 500 }}>{label(r.method)}</span>,
+        },
+        {
+          title: 'Amount',
+          render: (r) => (
+            <span style={{ fontWeight: 700, color: '#0f172a' }}>
+              {r.amount} {r.currency}
+            </span>
+          ),
+        },
+        {
+          title: 'Status',
+          render: (r) => (
+            <Tag color={STATUS_COLORS[r.status] ?? 'default'} style={{ borderRadius: 12 }}>
+              {label(r.status)}
+            </Tag>
+          ),
+        },
+        { title: 'Date', render: (r) => date(r.paidAt) },
       ]}
     />
   );

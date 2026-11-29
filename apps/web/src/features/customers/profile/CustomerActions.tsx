@@ -9,6 +9,7 @@ import { errorText } from '@/lib/errors';
 import { canCustomers } from '@/lib/permissions';
 import { useDeleteCustomer, useSetCustomerActive } from '../api';
 import type { CustomerDetail } from '../types';
+import SendEmailDialog from './SendEmailDialog';
 
 /**
  * Header actions of the customer profile. Each action shows only when the role may perform it (the API enforces the
@@ -66,6 +67,7 @@ export default function CustomerActions({ c }: { c: CustomerDetail }) {
           <ArrowLeft className="size-4" /> Back
         </Link>
       </Button>
+      <SendEmailDialog c={c} />
       {canUpdate && (
         <Button asChild>
           <Link to={`/customers/${c.id}/edit`}>

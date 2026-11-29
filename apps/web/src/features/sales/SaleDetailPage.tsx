@@ -33,6 +33,7 @@ import {
   PASSENGER_TYPE_LABEL,
   PAYMENT_STATE_LABEL,
   useAddPassenger,
+  useIssueTickets,
   usePaymentStatus,
   useRecordPayment,
   useRefund,
@@ -260,6 +261,7 @@ function SaleActions({ sale, canUpdate }: { sale: SaleDetail; canUpdate: boolean
   const [editing, setEditing] = useState(false);
   const [reassigning, setReassigning] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [issuing, setIssuing] = useState(false);
   const choices = canUpdate ? saleStatusChoices(sale.ticketStatus) : [];
 
   const change = async (to: TicketStatus, reason?: string) => {
@@ -282,6 +284,11 @@ function SaleActions({ sale, canUpdate }: { sale: SaleDetail; canUpdate: boolean
       {canUpdate && (
         <Button variant="outline" onClick={() => setEditing(true)}>
           <Pencil className="size-4" /> Edit
+        </Button>
+      )}
+      {canUpdate && sale.ticketStatus === 'PAID' && (
+        <Button onClick={() => setIssuing(true)}>
+          <Receipt className="size-4" /> Issue tickets
         </Button>
       )}
       {choices.length > 0 && (
@@ -316,10 +323,98 @@ function SaleActions({ sale, canUpdate }: { sale: SaleDetail; canUpdate: boolean
       )}
       {editing && <EditSaleDialog sale={sale} onClose={() => setEditing(false)} />}
       {reassigning && <ReassignDialog sale={sale} onClose={() => setReassigning(false)} />}
+      {issuing && <IssueTicketsDialog sale={sale} onClose={() => setIssuing(false)} />}
       {cancelling && (
         <ReasonDialog title={`Cancel ${sale.reference}?`} description="The customer’s booking is cancelled. The reason is kept in the history." confirmText="Cancel sale" pending={status.isPending} onCancel={() => setCancelling(false)} onConfirm={(r) => change('CANCELLED', r)} />
       )}
     </>
+  );
+}
+
+/** SAL-07: enter the e-ticket number (13 digits) for every passenger; the sale then becomes Ticket issued. */
+function IssueTicketsDialog({ sale, onClose }: { sale: SaleDetail; onClose: () => void }) {
+  const issue = useIssueTickets(sale.id);
+  const [numbers, setNumbers] = useState<Record<string, string>>(() =>
+    Object.fromEntries(sale.passengers.map((p) => [p.id, p.ticketNumber ?? ''])),
+  );
+  const clean = (v: string) => v.replace(/[\s-]/g, '');
+  const invalid = sale.passengers.filter((p) => !/^[0-9]{13}$/.test(clean(numbers[p.id] ?? '')));
+  const noPnr = !sale.pnr;
+  const noPassengers = sale.passengers.length === 0;
+
+  const submit = async () => {
+    try {
+      await issue.mutateAsync({
+        version: sale.version,
+        tickets: sale.passengers.map((p) => ({ passengerId: p.id, ticketNumber: clean(numbers[p.id] ?? '') })),
+      });
+      toast.success(`Tickets issued for ${sale.reference}`);
+      onClose();
+    } catch (e) {
+      toast.error(staleAware(e, 'Could not issue the tickets.'));
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Issue tickets for {sale.reference}</DialogTitle>
+          <DialogDescription>
+            Enter the 13-digit e-ticket number for each passenger. The booking then shows as Ticket issued to the customer.
+          </DialogDescription>
+        </DialogHeader>
+
+        {noPnr && (
+          <p role="alert" className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden /> Add the booking PNR first (Edit → PNR), then issue the tickets.
+          </p>
+        )}
+        {noPassengers && (
+          <p role="alert" className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden /> This sale has no passengers. Add them on the Passengers tab first.
+          </p>
+        )}
+
+        {!noPnr && (
+          <p className="text-sm text-muted-foreground">
+            PNR <span className="font-mono font-semibold text-foreground">{sale.pnr}</span>
+          </p>
+        )}
+
+        <div className="space-y-3">
+          {sale.passengers.map((p) => {
+            const value = numbers[p.id] ?? '';
+            const bad = value !== '' && !/^[0-9]{13}$/.test(clean(value));
+            return (
+              <Field key={p.id} label={`${p.fullName} (${PASSENGER_TYPE_LABEL[p.passengerType]})`} hint="13 digits, e.g. 0711234567890" error={bad ? 'Must be 13 digits' : undefined}>
+                {(fid) => (
+                  <Input
+                    id={fid}
+                    inputMode="numeric"
+                    autoComplete="off"
+                    maxLength={17}
+                    aria-invalid={bad}
+                    className="font-mono"
+                    value={value}
+                    onChange={(e) => setNumbers((n) => ({ ...n, [p.id]: e.target.value }))}
+                  />
+                )}
+              </Field>
+            );
+          })}
+        </div>
+
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button disabled={noPnr || noPassengers || invalid.length > 0 || issue.isPending} onClick={submit}>
+            {issue.isPending && <Loader2 className="size-4 animate-spin" aria-hidden />} Issue tickets
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

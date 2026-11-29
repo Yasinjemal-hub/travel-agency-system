@@ -195,11 +195,11 @@ const RENDERERS: { [K in EmailTemplateKey]: Renderer<K> } = {
 
   sale_confirmation: (d) =>
     layout({
-      subject: `Booking confirmation ${t(d.reference, 30)}`,
+      subject: `Booking created ${t(d.reference, 30)}`,
       preheader: `Your booking ${t(d.reference, 30)} has been created.`,
-      heading: 'Your booking is confirmed',
-      bodyHtml: `<p style="margin:0 0 14px">${greet(d.name)}</p><p style="margin:0 0 14px">Your booking has been created. You can follow your trip details and payments in your customer portal.</p>`,
-      bodyText: [greetText(d.name), '', 'Your booking has been created. You can follow your trip details and payments in your customer portal.'],
+      heading: 'Your booking has been created',
+      bodyHtml: `<p style="margin:0 0 14px">${greet(d.name)}</p><p style="margin:0 0 14px">Your booking has been created. Your tickets are issued once the payment is received. You can follow your trip details and payments in your customer portal.</p>`,
+      bodyText: [greetText(d.name), '', 'Your booking has been created. Your tickets are issued once the payment is received. You can follow your trip details and payments in your customer portal.'],
       facts: [['Booking', v(d.reference, 30)], ['Total due', formatMoney(d.amount, d.currency)]],
       button: d.portalUrl ? { label: 'View my trips', url: d.portalUrl } : undefined,
       customer: true,

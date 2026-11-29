@@ -1,7 +1,8 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
-import { AlarmClock, Plus, RefreshCw } from 'lucide-react';
+import { AlarmClock, Loader2, Plus, RefreshCw, UserPlus } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { toast } from 'sonner';
 import { useAuth } from '@/auth/AuthProvider';
 import { DataTable } from '@/components/app/DataTable';
 import { FilterBar } from '@/components/app/FilterBar';
@@ -10,12 +11,15 @@ import { PageHeader } from '@/components/app/PageHeader';
 import { StatusBadge } from '@/components/app/StatusBadge';
 import { EmptyState } from '@/components/app/States';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { errorText } from '@/lib/errors';
 import { formatCalendarDate, formatDate, formatDateTime } from '@/lib/format';
 import { fromSortParam, readListQuery, writeListQuery } from '@/lib/listQuery';
-import { can } from '@/lib/permissions';
+import { SALES_ROLES, can } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
-import { INQUIRY_STATUS, type InquiryStatus } from '@/lib/workflow';
-import { travellers, useInquiries, type InquiryListItem, type InquiryListParams } from './api';
+import { INQUIRY_STATUS, isInquiryOpen, type InquiryStatus } from '@/lib/workflow';
+import { Field, StaffCombobox, useStaff } from '../shared/records';
+import { travellers, useAssignInquiry, useInquiries, type InquiryListItem, type InquiryListParams } from './api';
 
 const PAGE_SIZE = 20;
 const KEYS = ['q', 'status', 'assignedTo', 'followUpDue', 'overdue', 'sort', 'page', 'pageSize'] as const;
@@ -35,6 +39,44 @@ function FollowUp({ i }: { i: InquiryListItem }) {
   );
 }
 
+/** Admins and managers assign or reassign an open inquiry to an agent straight from the list. */
+function AssignDialog({ inq, onClose }: { inq: InquiryListItem; onClose: () => void }) {
+  const assign = useAssignInquiry(inq.id);
+  const [choice, setChoice] = useState<string | undefined>(inq.assignedTo ?? undefined);
+  const save = async () => {
+    if (!choice) return;
+    try {
+      await assign.mutateAsync(choice);
+      toast.success(`${inq.reference} assigned`);
+      onClose();
+    } catch (e) {
+      toast.error(errorText(e, 'Could not assign the inquiry.'));
+    }
+  };
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{inq.assignedTo ? 'Reassign' : 'Assign'} {inq.reference}</DialogTitle>
+          <DialogDescription>
+            {inq.customer.fullName} · {route(inq)}
+            {inq.agent ? ` · currently ${inq.agent.name}` : ' · currently unassigned'}
+          </DialogDescription>
+        </DialogHeader>
+        <Field label="Assign to">{(fid) => <StaffCombobox id={fid} roles={SALES_ROLES} value={choice} onChange={setChoice} allowClear={false} />}</Field>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button disabled={!choice || choice === inq.assignedTo || assign.isPending} onClick={save}>
+            {assign.isPending && <Loader2 className="size-4 animate-spin" aria-hidden />} Assign
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 const route = (i: InquiryListItem) => `${i.origin} → ${i.destination}${i.tripType === 'RETURN' ? ` → ${i.origin}` : ''}`;
 const dates = (i: InquiryListItem) => `${formatCalendarDate(i.travelDate)}${i.returnDate ? ` – ${formatCalendarDate(i.returnDate)}` : ''}`;
 
@@ -47,6 +89,9 @@ export default function InquiryListPage() {
   const isAgent = user?.role === 'SALES_AGENT';
   const pageSize = params.pageSize ?? PAGE_SIZE;
   const { data, isPending, isFetching, isError, error, refetch } = useInquiries({ ...params, pageSize });
+  // Admins and managers may assign anyone (they can list staff); agents only pick up work on the detail page.
+  const { allowed: canAssign, staff: agents } = useStaff(SALES_ROLES);
+  const [assigning, setAssigning] = useState<InquiryListItem | null>(null);
 
   const update = (patch: Partial<InquiryListParams>, resetPage = true) =>
     setSp(writeListQuery({ ...params, ...patch, ...(resetPage ? { page: undefined } : {}) }), { replace: true });
@@ -93,7 +138,26 @@ export default function InquiryListPage() {
       ),
     },
     { id: 'status', header: 'Status', cell: ({ row: { original: i } }) => <StatusBadge value={i.status} table={INQUIRY_STATUS} /> },
-    { id: 'agent', header: 'Agent', cell: ({ row: { original: i } }) => i.agent?.name ?? <span className="font-medium text-warning">Unassigned</span> },
+    {
+      id: 'agent',
+      header: 'Agent',
+      cell: ({ row: { original: i } }) => (
+        <div className="flex flex-wrap items-center gap-2">
+          {i.agent?.name ?? <span className="font-medium text-warning">Unassigned</span>}
+          {canAssign && isInquiryOpen(i.status) && (
+            <Button
+              variant={i.assignedTo ? 'ghost' : 'outline'}
+              size="sm"
+              className="h-7 px-2 text-xs"
+              aria-label={`${i.assignedTo ? 'Reassign' : 'Assign'} ${i.reference}`}
+              onClick={() => setAssigning(i)}
+            >
+              <UserPlus className="size-3.5" aria-hidden /> {i.assignedTo ? 'Change' : 'Assign'}
+            </Button>
+          )}
+        </div>
+      ),
+    },
     { id: 'nextFollowUpAt', header: 'Follow-up', enableSorting: true, cell: ({ row: { original: i } }) => <FollowUp i={i} /> },
     {
       id: 'options',
@@ -143,6 +207,7 @@ export default function InquiryListPage() {
           options={[
             { value: 'me', label: 'Assigned to me' },
             { value: 'unassigned', label: 'Unassigned' },
+            ...(canAssign ? agents.map((a) => ({ value: a.id, label: a.name })) : []),
           ]}
           onChange={(v) => update({ assignedTo: v })}
         />
@@ -205,9 +270,18 @@ export default function InquiryListPage() {
               {route(i)} · {dates(i)}
             </div>
             {(i.isFollowUpDue || i.isOverdue) && <FollowUp i={i} />}
+            <div className="flex items-center justify-between gap-2 text-sm">
+              {i.agent?.name ?? <span className="font-medium text-warning">Unassigned</span>}
+              {canAssign && isInquiryOpen(i.status) && (
+                <Button variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => setAssigning(i)}>
+                  <UserPlus className="size-3.5" aria-hidden /> {i.assignedTo ? 'Change' : 'Assign'}
+                </Button>
+              )}
+            </div>
           </div>
         )}
       />
+      {assigning && <AssignDialog key={assigning.id} inq={assigning} onClose={() => setAssigning(null)} />}
     </>
   );
 }

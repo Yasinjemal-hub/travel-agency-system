@@ -18,7 +18,8 @@ import { Input } from '@/components/ui/input';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { errorText } from '@/lib/errors';
 import { formatDate } from '@/lib/format';
-import { canCustomers } from '@/lib/permissions';
+import { CUSTOMER_AGENT_ROLES, canCustomers, isManagerial } from '@/lib/permissions';
+import { useStaff } from '../shared/records';
 import { cn } from '@/lib/utils';
 import { useCustomerStats, useCustomers, useDeleteCustomer } from './api';
 import { currentSort, DEFAULT_PAGE_SIZE, hasActiveFilters, PAGE_SIZES, parseListParams, toSearchParams } from './listParams';
@@ -136,6 +137,14 @@ export default function CustomerListPage() {
   const canDelete = canCustomers(user?.role, 'DELETE');
 
   const { data, isPending, isFetching, isError, error, refetch } = useCustomers(params);
+  // Admins and managers can filter by any agent (they can list staff); everyone else gets "mine" / "unassigned".
+  const { staff: agents } = useStaff(isManagerial(user?.role) ? CUSTOMER_AGENT_ROLES : []);
+  const agentOptions = [
+    { value: ANY, label: 'All agents' },
+    { value: 'me', label: 'Assigned to me' },
+    { value: 'unassigned', label: 'Unassigned' },
+    ...agents.map((a) => ({ value: a.id, label: a.name })),
+  ];
   const stats = useCustomerStats();
   const s = stats.data;
 
@@ -161,6 +170,16 @@ export default function CustomerListPage() {
     },
     { id: 'nationality', header: 'Country', enableSorting: false, cell: ({ row }) => row.original.nationality ?? <span className="text-muted-foreground">–</span> },
     { id: 'type', header: 'Type', enableSorting: false, cell: ({ row }) => <TypePill type={row.original.customerType} /> },
+    {
+      id: 'agent',
+      header: 'Agent',
+      enableSorting: false,
+      cell: ({ row }) => {
+        const a = row.original.assignedAgent;
+        if (!a) return <span className="text-sm text-muted-foreground">Unassigned</span>;
+        return <span className="text-sm font-medium">{a.id === user?.id ? 'You' : a.name}</span>;
+      },
+    },
     { id: 'bookings', header: 'Bookings', enableSorting: false, meta: { align: 'center' }, cell: ({ row }) => <span className="font-semibold tabular-nums">{row.original._count.sales}</span> },
     {
       id: 'telegram',
@@ -250,6 +269,7 @@ export default function CustomerListPage() {
       >
         <FilterSelect label="Status" value={params.isActive} options={STATUS} onChange={(v) => update({ isActive: v as CustomerListParams['isActive'] })} />
         <FilterSelect label="Customer type" value={params.customerType} options={TYPE} onChange={(v) => update({ customerType: v as CustomerListParams['customerType'] })} />
+        <FilterSelect label="Account agent" value={params.assignedAgentId} options={agentOptions} onChange={(v) => update({ assignedAgentId: v })} />
         <CountryFilter value={params.nationality} onChange={(v) => update({ nationality: v })} />
         <FilterSelect label="Telegram" value={params.hasTelegram} options={TELEGRAM} onChange={(v) => update({ hasTelegram: v as CustomerListParams['hasTelegram'] })} />
         <FilterSelect label="Upcoming travel" value={params.hasUpcomingTravel} options={TRAVEL} onChange={(v) => update({ hasUpcomingTravel: v as CustomerListParams['hasUpcomingTravel'] })} />

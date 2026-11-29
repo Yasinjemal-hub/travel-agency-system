@@ -76,5 +76,13 @@ export function canCustomers(role: Role | undefined | null, action: Action): boo
 /** Who may own inquiries and sales, and who may be assigned support cases (mirrors the API's checks). */
 export const SALES_ROLES: readonly Role[] = ['SALES_AGENT', 'MANAGER'];
 export const SUPPORT_ASSIGNEE_ROLES: readonly Role[] = ['SUPPORT_AGENT', 'MANAGER', 'ADMIN'];
+/** Who can be a customer's account agent (mirrors CUSTOMER_AGENT_ROLES in the API). */
+export const CUSTOMER_AGENT_ROLES: readonly Role[] = ['SALES_AGENT', 'SUPPORT_AGENT', 'MANAGER'];
+/** Sales and support agents claim / release their own customers; admins and managers assign anyone. */
+export const isCustomerAgentRole = (role: Role | undefined | null) => role === 'SALES_AGENT' || role === 'SUPPORT_AGENT';
+/** E-mailing a customer: admins and managers always; agents only their own customers (the API enforces the same rule). */
+export const canEmailCustomer = (role: Role | undefined | null, userId: string | undefined, assignedAgentId: string | null | undefined) =>
+  role === 'ADMIN' || role === 'MANAGER' || (isCustomerAgentRole(role) && !!userId && assignedAgentId === userId);
+
 /** Managers and administrators may reopen closed / cancelled records and work anyone's inquiry. */
 export const isManagerial = (role: Role | undefined | null) => role === 'ADMIN' || role === 'MANAGER';

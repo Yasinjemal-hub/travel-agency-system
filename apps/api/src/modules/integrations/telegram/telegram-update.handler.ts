@@ -7,12 +7,13 @@ import { TOKEN_RE } from '../../telegram-chats/telegram-chat-rules';
 import { IntegrationsConfig } from '../common/integrations.config';
 import { STAFF_PAYLOAD_PREFIX, StaffTelegramLinkService } from '../common/staff-telegram-link.service';
 import { TelegramProvider } from './telegram.provider';
+import { AGENCY_NAME } from './telegram-templates';
 import { TelegramRegistrationService } from '../../customer-portal/telegram-registration.service';
 import { ConversationsService } from '../../conversations/conversations.service';
 
 /** What the bot says. Plain text, no user-controlled content except the customer's own first name, never in markup. */
 export const REPLIES = {
-  greeting: 'Welcome to Sky Link Travel Agency. To receive updates about your trip here, please open the personal link your travel agent gave you.',
+  greeting: `Welcome to ${AGENCY_NAME}. To receive updates about your trip here, please open the personal link your travel agent gave you.`,
   customerLinked: 'Thank you! Your Telegram is now linked. We will send your trip updates here.',
   staffLinked: 'Done. This chat is now linked to your staff account. You can turn on Telegram notifications in your notification settings.',
   invalidLink: 'This link is invalid or has already been used. Please ask for a new one.',
@@ -29,7 +30,7 @@ export const REPLIES = {
 export const minutesLeft = (d: Date) => Math.max(1, Math.round((d.getTime() - Date.now()) / 60000));
 
 export const REGISTRATION_INVITE = (url: string, expiresAt: Date) =>
-  `Welcome to Sky Link Travel Agency!
+  `Welcome to ${AGENCY_NAME}!
 
 Complete your customer registration using your personal link:
 
@@ -40,7 +41,7 @@ Your Telegram account will automatically be connected to your customer profile.
 This link is personal, can be used once, and expires in ${minutesLeft(expiresAt)} minutes. Send /start again for a new link.`;
 
 export const ALREADY_REGISTERED = (url: string) =>
-  `Welcome back to Sky Link Travel Agency!
+  `Welcome back to ${AGENCY_NAME}!
 
 Your account is already registered and linked to this Telegram account.
 

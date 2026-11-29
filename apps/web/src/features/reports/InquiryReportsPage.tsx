@@ -13,6 +13,7 @@ import { INQUIRY_STATUS, type InquiryStatus } from '@/lib/workflow';
 import { formatDate } from '@/lib/format';
 import { fromSortParam } from '@/lib/listQuery';
 import { apiFetch } from '@/lib/api';
+import { toInquiryReport } from './adapters';
 
 interface InquiryReportItem {
   id: string;
@@ -60,7 +61,7 @@ export default function InquiryReportsPage() {
 
   const { data, isLoading, error, refetch } = useQuery<InquiryReportResponse>({
     queryKey: ['reports', 'inquiries', queryParams],
-    queryFn: () => apiFetch<InquiryReportResponse>('/reports/inquiries', { query: queryParams }),
+    queryFn: () => apiFetch<any>('/reports/inquiries', { query: queryParams }).then((r): InquiryReportResponse => toInquiryReport(r, pageSize)),
   });
 
   const columns: ColumnDef<InquiryReportItem>[] = [

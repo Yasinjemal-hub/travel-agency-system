@@ -9,7 +9,8 @@ import { scrubPersonalData, truncate } from '../../notifications/notification-ru
  */
 
 export const TEMPLATE_TIMEZONE = 'Africa/Addis_Ababa';
-export const AGENCY_NAME = 'Sky Link Travel Agency';
+/** The agency name customers see in Telegram, e-mail and portal messages. Matches the web app's BRAND (apps/web/src/lib/brand.ts); override with AGENCY_NAME in .env. */
+export const AGENCY_NAME = process.env.AGENCY_NAME?.trim() || 'Yasin Travel';
 
 export const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 

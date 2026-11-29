@@ -11,6 +11,7 @@ import { ExportDropdown } from './ExportDropdown';
 import { formatMoney, formatDate } from '@/lib/format';
 import { fromSortParam } from '@/lib/listQuery';
 import { apiFetch } from '@/lib/api';
+import { toCustomerReport } from './adapters';
 
 interface CustomerReportItem {
   id: string;
@@ -56,7 +57,7 @@ export default function CustomerReportsPage() {
 
   const { data, isLoading, error, refetch } = useQuery<CustomerReportResponse>({
     queryKey: ['reports', 'customers', queryParams],
-    queryFn: () => apiFetch<CustomerReportResponse>('/reports/customers', { query: queryParams }),
+    queryFn: () => apiFetch<any>('/reports/customers', { query: queryParams }).then((r): CustomerReportResponse => toCustomerReport(r, pageSize)),
   });
 
   const columns: ColumnDef<CustomerReportItem>[] = [

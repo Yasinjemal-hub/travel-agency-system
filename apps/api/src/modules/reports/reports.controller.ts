@@ -7,7 +7,14 @@ import { RequirePermission } from '../../common/decorators/require-permission.de
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { RateLimit } from '../../common/rate-limit/rate-limit.guard';
-import { ExportQueryDto } from './dto/export-query.dto';
+import {
+  AgentExportQueryDto,
+  CustomerExportQueryDto,
+  InquiryExportQueryDto,
+  PaymentExportQueryDto,
+  RevenueExportQueryDto,
+  SalesExportQueryDto,
+} from './dto/export-query.dto';
 import {
   AgentReportQueryDto,
   CustomerReportQueryDto,
@@ -52,12 +59,11 @@ export class ReportsController {
     'text/csv',
   )
   exportCustomers(
-    @Query() query: CustomerReportQueryDto,
-    @Query() exportQuery: ExportQueryDto,
+    @Query() query: CustomerExportQueryDto,
     @CurrentUser() actor: { id: string; role: UserRole; name?: string },
     @Res() res: Response,
   ) {
-    return this.exportService.exportCustomers(query, exportQuery.format, actor, res);
+    return this.exportService.exportCustomers(query, query.format, actor, res);
   }
 
   // ───────────────────────── 2. Inquiries ─────────────────────────
@@ -83,12 +89,11 @@ export class ReportsController {
     'text/csv',
   )
   exportInquiries(
-    @Query() query: InquiryReportQueryDto,
-    @Query() exportQuery: ExportQueryDto,
+    @Query() query: InquiryExportQueryDto,
     @CurrentUser() actor: { id: string; role: UserRole; name?: string },
     @Res() res: Response,
   ) {
-    return this.exportService.exportInquiries(query, exportQuery.format, actor, res);
+    return this.exportService.exportInquiries(query, query.format, actor, res);
   }
 
   // ───────────────────────── 3. Sales ─────────────────────────
@@ -114,12 +119,11 @@ export class ReportsController {
     'text/csv',
   )
   exportSales(
-    @Query() query: SalesReportQueryDto,
-    @Query() exportQuery: ExportQueryDto,
+    @Query() query: SalesExportQueryDto,
     @CurrentUser() actor: { id: string; role: UserRole; name?: string },
     @Res() res: Response,
   ) {
-    return this.exportService.exportSales(query, exportQuery.format, actor, res);
+    return this.exportService.exportSales(query, query.format, actor, res);
   }
 
   // ───────────────────────── 4. Payments ─────────────────────────
@@ -145,12 +149,11 @@ export class ReportsController {
     'text/csv',
   )
   exportPayments(
-    @Query() query: PaymentReportQueryDto,
-    @Query() exportQuery: ExportQueryDto,
+    @Query() query: PaymentExportQueryDto,
     @CurrentUser() actor: { id: string; role: UserRole; name?: string },
     @Res() res: Response,
   ) {
-    return this.exportService.exportPayments(query, exportQuery.format, actor, res);
+    return this.exportService.exportPayments(query, query.format, actor, res);
   }
 
   // ───────────────────────── 5. Revenue ─────────────────────────
@@ -176,12 +179,11 @@ export class ReportsController {
     'text/csv',
   )
   exportRevenue(
-    @Query() query: RevenueReportQueryDto,
-    @Query() exportQuery: ExportQueryDto,
+    @Query() query: RevenueExportQueryDto,
     @CurrentUser() actor: { id: string; role: UserRole; name?: string },
     @Res() res: Response,
   ) {
-    return this.exportService.exportRevenue(query, exportQuery.format, actor, res);
+    return this.exportService.exportRevenue(query, query.format, actor, res);
   }
 
   // ───────────────────────── 6. Agent Performance ─────────────────────────
@@ -207,11 +209,10 @@ export class ReportsController {
     'text/csv',
   )
   exportAgents(
-    @Query() query: AgentReportQueryDto,
-    @Query() exportQuery: ExportQueryDto,
+    @Query() query: AgentExportQueryDto,
     @CurrentUser() actor: { id: string; role: UserRole; name?: string },
     @Res() res: Response,
   ) {
-    return this.exportService.exportAgents(query, exportQuery.format, actor, res);
+    return this.exportService.exportAgents(query, query.format, actor, res);
   }
 }

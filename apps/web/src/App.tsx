@@ -69,7 +69,7 @@ export default function App() {
           </RequireAuth>
         }
       >
-        <Route path="/" element={<Navigate to="/customers" replace />} />
+        <Route path="/" element={<Navigate to="/analytics" replace />} />
         <Route path="/analytics" element={<AnalyticsOverviewPage />} />
         <Route path="/analytics/overview" element={<Navigate to="/analytics" replace />} />
         <Route path="/analytics/financial" element={<FinancialAnalyticsPage />} />

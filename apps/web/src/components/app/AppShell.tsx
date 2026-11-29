@@ -1,235 +1,172 @@
-import { useEffect, useState } from 'react';
-import { ChevronDown, KeyRound, LogOut, Menu, UserRound } from 'lucide-react';
-import { Globe, PanelLeft } from 'akar-icons';
+import { useState, useEffect } from 'react';
+import {
+  ChevronDown,
+  KeyRound,
+  LogOut,
+  Menu,
+  UserRound,
+  Search,
+} from 'lucide-react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/auth/AuthProvider';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Input } from '@/components/ui/input';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { YasinLogo } from '@/components/brand/YasinLogo';
 import { cn } from '@/lib/utils';
-import { visibleNav } from './nav';
-import { BRAND } from '@/lib/brand';
 import { NotificationsBell } from './NotificationsBell';
-import { PageBanner } from './PageBanner';
-import bannerImage from '@/assets/images/banner-staff.webp';
+import { visibleNav } from './nav';
 
-const COLLAPSED_KEY = 'sidebar-collapsed';
-const initials = (name = '') => (name.trim().split(/\s+/).map((p) => p[0]).slice(0, 2).join('') || '?').toUpperCase();
-const ROLE_LABEL: Record<string, string> = {
-  ADMIN: 'Administrator',
-  MANAGER: 'Manager',
-  SALES_AGENT: 'Sales agent',
-  SUPPORT_AGENT: 'Support agent',
-  FINANCE_OFFICER: 'Finance officer',
-};
+const initials = (name = '') =>
+  (name.trim().split(/\s+/).map((p) => p[0]).slice(0, 2).join('') || 'A').toUpperCase();
 
-function Brand({ collapsed }: { collapsed?: boolean }) {
-  return (
-    <Link to="/customers" className="flex items-center gap-3 rounded-lg px-2 py-1.5 focus-visible:outline-2" aria-label={`${BRAND}, home`}>
-      <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-sky to-primary text-white">
-        <Globe className="size-5" aria-hidden />
-      </span>
-      {!collapsed && (
-        <span className="min-w-0 leading-tight">
-          <span className="block truncate text-lg font-bold text-white">{BRAND}</span>
-          <span className="block truncate text-sm text-sidebar-foreground">Agency Management</span>
-        </span>
-      )}
-    </Link>
-  );
-}
-
-function NavGroups({ collapsed, onNavigate }: { collapsed?: boolean; onNavigate?: () => void }) {
-  const { user } = useAuth();
-  const { pathname } = useLocation();
-  return (
-    <nav aria-label="Main" className="flex flex-col gap-5">
-      {visibleNav(user?.role).map((g) => (
-        <div key={g.label}>
-          {!collapsed && <p className="mb-2 px-3 text-[11px] font-bold tracking-wider text-sidebar-muted uppercase">{g.label}</p>}
-          <ul className="flex flex-col gap-1">
-            {g.items.map(({ to, label, icon: Icon }) => {
-              const active =
-                pathname === to ||
-                (to === '/analytics'
-                  ? pathname === '/analytics/overview'
-                  : to !== '/' && pathname.startsWith(to + '/'));
-              const link = (
-                <NavLink
-                  to={to}
-                  onClick={onNavigate}
-                  aria-current={active ? 'page' : undefined}
-                  className={cn(
-                    'relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm leading-5 font-medium text-sidebar-foreground transition-colors hover:bg-white/10 hover:text-white',
-                    active && 'bg-sidebar-accent font-semibold text-white shadow-sm hover:bg-sidebar-accent before:absolute before:inset-y-1.5 before:left-0 before:w-[3px] before:rounded-full before:bg-sidebar-primary',
-                    collapsed && 'justify-center px-0',
-                  )}
-                >
-                  <Icon className="size-5 shrink-0" aria-hidden />
-                  {collapsed ? <span className="sr-only">{label}</span> : label}
-                </NavLink>
-              );
-              return (
-                <li key={to}>
-                  {collapsed ? (
-                    <Tooltip>
-                      <TooltipTrigger asChild>{link}</TooltipTrigger>
-                      <TooltipContent side="right">{label}</TooltipContent>
-                    </Tooltip>
-                  ) : (
-                    link
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      ))}
-    </nav>
-  );
-}
-
-/** The signed-in person and their account actions, at the bottom of the sidebar (icons with tooltips when collapsed). */
-function SidebarAccount({ collapsed }: { collapsed?: boolean }) {
-  const { user, logout } = useAuth();
-  const navigate = useNavigate();
-  const { pathname } = useLocation();
-  const role = ROLE_LABEL[user?.role ?? ''] ?? user?.role;
-  const actions = [
-    { label: 'My profile', icon: UserRound, run: () => navigate('/profile'), active: pathname === '/profile' },
-    { label: 'Change password', icon: KeyRound, run: () => navigate('/change-password'), active: pathname === '/change-password' },
-    { label: 'Sign out', icon: LogOut, run: () => logout(), danger: true },
-  ];
-  const withTip = (label: string, el: React.ReactElement) =>
-    collapsed ? (
-      <Tooltip>
-        <TooltipTrigger asChild>{el}</TooltipTrigger>
-        <TooltipContent side="right">{label}</TooltipContent>
-      </Tooltip>
-    ) : (
-      el
-    );
-  return (
-    <div aria-label="Account" role="group" className="space-y-1">
-      {withTip(
-        `${user?.name ?? ''} · ${role ?? ''}`,
-        <div className={cn('flex items-center gap-3 rounded-lg px-2 py-2', collapsed && 'justify-center px-0')} tabIndex={collapsed ? 0 : undefined}>
-          <Avatar className="size-10 shrink-0">
-            <AvatarFallback className="bg-sidebar-accent text-sm font-semibold text-white">{initials(user?.name)}</AvatarFallback>
-          </Avatar>
-          {!collapsed && (
-            <span className="min-w-0 leading-tight">
-              <span className="block truncate text-base font-semibold text-white">{user?.name}</span>
-              <span className="block truncate text-sm text-sidebar-muted">{role}</span>
-            </span>
-          )}
-        </div>,
-      )}
-      {actions.map(({ label, icon: Icon, run, active, danger }) => (
-        <div key={label}>
-          {withTip(
-            label,
-            <button
-              type="button"
-              onClick={run}
-              aria-current={active ? 'page' : undefined}
-              aria-label={collapsed ? label : undefined}
-              className={cn(
-                'flex w-full items-center gap-3 rounded-lg px-3 py-2 text-[17px] font-semibold text-sidebar-foreground transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-sidebar-ring',
-                active && 'bg-sidebar-accent text-white hover:bg-sidebar-accent',
-                danger && 'text-red-200 hover:bg-red-500/20 hover:text-white',
-                collapsed && 'justify-center px-0',
-              )}
-            >
-              <Icon className="size-5 shrink-0" aria-hidden />
-              {!collapsed && label}
-            </button>,
-          )}
-        </div>
-      ))}
-    </div>
-  );
-}
-
-/**
- * The staff application frame: navy sidebar (collapsible to icons from 1024 px, a drawer below), top bar with
- * notifications and the account menu, and the page. While a temporary password must be replaced, no navigation is
- * offered (the user can only change the password or sign out).
- */
 export default function AppShell() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const locked = !!user?.mustChangePassword;
   const [drawer, setDrawer] = useState(false);
-  const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSED_KEY) === '1');
-  useEffect(() => localStorage.setItem(COLLAPSED_KEY, collapsed ? '1' : '0'), [collapsed]);
+  const [searchQuery, setSearchQuery] = useState('');
+
   useEffect(() => setDrawer(false), [pathname]);
 
+  // Menu sections come from the role permission matrix (nav.ts): an admin sees every section,
+  // other roles only what they may open.
+  const navGroups = visibleNav(user?.role);
+
+  const navContent = (onNavigate?: () => void) => (
+    <div className="flex h-full flex-col py-6 px-4 bg-[#0A2540]">
+      {/* Brand */}
+      <div className="flex items-center px-2 pb-6 border-b border-white/10">
+        <Link to="/analytics" className="flex items-center" onClick={onNavigate}>
+          <YasinLogo variant="light" size="md" subtitle="none" />
+        </Link>
+      </div>
+
+      {/* Navigation, grouped by section */}
+      <nav aria-label="Main" className="mt-4 flex-1 space-y-3.5 overflow-y-auto pr-1">
+        {navGroups.map((group) => (
+          <div key={group.label}>
+            <p className="mb-1 px-3.5 text-[11px] font-semibold text-slate-500">{group.label}</p>
+            <ul className="space-y-0.5">
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const isActive =
+                  pathname === item.to ||
+                  (item.to === '/analytics' && (pathname === '/' || pathname === '/analytics/overview')) ||
+                  (item.to !== '/analytics' && pathname.startsWith(item.to + '/'));
+
+                return (
+                  <li key={item.to}>
+                    <NavLink
+                      to={item.to}
+                      onClick={onNavigate}
+                      aria-current={isActive ? 'page' : undefined}
+                      className={cn(
+                        'group flex items-center gap-3 rounded-xl px-3.5 py-[7px] text-sm font-semibold transition-colors',
+                        isActive
+                          ? 'bg-[#0284C7] text-white shadow-md'
+                          : 'text-slate-300 hover:bg-white/10 hover:text-white',
+                      )}
+                    >
+                      <Icon
+                        className={cn(
+                          'size-[18px] shrink-0 transition-colors',
+                          isActive ? 'text-white' : 'text-slate-400 group-hover:text-white',
+                        )}
+                        aria-hidden
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </NavLink>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ))}
+      </nav>
+
+      {/* Logout Link at bottom of sidebar */}
+      <div className="mt-4 pt-4 border-t border-white/10">
+        <button
+          type="button"
+          onClick={() => logout()}
+          className="group flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-slate-400 hover:bg-white/10 hover:text-white transition-colors"
+        >
+          <LogOut className="size-4.5" />
+          <span>Logout</span>
+        </button>
+      </div>
+    </div>
+  );
+
   return (
-    <div className="flex min-h-screen bg-background font-sans text-base text-foreground">
-      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-card focus:px-3 focus:py-2 focus:shadow-popover">
+    <div className="flex min-h-screen bg-[#F1F5F9] font-sans text-base text-slate-900">
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-white focus:px-3 focus:py-2 focus:shadow-md"
+      >
         Skip to content
       </a>
 
-      {!locked && (
-        <aside
-          className={cn(
-            'sticky top-0 hidden h-screen shrink-0 flex-col border-r border-sidebar-border bg-sidebar transition-[width] duration-200 lg:flex',
-            collapsed ? 'w-[80px]' : 'w-[19rem]',
-          )}
-        >
-          <div className={cn('flex h-16 items-center', collapsed ? 'justify-center px-2' : 'px-3')}>
-            <Brand collapsed={collapsed} />
-          </div>
-          <div className={cn('flex-1 overflow-y-auto py-4', collapsed ? 'px-2' : 'px-3')}>
-            <NavGroups collapsed={collapsed} />
-          </div>
-          <div className={cn('space-y-2 border-t border-sidebar-border p-3', collapsed && 'px-2')}>
-            <SidebarAccount collapsed={collapsed} />
-            <div className="border-t border-sidebar-border pt-2" />
+      {/* Desktop Fixed Sidebar (250px) */}
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[250px] flex-col bg-[#0A2540] shadow-xl lg:flex">
+        {navContent()}
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex min-w-0 flex-1 flex-col lg:pl-[250px]">
+        {/* Sticky Header */}
+        <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200 bg-white px-4 shadow-xs sm:px-8">
+          {/* Left: Mobile Toggle & Search Bar */}
+          <div className="flex items-center gap-3 flex-1 max-w-md">
             <Button
               variant="ghost"
-              size={collapsed ? 'icon' : 'sm'}
-              className="w-full justify-start text-base font-semibold text-sidebar-foreground hover:bg-white/10 hover:text-white"
-              onClick={() => setCollapsed((c) => !c)}
-              aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              size="icon"
+              className="lg:hidden text-slate-700 hover:bg-slate-100"
+              aria-label="Open menu"
+              onClick={() => setDrawer(true)}
             >
-              {collapsed ? <PanelLeft className="size-5 rotate-180" aria-hidden /> : <><PanelLeft className="size-5" aria-hidden /> Collapse</>}
-            </Button>
-          </div>
-        </aside>
-      )}
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-header-border bg-header px-4 text-header-foreground shadow-sm md:px-6">
-          {!locked && (
-            <Button variant="ghost" size="icon" className="lg:hidden" aria-label="Open menu" onClick={() => setDrawer(true)}>
               <Menu className="size-5" />
             </Button>
-          )}
-          {locked && (
-            <div className="rounded-lg bg-sidebar">
-              <Brand />
+
+            <div className="relative w-full max-w-xs sm:max-w-sm">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-slate-400" />
+              <Input
+                type="text"
+                placeholder="Search..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="h-9 w-full rounded-lg border-slate-200 bg-slate-50 pl-9 text-xs sm:text-sm text-slate-800 placeholder:text-slate-400 focus-visible:bg-white focus-visible:ring-[#0284C7]"
+              />
             </div>
-          )}
-          <div className="ml-auto flex items-center gap-1.5">
-            {!locked && <NotificationsBell />}
-            {locked && (
+          </div>
+
+          {/* Right: Notifications & User Profile */}
+          <div className="flex items-center gap-3">
+            <NotificationsBell />
+
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" className="h-11 gap-2.5 px-2" aria-label="Account menu">
-                  <Avatar className="size-8">
-                    <AvatarFallback className="bg-primary text-xs font-semibold text-primary-foreground">{initials(user?.name)}</AvatarFallback>
+                <div className="flex cursor-pointer items-center gap-2.5 rounded-full border border-slate-200 bg-white py-1 pl-1 pr-2.5 shadow-xs transition hover:bg-slate-50">
+                  <Avatar className="size-7">
+                    <AvatarFallback className="bg-[#0284C7] text-xs font-bold text-white">
+                      {initials(user?.name)}
+                    </AvatarFallback>
                   </Avatar>
-                  <span className="hidden text-left leading-tight sm:block">
-                    <span className="block max-w-40 truncate text-sm font-semibold">{user?.name}</span>
-                    <span className="block text-xs text-muted-foreground">{ROLE_LABEL[user?.role ?? ''] ?? user?.role}</span>
+                  <span className="hidden sm:inline font-semibold text-xs text-slate-800">
+                    {user?.name || 'Admin'}
                   </span>
-                  <ChevronDown className="size-4 text-muted-foreground" aria-hidden />
-                </Button>
+                  <ChevronDown className="size-3.5 text-slate-400" />
+                </div>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-56">
                 <DropdownMenuLabel className="font-normal">
@@ -237,11 +174,9 @@ export default function AppShell() {
                   <span className="block truncate text-xs text-muted-foreground">{user?.email}</span>
                 </DropdownMenuLabel>
                 <DropdownMenuSeparator />
-                {!locked && (
-                  <DropdownMenuItem onSelect={() => navigate('/profile')}>
-                    <UserRound className="size-4" /> My profile
-                  </DropdownMenuItem>
-                )}
+                <DropdownMenuItem onSelect={() => navigate('/profile')}>
+                  <UserRound className="size-4" /> My profile
+                </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => navigate('/change-password')}>
                   <KeyRound className="size-4" /> Change password
                 </DropdownMenuItem>
@@ -251,30 +186,20 @@ export default function AppShell() {
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-            )}
           </div>
         </header>
 
+        {/* Mobile Drawer */}
         <Sheet open={drawer} onOpenChange={setDrawer}>
-          <SheetContent side="left" className="w-[19rem] border-sidebar-border bg-sidebar p-0 text-sidebar-foreground [&>button]:text-white">
+          <SheetContent side="left" className="w-[260px] p-0 bg-[#0A2540] text-white border-r border-white/10">
             <SheetTitle className="sr-only">Menu</SheetTitle>
             <SheetDescription className="sr-only">Main navigation</SheetDescription>
-            <div className="flex h-16 items-center px-3">
-              <Brand />
-            </div>
-            <div className="flex h-[calc(100%-4rem)] flex-col">
-              <div className="flex-1 overflow-y-auto px-3 py-4">
-                <NavGroups onNavigate={() => setDrawer(false)} />
-              </div>
-              <div className="border-t border-sidebar-border p-3">
-                <SidebarAccount />
-              </div>
-            </div>
+            {navContent(() => setDrawer(false))}
           </SheetContent>
         </Sheet>
 
-        <main id="main" tabIndex={-1} className="relative isolate min-w-0 flex-1 p-4 outline-none md:p-6 lg:p-8">
-          <PageBanner image={bannerImage} />
+        {/* Main Canvas */}
+        <main id="main" tabIndex={-1} className="relative min-w-0 flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto outline-none">
           <Outlet />
         </main>
       </div>
