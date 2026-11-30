@@ -48,3 +48,24 @@ describe('visibleNav', () => {
     expect(nav.find((g) => g.label === 'System')).toBeUndefined();
   });
 });
+
+const allLinks = (role: Parameters<typeof visibleNav>[0]) => visibleNav(role).flatMap((g) => g.items.map((i) => i.to));
+
+describe('People and Admin menu groups', () => {
+  it('Staff (/staff) shows for ADMIN and MANAGER only, under People', () => {
+    for (const role of ['ADMIN', 'MANAGER'] as const) {
+      const people = visibleNav(role).find((g) => g.label === 'People');
+      expect([role, people?.items.map((i) => i.to)]).toEqual([role, ['/staff']]);
+    }
+    for (const role of ['SALES_AGENT', 'SUPPORT_AGENT', 'FINANCE_OFFICER'] as const) {
+      expect([role, allLinks(role).includes('/staff')]).toEqual([role, false]);
+    }
+  });
+
+  it('every role sees Destinations (/destinations) under Admin', () => {
+    for (const role of ['ADMIN', 'MANAGER', 'SALES_AGENT', 'SUPPORT_AGENT', 'FINANCE_OFFICER'] as const) {
+      const admin = visibleNav(role).find((g) => g.label === 'Admin');
+      expect([role, admin?.items.map((i) => i.to)]).toEqual([role, ['/destinations']]);
+    }
+  });
+});

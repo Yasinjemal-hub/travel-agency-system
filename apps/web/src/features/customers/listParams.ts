@@ -50,7 +50,7 @@ export function hasActiveFilters(p: CustomerListParams): boolean {
   return !!(p.q || p.hasTelegram || p.hasUpcomingTravel || p.isActive || p.nationality || p.customerType || p.createdFrom || p.createdTo || p.assignedAgentId);
 }
 
-/** `sort` param → antd column sort state; unsorted means the server default (newest first). */
+/** `sort` param → table sort state; unsorted means the server default (newest first). */
 export function currentSort(sort: string | undefined): { field: SortField; order: 'asc' | 'desc' } {
   if (!sort) return DEFAULT_SORT;
   const [field, dir] = sort.split(':');

@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api';
 import type { InquiryStatus, TicketStatus } from '../../lib/workflow';
-import type { HistoryEntry } from '../shared/common';
+import type { HistoryEntry } from '../shared/records';
 
 export type TripType = 'ONE_WAY' | 'RETURN' | 'MULTI_CITY';
 export type TravelClass = 'ECONOMY' | 'PREMIUM_ECONOMY' | 'BUSINESS' | 'FIRST';

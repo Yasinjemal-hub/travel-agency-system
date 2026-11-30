@@ -5,7 +5,7 @@
  */
 export type Role = 'ADMIN' | 'MANAGER' | 'SALES_AGENT' | 'SUPPORT_AGENT' | 'FINANCE_OFFICER';
 export type Action = 'CREATE' | 'READ' | 'UPDATE' | 'DELETE' | 'EXECUTE';
-export type Area = 'CUSTOMERS' | 'INQUIRIES' | 'SALES' | 'PAYMENTS' | 'SUPPORT' | 'CONVERSATIONS' | 'TELEGRAM_SEND' | 'USERS_AUDIT';
+export type Area = 'CUSTOMERS' | 'INQUIRIES' | 'SALES' | 'PAYMENTS' | 'SUPPORT' | 'CONVERSATIONS' | 'TELEGRAM_SEND' | 'USERS_AUDIT' | 'AIRPORTS';
 
 export const PERMISSIONS: Record<Role, Record<Area, readonly Action[]>> = {
   ADMIN: {
@@ -17,6 +17,7 @@ export const PERMISSIONS: Record<Role, Record<Area, readonly Action[]>> = {
     CONVERSATIONS: ['CREATE', 'READ', 'UPDATE', 'DELETE'],
     TELEGRAM_SEND: ['EXECUTE'],
     USERS_AUDIT: ['CREATE', 'READ', 'UPDATE', 'DELETE'],
+    AIRPORTS: ['CREATE', 'READ', 'UPDATE'],
   },
   MANAGER: {
     CUSTOMERS: ['CREATE', 'READ', 'UPDATE'],
@@ -27,6 +28,7 @@ export const PERMISSIONS: Record<Role, Record<Area, readonly Action[]>> = {
     CONVERSATIONS: ['CREATE', 'READ', 'UPDATE'],
     TELEGRAM_SEND: ['EXECUTE'],
     USERS_AUDIT: ['READ'],
+    AIRPORTS: ['READ'],
   },
   SALES_AGENT: {
     CUSTOMERS: ['CREATE', 'READ', 'UPDATE'],
@@ -37,6 +39,7 @@ export const PERMISSIONS: Record<Role, Record<Area, readonly Action[]>> = {
     CONVERSATIONS: ['CREATE', 'READ', 'UPDATE'],
     TELEGRAM_SEND: ['EXECUTE'],
     USERS_AUDIT: [],
+    AIRPORTS: ['READ'],
   },
   SUPPORT_AGENT: {
     CUSTOMERS: ['CREATE', 'READ', 'UPDATE'],
@@ -47,6 +50,7 @@ export const PERMISSIONS: Record<Role, Record<Area, readonly Action[]>> = {
     CONVERSATIONS: ['CREATE', 'READ', 'UPDATE'],
     TELEGRAM_SEND: ['EXECUTE'],
     USERS_AUDIT: [],
+    AIRPORTS: ['READ'],
   },
   FINANCE_OFFICER: {
     CUSTOMERS: ['READ'],
@@ -57,6 +61,7 @@ export const PERMISSIONS: Record<Role, Record<Area, readonly Action[]>> = {
     CONVERSATIONS: ['READ'],
     TELEGRAM_SEND: [],
     USERS_AUDIT: [],
+    AIRPORTS: ['READ'],
   },
 };
 

@@ -1,6 +1,8 @@
 import type { ComponentType } from 'react';
 import {
   Award,
+  MapPin,
+  UserCog,
   CreditCard,
   DollarSign,
   LayoutDashboard,
@@ -57,6 +59,10 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
+    label: 'People',
+    items: [{ to: '/staff', label: 'Staff', icon: UserCog, area: 'USERS_AUDIT' }],
+  },
+  {
     label: 'Reports',
     items: [
       { to: '/reports/customers', label: 'Customer Reports', icon: Users, area: 'CUSTOMERS' },
@@ -92,6 +98,10 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { to: '/system/audit-logs', label: 'Audit Logs', icon: ShieldCheck, area: 'USERS_AUDIT' },
     ],
+  },
+  {
+    label: 'Admin',
+    items: [{ to: '/destinations', label: 'Destinations', icon: MapPin, area: 'AIRPORTS' }],
   },
 ];
 

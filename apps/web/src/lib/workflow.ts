@@ -8,7 +8,7 @@ import { isManagerial } from './permissions';
 
 export interface StatusMeta {
   label: string;
-  color: string; // antd Tag colour
+  color: string; // badge tone name, see components/app/StatusBadge.tsx
 }
 
 // ───────────────────────── Inquiries ─────────────────────────

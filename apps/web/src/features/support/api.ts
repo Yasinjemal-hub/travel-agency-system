@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api';
 import type { CasePriority, CaseStatus } from '../../lib/workflow';
-import type { HistoryEntry } from '../shared/common';
+import type { HistoryEntry } from '../shared/records';
 
 export interface CaseListItem {
   id: string;

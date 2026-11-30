@@ -1,12 +1,10 @@
 /*
  * Design system entry (Tailwind CSS v4 + shadcn/ui).
- * Layer order keeps unmigrated antd pages unchanged: everything here is layered, antd and styles.css are not, and
- * unlayered CSS always wins over layered CSS.
+ * Every rule here is layered (theme, base, components, utilities), so utilities always win over the reset.
  */
 @layer theme, base, components, utilities;
 @import 'tailwindcss/theme.css' layer(theme);
-/* Reset in the lowest-priority layer: antd's styles and styles.css are unlayered, so they still win wherever they
-   set a property; the reset only fills the gaps (shadcn components rely on it). */
+/* Tailwind preflight (the CSS reset) in the lowest-priority layer. */
 @import 'tailwindcss/preflight.css' layer(base);
 @import 'tailwindcss/utilities.css' layer(utilities);
 @import 'tw-animate-css';
@@ -18,6 +16,26 @@
   ::after {
     border-color: var(--color-border);
     outline-color: color-mix(in oklab, var(--color-ring) 50%, transparent);
+  }
+
+  /* Page defaults (moved from the old styles.css when antd was removed). */
+  html,
+  body,
+  #root {
+    width: 100%;
+    min-height: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans);
+    background: var(--color-background);
+    color: var(--color-foreground);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Keyboard focus is always visible. */
+  :focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 2px;
   }
 }
 
@@ -41,7 +59,6 @@
   --accent-foreground: #1b2b41;
   --cta: #f97316; /* the one call to action per page */
   --cta-foreground: #ffffff;
-  /* not "--muted": the old styles.css uses that name for grey text (removed in Task 11) */
   --surface-muted: #eef2f7;
   --muted-foreground: #5b6b80;
 

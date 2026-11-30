@@ -566,6 +566,105 @@ async function main() {
   await page.getByRole('alertdialog').getByRole('button', { name: 'Delete permanently' }).click();
   ok('admin deletes a customer without sales after confirming', await page.waitForURL((u) => u.pathname === '/customers', { timeout: 30000 }).then(() => true, () => false));
 
+  // ── Staff management (admin): create with a temporary password, forced change, deactivate, reset; manager read-only
+  {
+    await login('admin');
+    await go(WEB + '/staff');
+    ok('staff list loads for the administrator', await page.locator('main').getByText(users.agent.email).filter({ visible: true }).first().waitFor({ timeout: 30000 }).then(() => true, () => false));
+    await shot('25-staff-list');
+    await page.getByRole('button', { name: 'Add staff member' }).click();
+    const newEmail = `${TAG}-new@test.local`;
+    await item('Full name').locator('input').fill(`${TAG} New Hire`);
+    await item('Email').locator('input').fill(newEmail);
+    await selectOpt(item('Role'), 'Support agent');
+    await item('Temporary password').locator('input').fill('Start#2026x');
+    await shot('26-staff-new');
+    await page.getByRole('button', { name: 'Create staff member' }).click();
+    ok('admin creates a staff member', await page.waitForURL(/\/staff\/[0-9a-f-]{36}$/, { timeout: 30000 }).then(() => true, () => false));
+    ok('new staff detail shows "must change password"', await page.locator('main').getByText('Must change password').filter({ visible: true }).first().waitFor({ timeout: 30000 }).then(() => true, () => false));
+    await shot('27-staff-detail');
+    const staffUrl = page.url();
+
+    users.newhire = { email: newEmail };
+    await ctx.clearCookies();
+    await page.goto(WEB + '/login');
+    await page.evaluate(() => localStorage.clear());
+    await page.goto(WEB + '/login');
+    await page.getByLabel(/email/i).fill(newEmail);
+    await page.getByLabel(/^password$/i).fill('Start#2026x');
+    await page.getByRole('button', { name: /sign in/i }).click();
+    ok('the new user must change the temporary password on first login', await page.waitForURL(/\/change-password/, { timeout: 30000 }).then(() => true, () => false));
+
+    await login('admin');
+    await go(staffUrl.replace(WEB, ''));
+    await page.getByRole('button', { name: 'Reset password' }).click();
+    await modalItem('Temporary password').locator('input').fill('Reset#2026y');
+    await page.locator('[role="dialog"]').getByRole('button', { name: 'Reset password' }).click();
+    ok('admin resets a password', await toastHas('Password reset'));
+    await page.getByRole('button', { name: 'Deactivate' }).click();
+    await page.locator('[role="alertdialog"], [role="dialog"]').last().getByRole('button', { name: 'Deactivate' }).click();
+    ok('admin deactivates the account', await page.locator('main').getByText('Inactive').filter({ visible: true }).first().waitFor({ timeout: 30000 }).then(() => true, () => false));
+    await ctx.clearCookies();
+    await page.goto(WEB + '/login');
+    await page.getByLabel(/email/i).fill(newEmail);
+    await page.getByLabel(/^password$/i).fill('Reset#2026y');
+    await page.getByRole('button', { name: /sign in/i }).click();
+    ok("a deactivated user's login is refused", await page.getByRole('alert').filter({ hasText: /invalid/i }).first().waitFor({ timeout: 15000 }).then(() => true, () => false));
+
+    await login('mgr');
+    await go(WEB + '/staff');
+    ok('manager sees the staff list', await page.locator('main').getByText(users.agent.email).filter({ visible: true }).first().waitFor({ timeout: 30000 }).then(() => true, () => false));
+    ok('manager cannot add staff', (await page.getByRole('button', { name: 'Add staff member' }).count()) === 0);
+    await page.locator('main').getByRole('link', { name: `${TAG} agent` }).filter({ visible: true }).first().click();
+    await settle();
+    ok('manager sees staff details read-only', (await page.getByRole('button', { name: /^(Edit|Reset password|Deactivate)$/ }).count()) === 0 && (await page.locator('main').getByText(users.agent.email).filter({ visible: true }).first().isVisible()));
+
+    await login('agent');
+    ok('sales agent has no Staff menu item', (await page.getByRole('link', { name: 'Staff', exact: true }).count()) === 0);
+    await go(WEB + '/staff');
+    ok('sales agent opening /staff is told it is not allowed', await page.getByText(/not allowed|do not have access|restricted/i).filter({ visible: true }).first().waitFor({ timeout: 15000 }).then(() => true, () => false));
+  }
+
+  // ── Destinations (admin): add with a lower-case IATA code, duplicate code error under the field, deactivate / reactivate
+  {
+    let iata = '';
+    for (let i = 0; i < 40 && !iata; i++) {
+      const c = 'Q' + String.fromCharCode(65 + Math.floor(Math.random() * 26)) + String.fromCharCode(65 + Math.floor(Math.random() * 26));
+      const r = await api('GET', `/airports/search?iata=${c}&includeInactive=true`, adminToken);
+      if (r.status === 200 && Array.isArray(r.body) ? r.body.length === 0 : (r.body?.data ?? []).length === 0) iata = c;
+    }
+    await login('admin');
+    await go(WEB + '/destinations');
+    await settle();
+    await shot('28-destinations');
+    const addDestination = async () => {
+      await page.getByRole('button', { name: 'Add destination' }).click();
+      await modalItem('Airport name').locator('input').fill(`${TAG} Test Airport`);
+      await modalItem('IATA code').locator('input').fill(iata.toLowerCase());
+      await modalItem('City').locator('input').fill('Testville');
+      await modalItem('Country').locator('input').fill('Ethiopia');
+      await page.locator('[role="dialog"]').getByRole('button', { name: 'Save destination' }).click();
+    };
+    await addDestination();
+    ok('admin adds a destination', await toastHas('Destination added'));
+    await page.getByLabel('Search destinations').fill(TAG);
+    const row = page.locator('main').getByText(`${TAG} Test Airport`).filter({ visible: true }).first();
+    ok('the lower-case IATA code was saved in capitals', await row.waitFor({ timeout: 30000 }).then(() => true, () => false) && (await page.locator('main').getByText(iata, { exact: true }).filter({ visible: true }).first().isVisible()));
+    await addDestination();
+    ok('a duplicate IATA code shows the API error under the field', await modalItem('IATA code').getByText(/already exists/i).waitFor({ timeout: 15000 }).then(() => true, () => false));
+    await shot('29-destination-duplicate');
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: `Deactivate ${TAG} Test Airport` }).click();
+    await page.locator('[role="alertdialog"], [role="dialog"]').last().getByRole('button', { name: 'Deactivate' }).click();
+    ok('admin deactivates the destination', await toastHas('Destination deactivated'));
+    await page.getByRole('button', { name: `Activate ${TAG} Test Airport` }).click();
+    ok('admin reactivates the destination', await toastHas('Destination activated'));
+
+    await login('agent');
+    await go(WEB + '/destinations');
+    ok('a sales agent sees destinations read-only', (await page.locator('main').getByText('ADD', { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 30000 }).then(() => true, () => false)) && (await page.getByRole('button', { name: 'Add destination' }).count()) === 0);
+  }
+
   // ── Customer portal (own browser context) + staff inbox receiving it live
   {
     const cust = await (await browser.newContext({ viewport: { width: WIDTH, height: WIDTH < 800 ? 812 : 900 } })).newPage();

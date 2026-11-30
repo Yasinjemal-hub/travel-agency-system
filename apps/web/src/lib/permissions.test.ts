@@ -34,3 +34,20 @@ describe('customer permissions', () => {
     expect(canCustomers(undefined, 'READ')).toBe(false);
   });
 });
+
+describe('destinations (AIRPORTS) permissions', () => {
+  it('every role has an AIRPORTS entry that matches the backend matrix', () => {
+    for (const role of Object.keys(PERMISSION_MATRIX) as Role[]) {
+      const ui = (PERMISSIONS[role] as Record<string, readonly string[]>).AIRPORTS;
+      expect([role, ui && [...ui].sort()]).toEqual([role, [...(PERMISSION_MATRIX[role].AIRPORTS ?? [])].sort()]);
+    }
+  });
+
+  it('only ADMIN may add or edit destinations; everyone reads them', () => {
+    expect(can('ADMIN', 'AIRPORTS' as Area, 'CREATE')).toBe(true);
+    expect(can('ADMIN', 'AIRPORTS' as Area, 'UPDATE')).toBe(true);
+    for (const role of ['MANAGER', 'SALES_AGENT', 'SUPPORT_AGENT', 'FINANCE_OFFICER'] as const) {
+      expect([role, can(role, 'AIRPORTS' as Area, 'READ'), can(role, 'AIRPORTS' as Area, 'UPDATE')]).toEqual([role, true, false]);
+    }
+  });
+});
