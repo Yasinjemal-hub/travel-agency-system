@@ -141,6 +141,35 @@ export function PortalShell() {
           <p className="text-sm font-bold leading-tight text-white">Explore Further</p>
         </div>
       </Link>
+
+      {/* Signed-in customer + sign out */}
+      <div className="mt-4 flex items-center gap-3 border-t border-white/10 px-1 pt-4">
+        <Link
+          to="/portal/profile"
+          onClick={onItemClick}
+          className="flex min-w-0 flex-1 items-center gap-3 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/60"
+        >
+          <span className="grid size-9 shrink-0 place-items-center rounded-full bg-gradient-to-br from-[#38BDF8] to-[#1769AA] text-sm font-bold text-white">
+            {firstLetter(customer?.fullName)}
+          </span>
+          <span className="min-w-0">
+            <span className="block truncate text-sm font-semibold text-white">{customer?.fullName}</span>
+            <span className="block text-xs text-slate-400">Customer</span>
+          </span>
+        </Link>
+        <button
+          type="button"
+          onClick={() => {
+            onItemClick?.();
+            void handleLogout();
+          }}
+          className="grid size-9 shrink-0 place-items-center rounded-lg text-slate-400 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/60"
+          aria-label="Sign out"
+          title="Sign out"
+        >
+          <LogOut className="size-[18px]" />
+        </button>
+      </div>
     </div>
   );
 
@@ -165,17 +194,26 @@ export function PortalShell() {
               <Menu className="size-5" />
             </Button>
 
-            <div className="relative w-full max-w-sm">
+            {/* Searches the customer's bookings (reference, PNR, city, airline, flight); Enter opens the filtered list. */}
+            <form
+              role="search"
+              className="relative w-full max-w-sm"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const q = searchQuery.trim();
+                navigate(q ? `/portal/bookings?q=${encodeURIComponent(q)}` : '/portal/bookings');
+              }}
+            >
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" aria-hidden />
               <Input
                 type="search"
-                placeholder="Search..."
-                aria-label="Search"
+                placeholder="Search bookings, cities, PNR…"
+                aria-label="Search bookings"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="h-10 w-full rounded-lg border-transparent bg-slate-50 pl-9 text-sm text-slate-800 placeholder:text-slate-400 focus-visible:border-slate-200 focus-visible:bg-white focus-visible:ring-[#1769AA]"
+                className="h-10 w-full rounded-lg border-slate-200/80 bg-slate-50 pl-9 text-sm text-slate-800 placeholder:text-slate-400 focus-visible:border-slate-200 focus-visible:bg-white focus-visible:ring-[#1769AA]"
               />
-            </div>
+            </form>
           </div>
 
           <div className="flex items-center gap-2 sm:gap-4">

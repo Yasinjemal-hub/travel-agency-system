@@ -6,6 +6,10 @@ import {
   Calendar,
   Check,
   ChevronRight,
+  Clock,
+  CreditCard,
+  FileQuestion,
+  LifeBuoy,
   MessageSquare,
   MessageSquareText,
   Plane,
@@ -16,7 +20,12 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { portalFetch } from './portalApi';
 import { PlanePhoto } from './PlanePhoto';
-import type { PortalDashboardData, PortalNotification } from './portalTypes';
+import type {
+  PortalDashboardData,
+  PortalNotification,
+  PortalPendingPayment,
+  PortalRecentActivity,
+} from './portalTypes';
 
 /* ---------- helpers ---------- */
 
@@ -77,7 +86,185 @@ function initials(name: string) {
     .join('');
 }
 
+/**
+ * What the "Pending Payments" card shows. Bookings can be in different currencies, so balances are summed per
+ * currency ("ETB 25,000 + $120"), never added together. No balance owed → "Paid up".
+ */
+function pendingLabel(pending: PortalPendingPayment[]) {
+  const byCurrency = new Map<string, number>();
+  for (const p of pending) {
+    const b = Number(p.balance);
+    if (Number.isFinite(b) && b > 0) byCurrency.set(p.currency, (byCurrency.get(p.currency) ?? 0) + b);
+  }
+  if (byCurrency.size === 0) return 'Paid up';
+  return [...byCurrency].map(([cur, total]) => money(total, cur)).join(' + ');
+}
+
+/** "2026-11-30T14:00:00Z" → "2h ago" / "3d ago" / "12 Oct 2026". */
+function timeAgo(iso: string) {
+  const t = new Date(iso).getTime();
+  if (!Number.isFinite(t)) return '';
+  const mins = Math.round((Date.now() - t) / 60000);
+  if (mins < 1) return 'Just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.round(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.round(hrs / 24);
+  if (days < 7) return `${days}d ago`;
+  return new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+const STAT_TONES = {
+  blue: 'bg-[#1769AA]',
+  teal: 'bg-[#14B8C4]',
+  sky: 'bg-[#38BDF8]',
+  orange: 'bg-[#F59E0B]',
+} as const;
+
+const ACTIVITY_STYLE: Record<PortalRecentActivity['type'], { icon: React.ComponentType<{ className?: string }>; className: string }> = {
+  BOOKING: { icon: Plane, className: 'bg-[#E7F1FC] text-[#1769AA]' },
+  PAYMENT: { icon: CreditCard, className: 'bg-emerald-50 text-emerald-600' },
+  SUPPORT: { icon: LifeBuoy, className: 'bg-amber-50 text-amber-600' },
+  INQUIRY: { icon: FileQuestion, className: 'bg-sky-50 text-sky-600' },
+};
+
 /* ---------- pieces ---------- */
+
+function Panel({ title, action, children, className }: { title: string; action?: React.ReactNode; children: React.ReactNode; className?: string }) {
+  return (
+    <section className={cn('flex flex-col rounded-2xl bg-white p-6 shadow-[0_2px_10px_rgba(16,42,67,0.06)] ring-1 ring-slate-200/60', className)}>
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-lg font-bold text-[#102A43]">{title}</h2>
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function ViewAll({ to, label = 'View All' }: { to: string; label?: string }) {
+  return (
+    <Link
+      to={to}
+      className="flex shrink-0 items-center gap-1 rounded text-sm font-semibold text-[#1769AA] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1769AA]/40"
+    >
+      {label}
+      <ChevronRight className="size-4" aria-hidden />
+    </Link>
+  );
+}
+
+/** Small status label for an activity row ("PENDING" → "Pending"), coloured by how settled it is. */
+function StatusPill({ status }: { status: string }) {
+  const s = status.toUpperCase();
+  const tone = ['PENDING', 'PAYMENT_PENDING', 'OPEN', 'IN_PROGRESS', 'RESERVED', 'PARTIAL'].includes(s)
+    ? 'bg-amber-50 text-amber-700 ring-amber-600/20'
+    : ['FAILED', 'REJECTED', 'CANCELLED', 'VOID', 'REFUNDED'].includes(s)
+      ? 'bg-rose-50 text-rose-700 ring-rose-600/20'
+      : 'bg-emerald-50 text-emerald-700 ring-emerald-600/20';
+  const label = s.charAt(0) + s.slice(1).toLowerCase().replace(/_/g, ' ');
+  return <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1', tone)}>{label}</span>;
+}
+
+function RecentActivity({ items }: { items: PortalRecentActivity[] }) {
+  if (items.length === 0) {
+    return (
+      <div className="mt-5 flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 px-6 py-8 text-center">
+        <Clock className="size-7 text-slate-300" aria-hidden />
+        <p className="mt-2 font-semibold text-[#102A43]">No activity yet</p>
+        <p className="mt-1 text-sm text-slate-500">Bookings, payments and support updates will appear here.</p>
+      </div>
+    );
+  }
+  return (
+    <ul className="mt-3 divide-y divide-slate-100">
+      {items.slice(0, 5).map((a) => {
+        const style = ACTIVITY_STYLE[a.type] ?? ACTIVITY_STYLE.BOOKING;
+        const Icon = style.icon;
+        return (
+          <li key={a.id}>
+            <Link
+              to={a.link}
+              className="-mx-2 flex items-start gap-3.5 rounded-lg px-2 py-3 transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1769AA]/40"
+            >
+              <span className={cn('grid size-9 shrink-0 place-items-center rounded-full', style.className)}>
+                <Icon className="size-4" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="truncate text-sm font-semibold text-[#102A43]">{a.title}</span>
+                  {a.status && <StatusPill status={a.status} />}
+                </span>
+                <span className="block truncate text-[13px] text-slate-500">{a.description}</span>
+              </span>
+              <time dateTime={a.timestamp} className="shrink-0 pt-0.5 text-xs text-slate-400">
+                {timeAgo(a.timestamp)}
+              </time>
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function PaymentsDue({ items }: { items: PortalPendingPayment[] }) {
+  const owing = items.filter((p) => Number(p.balance) > 0);
+  if (owing.length === 0) {
+    return (
+      <div className="mt-5 flex flex-1 flex-col items-center justify-center rounded-xl bg-emerald-50/60 px-6 py-8 text-center">
+        <span className="grid size-11 place-items-center rounded-full bg-emerald-500 text-white">
+          <Check className="size-5 stroke-[3]" aria-hidden />
+        </span>
+        <p className="mt-3 font-semibold text-[#102A43]">You're all paid up</p>
+        <p className="mt-1 text-sm text-slate-500">No balance is due on your bookings.</p>
+      </div>
+    );
+  }
+  return (
+    <ul className="mt-4 space-y-3">
+      {owing.slice(0, 3).map((p) => {
+        const paid = Number(p.totalPaid);
+        const due = Number(p.amountDue);
+        const pct = due > 0 ? Math.min(100, Math.max(0, Math.round((paid / due) * 100))) : 0;
+        return (
+          <li key={p.id}>
+            <Link
+              to={`/portal/bookings/${p.id}`}
+              className="block rounded-xl border border-slate-200/80 p-3.5 transition-colors hover:border-[#1769AA]/40 hover:bg-slate-50/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1769AA]/40"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-[#102A43]">{p.destination}</p>
+                  <p className="text-xs text-slate-500">
+                    {p.reference}
+                    {p.dueDate && (
+                      <>
+                        {' · '}
+                        {p.dueDate < new Date().toISOString().slice(0, 10) ? (
+                          <span className="font-semibold text-rose-600">Overdue since {longDate(p.dueDate)}</span>
+                        ) : (
+                          `Due ${longDate(p.dueDate)}`
+                        )}
+                      </>
+                    )}
+                  </p>
+                </div>
+                <p className="shrink-0 text-sm font-bold text-rose-600">{money(p.balance, p.currency)}</p>
+              </div>
+              <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-slate-100" aria-hidden>
+                <div className="h-full rounded-full bg-[#1769AA]" style={{ width: `${pct}%` }} />
+              </div>
+              <p className="mt-1.5 text-[11px] text-slate-500">
+                {money(p.totalPaid, p.currency)} of {money(p.amountDue, p.currency)} paid
+              </p>
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
 
 function StatCard({
   icon: Icon,
@@ -89,25 +276,20 @@ function StatCard({
   icon: React.ComponentType<{ className?: string }>;
   label: string;
   value: React.ReactNode;
-  tone: 'blue' | 'orange';
+  tone: keyof typeof STAT_TONES;
   to: string;
 }) {
   return (
     <Link
       to={to}
-      className="flex items-center gap-4 rounded-2xl bg-white px-5 py-5 shadow-[0_2px_10px_rgba(16,42,67,0.06)] ring-1 ring-slate-200/60 transition hover:shadow-[0_6px_20px_rgba(16,42,67,0.10)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1769AA]/40"
+      className="flex items-center gap-4 rounded-2xl bg-white px-5 py-5 shadow-[0_2px_10px_rgba(16,42,67,0.06)] ring-1 ring-slate-200/60 transition hover:-translate-y-0.5 hover:shadow-[0_8px_22px_rgba(16,42,67,0.10)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1769AA]/40"
     >
-      <span
-        className={cn(
-          'grid size-14 shrink-0 place-items-center rounded-full',
-          tone === 'blue' ? 'bg-[#E7F1FC] text-[#1769AA]' : 'bg-[#FFF1E3] text-[#F59E0B]',
-        )}
-      >
-        <Icon className="size-6" />
+      <span className={cn('grid size-12 shrink-0 place-items-center rounded-full text-white shadow-sm', STAT_TONES[tone])}>
+        <Icon className="size-[22px]" />
       </span>
       <span className="min-w-0">
         <span className="block truncate text-[13px] font-medium text-slate-500">{label}</span>
-        <span className="mt-0.5 block truncate text-2xl font-bold text-[#102A43]">{value}</span>
+        <span className="mt-0.5 block text-2xl font-bold leading-tight break-words text-[#102A43]">{value}</span>
       </span>
     </Link>
   );
@@ -230,8 +412,8 @@ export function PortalDashboardPage() {
             <Skeleton key={i} className="h-24 rounded-2xl bg-slate-200" />
           ))}
         </div>
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-          <Skeleton className="h-72 rounded-2xl bg-slate-200 lg:col-span-2" />
+        <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+          <Skeleton className="h-72 rounded-2xl bg-slate-200 xl:col-span-2" />
           <Skeleton className="h-72 rounded-2xl bg-slate-200" />
         </div>
       </div>
@@ -286,23 +468,23 @@ export function PortalDashboardPage() {
         <StatCard
           icon={Wallet}
           label="Pending Payments"
-          value={money(stats.pendingBalance)}
-          tone="blue"
+          value={pendingLabel(data.pendingPayments ?? [])}
+          tone="teal"
           to="/portal/payments"
         />
         <StatCard
           icon={MessageSquareText}
           label="My Inquiries"
           value={stats.inquiriesCount}
-          tone="blue"
+          tone="sky"
           to="/portal/inquiries"
         />
         <StatCard icon={Bell} label="Notifications" value={unreadNotifications} tone="orange" to="/portal/notifications" />
       </div>
 
       {/* Upcoming trip + travel agent */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <section className="flex flex-col rounded-2xl bg-white p-6 shadow-[0_2px_10px_rgba(16,42,67,0.06)] ring-1 ring-slate-200/60 lg:col-span-2">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+        <section className="flex flex-col rounded-2xl bg-white p-6 shadow-[0_2px_10px_rgba(16,42,67,0.06)] ring-1 ring-slate-200/60 xl:col-span-2">
           <div className="flex items-center justify-between">
             <h2 className="text-lg font-bold text-[#102A43]">Upcoming Trip</h2>
             <Link
@@ -383,6 +565,16 @@ export function PortalDashboardPage() {
             {assignedAgent ? 'Contact Agent' : 'Message us'}
           </Button>
         </section>
+      </div>
+
+      {/* Recent activity + payments due */}
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+        <Panel title="Recent Activity" className="xl:col-span-2">
+          <RecentActivity items={data.recentActivity ?? []} />
+        </Panel>
+        <Panel title="Payments Due" action={<ViewAll to="/portal/payments" />}>
+          <PaymentsDue items={data.pendingPayments ?? []} />
+        </Panel>
       </div>
     </div>
   );

@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowRight,
@@ -45,7 +45,12 @@ function PaymentStatusPill({ status }: { status: string }) {
 
 export function PortalBookingsPage() {
   const navigate = useNavigate();
-  const [search, setSearch] = useState('');
+  const [searchParams] = useSearchParams();
+  const [search, setSearch] = useState(() => searchParams.get('q') ?? '');
+  // The top-bar search navigates here with ?q=…; follow it when it changes while this page is open.
+  useEffect(() => {
+    setSearch(searchParams.get('q') ?? '');
+  }, [searchParams]);
   const [filter, setFilter] = useState<string>('ALL');
 
   const { data: bookings, isLoading, error, refetch } = useQuery({
