@@ -9,7 +9,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { YasinLogo } from '@/components/brand/YasinLogo';
-import { TravelHeroBackdrop } from './TravelHeroBackdrop';
+import { LoginBackdrop } from './LoginBackdrop';
 import { useAuth } from './AuthProvider';
 import { portalFetch, setPortalToken } from '@/portal/portalApi';
 import { ApiError } from '@/lib/api';
@@ -167,25 +167,13 @@ export default function LoginPage() {
   const submitting = form.formState.isSubmitting;
 
   return (
-    <div className="flex min-h-screen w-full bg-[#EEF4FB] font-sans">
-      {/* Left column: brand artwork (desktop only) */}
-      <TravelHeroBackdrop />
+    <div className="relative flex min-h-svh w-full overflow-hidden bg-[#0B2D57] font-sans">
+      {/* Full-screen destination slideshow */}
+      <LoginBackdrop />
 
-      {/* Right column: sign-in card on a soft blue panel */}
-      <div className="relative flex min-w-0 flex-1 items-center justify-center overflow-hidden bg-gradient-to-r from-white via-[#F4F8FD] to-[#E8F0FA] p-4 sm:p-6 xl:p-8">
-        {/* Faint dotted world-map texture in the top-right corner */}
-        <div
-          aria-hidden
-          className="pointer-events-none absolute right-0 top-0 h-64 w-96 opacity-60"
-          style={{
-            backgroundImage: 'radial-gradient(#9DB8D9 1px, transparent 1.2px)',
-            backgroundSize: '9px 9px',
-            maskImage: 'radial-gradient(ellipse at top right, black 10%, transparent 70%)',
-            WebkitMaskImage: 'radial-gradient(ellipse at top right, black 10%, transparent 70%)',
-          }}
-        />
-
-        <div className="relative w-full max-w-[440px] rounded-2xl border border-slate-200/80 bg-white px-7 py-8 shadow-[0_16px_48px_rgba(16,42,67,0.12)] sm:px-9">
+      {/* Sign-in card, centred over the photo */}
+      <div className="relative z-10 flex min-w-0 flex-1 items-center justify-center px-4 pb-16 pt-8 sm:px-6 md:pb-20">
+        <div className="relative w-full max-w-[440px] rounded-3xl bg-white/95 px-7 py-8 shadow-[0_32px_80px_-16px_rgba(4,24,48,0.55)] ring-1 ring-white/70 backdrop-blur-xl motion-safe:animate-in motion-safe:fade-in-0 motion-safe:zoom-in-95 motion-safe:duration-500 sm:px-9">
           {/* Brand + heading */}
           <div className="flex flex-col items-center text-center">
             <YasinLogo variant="color" size="lg" subtitle="system" />
