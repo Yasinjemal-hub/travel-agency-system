@@ -20,9 +20,9 @@ function Panel({ title, icon, children }: { title: string; icon: ReactNode; chil
 
 function Field({ label, children, wide }: { label: string; children: ReactNode; wide?: boolean }) {
   return (
-    <div className={cn(wide && 'sm:col-span-2')}>
+    <div className={cn('min-w-0', wide && 'sm:col-span-2')}>
       <dt className="text-sm text-muted-foreground">{label}</dt>
-      <dd className="mt-0.5 font-medium break-words">{children}</dd>
+      <dd className="mt-0.5 font-medium [overflow-wrap:anywhere]">{children}</dd>
     </div>
   );
 }

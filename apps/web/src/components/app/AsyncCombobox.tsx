@@ -56,7 +56,7 @@ export function AsyncCombobox({
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <div className="relative">
+      <div className="relative min-w-0">
         <PopoverTrigger asChild>
           <Button
             id={id}
@@ -66,7 +66,7 @@ export function AsyncCombobox({
             aria-expanded={open}
             aria-invalid={invalid || undefined}
             disabled={disabled}
-            className={cn('w-full justify-between px-3 font-normal', !label && 'text-muted-foreground', allowClear && value && 'pr-14')}
+            className={cn('w-full min-w-0 justify-between px-3 font-normal', !label && 'text-muted-foreground', allowClear && value && 'pr-14')}
           >
             <span className="truncate">{label ?? placeholder}</span>
             <ChevronsUpDown className="size-4 shrink-0 opacity-50" aria-hidden />

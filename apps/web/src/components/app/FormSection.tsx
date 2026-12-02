@@ -11,7 +11,7 @@ export function FormSection({ title, description, children, columns = 2 }: { tit
         <h2 className="text-lg font-semibold text-navy">{title}</h2>
         {description && <p className="mt-1 text-sm text-muted-foreground">{description}</p>}
       </div>
-      <div className={cn('grid gap-4', columns === 2 && 'lg:grid-cols-2', columns === 3 && 'lg:grid-cols-3')}>{children}</div>
+      <div className={cn('grid min-w-0 gap-4 [&>*]:min-w-0', columns === 2 && 'lg:grid-cols-2', columns === 3 && 'lg:grid-cols-3')}>{children}</div>
     </section>
   );
 }

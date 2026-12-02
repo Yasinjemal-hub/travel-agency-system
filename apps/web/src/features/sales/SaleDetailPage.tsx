@@ -151,7 +151,7 @@ export default function SaleDetailPage() {
             </section>
           )}
           <Tabs value={tab} onValueChange={(t) => setSp(t === 'payments' ? {} : { tab: t }, { replace: true })} className="rounded-xl border bg-card p-3 shadow-card sm:p-5">
-            <div className="-mx-3 overflow-x-auto px-3 sm:mx-0 sm:px-0">
+            <div className="-mx-3 overflow-x-auto px-3 sm:mx-0 sm:px-0 [mask-image:linear-gradient(to_right,black_calc(100%-2.5rem),transparent)] md:[mask-image:none]">
               <TabsList className="w-max">
                 <TabsTrigger value="payments">Payments ({payments.data?.data.length ?? '…'})</TabsTrigger>
                 <TabsTrigger value="flights">Flights ({sale.segments.length})</TabsTrigger>

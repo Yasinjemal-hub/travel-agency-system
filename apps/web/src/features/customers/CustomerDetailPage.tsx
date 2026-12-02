@@ -138,7 +138,7 @@ export default function CustomerDetailPage() {
       )}
 
       <Tabs value={tab} onValueChange={(k) => setSearchParams(k === 'overview' ? {} : { tab: k }, { replace: true })} className="rounded-xl border bg-card p-3 shadow-card sm:p-5">
-        <div className="-mx-3 overflow-x-auto px-3 sm:mx-0 sm:px-0">
+        <div className="-mx-3 overflow-x-auto px-3 sm:mx-0 sm:px-0 [mask-image:linear-gradient(to_right,black_calc(100%-2.5rem),transparent)] md:[mask-image:none]">
           <TabsList className="h-auto w-max flex-nowrap">
             {tabs.map((t) => (
               <TabsTrigger key={t.key} value={t.key} className="gap-1.5 px-3 py-1.5">

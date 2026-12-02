@@ -30,11 +30,11 @@ export function DatePicker({ value, onChange, id, placeholder = 'Pick a date', i
   const day = toDay(value);
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <div className="relative">
+      <div className="relative min-w-0">
         <PopoverTrigger asChild>
-          <Button id={id} type="button" variant="outline" aria-invalid={invalid || undefined} className={cn('w-full justify-start px-3 font-normal', !day && 'text-muted-foreground', value && 'pr-9')}>
+          <Button id={id} type="button" variant="outline" aria-invalid={invalid || undefined} className={cn('w-full min-w-0 justify-start px-3 font-normal', !day && 'text-muted-foreground', value && 'pr-9')}>
             <CalendarIcon className="size-4 opacity-60" aria-hidden />
-            {day ? formatCalendarDate(value) : placeholder}
+            <span className="truncate">{day ? formatCalendarDate(value) : placeholder}</span>
           </Button>
         </PopoverTrigger>
         {value && (
@@ -77,11 +77,11 @@ export function DateTimePicker({ value, onChange, id, placeholder = 'Pick date a
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <div className="relative">
+      <div className="relative min-w-0">
         <PopoverTrigger asChild>
-          <Button id={id} type="button" variant="outline" aria-invalid={invalid || undefined} className={cn('w-full justify-start px-3 font-normal', !parts && 'text-muted-foreground', value && 'pr-9')}>
+          <Button id={id} type="button" variant="outline" aria-invalid={invalid || undefined} className={cn('w-full min-w-0 justify-start px-3 font-normal', !parts && 'text-muted-foreground', value && 'pr-9')}>
             <CalendarIcon className="size-4 opacity-60" aria-hidden />
-            {parts ? `${formatCalendarDate(parts.date)} ${parts.time}` : placeholder}
+            <span className="truncate">{parts ? `${formatCalendarDate(parts.date)} ${parts.time}` : placeholder}</span>
           </Button>
         </PopoverTrigger>
         {value && (

@@ -165,7 +165,7 @@ export function PortalBookingDetailPage() {
           <span className="font-bold text-[#102A43] text-lg">{booking.reference}</span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {/* Change/Cancel Request Dialog */}
           <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
             <DialogTrigger asChild>

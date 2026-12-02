@@ -173,7 +173,7 @@ export default function CustomerReportsPage() {
           </SelectContent>
         </Select>
 
-        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground md:w-auto!">
           <span>From:</span>
           <DatePicker
             value={startDate}

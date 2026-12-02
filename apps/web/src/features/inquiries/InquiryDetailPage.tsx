@@ -120,7 +120,7 @@ export default function InquiryDetailPage() {
       <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <TripCard inq={inq} />
         <Tabs value={tab} onValueChange={(t) => setSp(t === 'options' ? {} : { tab: t }, { replace: true })} className="min-w-0 rounded-xl border bg-card p-3 shadow-card sm:p-5">
-          <div className="-mx-3 overflow-x-auto px-3 sm:mx-0 sm:px-0">
+          <div className="-mx-3 overflow-x-auto px-3 sm:mx-0 sm:px-0 [mask-image:linear-gradient(to_right,black_calc(100%-2.5rem),transparent)] md:[mask-image:none]">
             <TabsList className="w-max">
               <TabsTrigger value="options">Price options ({inq.options.length})</TabsTrigger>
               <TabsTrigger value="notes">Internal notes ({inq.internalNotes.length})</TabsTrigger>

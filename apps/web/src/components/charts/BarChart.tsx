@@ -28,7 +28,7 @@ export function BarChart({
   yAxisFormatter,
 }: BarChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(500);
+  const [width, setWidth] = useState(0);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   useEffect(() => {
@@ -36,12 +36,13 @@ export function BarChart({
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
       if (entry) {
-        setWidth(Math.max(280, entry.contentRect.width));
+        setWidth(Math.max(160, Math.floor(entry.contentRect.width)));
       }
     });
     observer.observe(containerRef.current);
     return () => observer.disconnect();
-  }, []);
+    // Re-attach when the chart container appears (it is not rendered while there is no data).
+  }, [data?.length, horizontal]);
 
   if (!data || data.length === 0) {
     return <div className="flex h-[240px] items-center justify-center text-xs text-muted-foreground">No data points</div>;
@@ -96,7 +97,8 @@ export function BarChart({
   const yTicks = [0, maxVal * 0.5, maxVal];
 
   return (
-    <div ref={containerRef} className="relative w-full select-none" onMouseLeave={() => setHoverIdx(null)}>
+    <div ref={containerRef} className="relative w-full min-w-0 overflow-hidden select-none" onMouseLeave={() => setHoverIdx(null)}>
+      {width > 0 && (
       <svg width={width} height={height} className="overflow-visible">
         {/* Gridlines */}
         {yTicks.map((tick, i) => {
@@ -142,6 +144,7 @@ export function BarChart({
           );
         })}
       </svg>
+      )}
 
       {/* Tooltip */}
       {hoverIdx !== null && data[hoverIdx] && (

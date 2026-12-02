@@ -31,7 +31,7 @@ export function ChartCard({
   children,
 }: ChartCardProps) {
   return (
-    <Card className={cn('flex flex-col border bg-card shadow-card', className)}>
+    <Card className={cn('flex min-w-0 flex-col border bg-card shadow-card', className)}>
       <CardHeader className="flex flex-row items-start justify-between space-y-0 pb-3">
         <div className="space-y-1">
           <CardTitle className="text-base font-semibold text-navy">{title}</CardTitle>
