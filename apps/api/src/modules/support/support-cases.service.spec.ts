@@ -1,6 +1,6 @@
 import { Test } from '@nestjs/testing';
 import { NotFoundException } from '@nestjs/common';
-import { SupportCaseStatus, UserRole } from '@prisma/client';
+import { UserRole } from '@prisma/client';
 import { SupportCasesService } from './support-cases.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ReferenceService } from '../../common/references/reference.service';
@@ -43,7 +43,7 @@ describe('SupportCasesService', () => {
         id: 'case-1',
         assignedToId: 'other-agent',
         escalatedToId: null,
-        status: SupportCaseStatus.OPEN,
+        status: 'OPEN',
       });
       await expect(service.findOne('case-1', supportActor)).rejects.toThrow(NotFoundException);
     });

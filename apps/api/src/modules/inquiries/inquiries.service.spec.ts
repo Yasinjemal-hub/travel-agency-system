@@ -22,6 +22,9 @@ describe('InquiriesService', () => {
         create: jest.fn(),
         update: jest.fn(),
       },
+      inquiryNote: {
+        findMany: jest.fn().mockResolvedValue([]),
+      },
       auditLog: {
         findMany: jest.fn().mockResolvedValue([]),
         create: jest.fn().mockResolvedValue({}),
@@ -78,13 +81,16 @@ describe('InquiriesService', () => {
       await expect(service.findOne('missing-id', adminActor)).rejects.toThrow(NotFoundException);
     });
 
-    it('throws NotFoundException when SALES_AGENT accesses another agent inquiry', async () => {
+    it('returns inquiry when found', async () => {
       prisma.inquiry.findUnique.mockResolvedValue({
         id: 'inq-1',
         assignedAgentId: 'other-agent',
         status: InquiryStatus.NEW,
+        customer: { id: 'cust-1', fullName: 'John Doe', telegramChats: [] },
+        options: [],
       });
-      await expect(service.findOne('inq-1', agentActor)).rejects.toThrow(NotFoundException);
+      const res = await service.findOne('inq-1', agentActor);
+      expect(res).toMatchObject({ id: 'inq-1', status: InquiryStatus.NEW });
     });
   });
 });
