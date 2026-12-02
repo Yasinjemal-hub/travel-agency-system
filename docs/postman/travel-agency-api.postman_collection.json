@@ -1,0 +1,238 @@
+{
+  "info": {
+    "name": "Travel Agency Management System API",
+    "_postman_id": "tams-api-v1-collection",
+    "description": "REST API collection for Travel Agency Customer Management System (NestJS + Prisma + PostgreSQL). Base prefix: /api/v1.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3000/api/v1", "type": "string" },
+    { "key": "accessToken", "value": "<staff_jwt_access_token>", "type": "string" },
+    { "key": "portalToken", "value": "<customer_portal_jwt_token>", "type": "string" },
+    { "key": "customerId", "value": "<customer_uuid>", "type": "string" },
+    { "key": "inquiryId", "value": "<inquiry_uuid>", "type": "string" },
+    { "key": "saleId", "value": "<sale_uuid>", "type": "string" }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }]
+  },
+  "item": [
+    {
+      "name": "1. Authentication",
+      "item": [
+        {
+          "name": "Staff Login",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"agent@example.com\",\n  \"password\": \"<your_password>\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/auth/login", "host": ["{{baseUrl}}"], "path": ["auth", "login"] }
+          }
+        },
+        {
+          "name": "Refresh Token",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "url": { "raw": "{{baseUrl}}/auth/refresh", "host": ["{{baseUrl}}"], "path": ["auth", "refresh"] }
+          }
+        },
+        {
+          "name": "Customer Portal Login",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"customer@example.com\",\n  \"password\": \"<your_password>\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/portal/auth/login", "host": ["{{baseUrl}}"], "path": ["portal", "auth", "login"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Customers",
+      "item": [
+        {
+          "name": "List Customers",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/customers?page=1&pageSize=20", "host": ["{{baseUrl}}"], "path": ["customers"], "query": [{ "key": "page", "value": "1" }, { "key": "pageSize", "value": "20" }] }
+          }
+        },
+        {
+          "name": "Create Customer",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"Abebe Bikila\",\n  \"phone\": \"+251911223344\",\n  \"email\": \"abebe@example.com\",\n  \"nationality\": \"Ethiopian\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/customers", "host": ["{{baseUrl}}"], "path": ["customers"] }
+          }
+        },
+        {
+          "name": "Get Customer by ID",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/customers/{{customerId}}", "host": ["{{baseUrl}}"], "path": ["customers", "{{customerId}}"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Inquiries",
+      "item": [
+        {
+          "name": "List Inquiries",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/inquiries?page=1&pageSize=20", "host": ["{{baseUrl}}"], "path": ["inquiries"], "query": [{ "key": "page", "value": "1" }, { "key": "pageSize", "value": "20" }] }
+          }
+        },
+        {
+          "name": "Create Inquiry",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": \"{{customerId}}\",\n  \"tripType\": \"RETURN\",\n  \"origin\": \"ADD\",\n  \"destination\": \"DXB\",\n  \"travelDate\": \"2026-12-20\",\n  \"returnDate\": \"2026-12-28\",\n  \"adults\": 1,\n  \"children\": 0,\n  \"infants\": 0\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/inquiries", "host": ["{{baseUrl}}"], "path": ["inquiries"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Sales",
+      "item": [
+        {
+          "name": "List Sales",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/sales?page=1&pageSize=20", "host": ["{{baseUrl}}"], "path": ["sales"], "query": [{ "key": "page", "value": "1" }, { "key": "pageSize", "value": "20" }] }
+          }
+        },
+        {
+          "name": "Get Sale by ID",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/sales/{{saleId}}", "host": ["{{baseUrl}}"], "path": ["sales", "{{saleId}}"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Passengers",
+      "item": [
+        {
+          "name": "List Passengers for Sale",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/sales/{{saleId}}/passengers", "host": ["{{baseUrl}}"], "path": ["sales", "{{saleId}}", "passengers"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Payments",
+      "item": [
+        {
+          "name": "List Payments",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/payments?page=1&pageSize=20", "host": ["{{baseUrl}}"], "path": ["payments"], "query": [{ "key": "page", "value": "1" }, { "key": "pageSize", "value": "20" }] }
+          }
+        },
+        {
+          "name": "Record Payment for Sale",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 500,\n  \"method\": \"CASH\",\n  \"paidAt\": \"2026-12-02T10:00:00.000Z\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/sales/{{saleId}}/payments", "host": ["{{baseUrl}}"], "path": ["sales", "{{saleId}}", "payments"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. Notifications",
+      "item": [
+        {
+          "name": "List My Notifications",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/notifications", "host": ["{{baseUrl}}"], "path": ["notifications"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "8. Support",
+      "item": [
+        {
+          "name": "List Support Cases",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/support", "host": ["{{baseUrl}}"], "path": ["support"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "9. Reports & Analytics",
+      "item": [
+        {
+          "name": "Sales Report",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/reports/sales?page=1&pageSize=20", "host": ["{{baseUrl}}"], "path": ["reports", "sales"], "query": [{ "key": "page", "value": "1" }, { "key": "pageSize", "value": "20" }] }
+          }
+        },
+        {
+          "name": "Export Sales Report (CSV)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/reports/sales/export?format=csv", "host": ["{{baseUrl}}"], "path": ["reports", "sales", "export"], "query": [{ "key": "format", "value": "csv" }] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "10. Audit Logs",
+      "item": [
+        {
+          "name": "List Audit Logs",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/audit-logs?page=1&pageSize=20", "host": ["{{baseUrl}}"], "path": ["audit-logs"], "query": [{ "key": "page", "value": "1" }, { "key": "pageSize", "value": "20" }] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "11. User Management",
+      "item": [
+        {
+          "name": "List Staff Users",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/users", "host": ["{{baseUrl}}"], "path": ["users"] }
+          }
+        }
+      ]
+    }
+  ]
+}
