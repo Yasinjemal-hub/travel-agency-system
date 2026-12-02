@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
+import { json, urlencoded } from 'express';
 import { AppModule } from './app.module';
 import { assertSecureConfig, parseTrustProxy } from './common/config/secure-config';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
@@ -31,6 +32,10 @@ async function bootstrap() {
 
   // Security headers (SEC-04)
   app.use(helmet());
+
+  // Request size limits (prevent oversized payload DoS)
+  app.use(json({ limit: '2mb' }));
+  app.use(urlencoded({ extended: true, limit: '2mb' }));
 
   // Cookie parsing middleware for refresh tokens (SEC-02)
   app.use(cookieParser());
