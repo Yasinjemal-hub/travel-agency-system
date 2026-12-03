@@ -86,6 +86,7 @@ describe('InquiriesService', () => {
         id: 'inq-1',
         assignedAgentId: 'other-agent',
         status: InquiryStatus.NEW,
+        createdAt: new Date(),
         customer: { id: 'cust-1', fullName: 'John Doe', telegramChats: [] },
         options: [],
       });
