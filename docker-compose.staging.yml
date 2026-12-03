@@ -24,8 +24,10 @@ services:
         condition: service_healthy
     env_file:
       - .env.staging
+    volumes:
+      - file_uploads:/app/uploads
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
 
   web:
     build:
@@ -39,3 +41,4 @@ services:
 
 volumes:
   pgdata:
+  file_uploads:

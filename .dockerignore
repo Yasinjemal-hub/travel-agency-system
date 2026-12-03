@@ -5,6 +5,10 @@ dist
 .git
 .env
 **/.env
+.env.*
+**/.env.*
+uploads
+**/uploads
 *.log
 screenshots
 coverage
