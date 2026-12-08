@@ -57,6 +57,7 @@ describe('choices offered to staff', () => {
   it('support: only managers and administrators reopen a closed case', () => {
     expect(caseStatusTargets('CLOSED', 'SUPPORT_AGENT')).toEqual([]);
     expect(caseStatusTargets('CLOSED', 'ADMIN')).toEqual(['IN_PROGRESS']);
-    expect(caseStatusTargets('RESOLVED', 'SUPPORT_AGENT')).toEqual(['IN_PROGRESS', 'CLOSED']);
+    expect(caseStatusTargets('RESOLVED', 'SUPPORT_AGENT')).toEqual(['IN_PROGRESS']); // SUP-03: closing is for managers
+    expect(caseStatusTargets('RESOLVED', 'MANAGER')).toEqual(['IN_PROGRESS', 'CLOSED']);
   });
 });

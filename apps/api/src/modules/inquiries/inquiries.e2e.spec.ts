@@ -150,7 +150,7 @@ d('Inquiry Management API (real PostgreSQL)', () => {
     telegramCustomer = (await prisma.customer.create({ data: { fullName: `${TAG} Tirunesh Dibaba`, phone: phone() } })).id;
     inactiveCustomer = (await prisma.customer.create({ data: { fullName: `${TAG} Inactive`, phone: phone(), isActive: false } })).id;
     await prisma.telegramChat.create({
-      data: { customerId: telegramCustomer, chatId: BigInt(Date.now()), status: 'active', linkedAt: new Date() },
+      data: { customerId: telegramCustomer, chatId: BigInt(Date.now()), status: 'active', isVerified: true, linkedAt: new Date() },
     });
 
     // Passenger data is encrypted: the app refuses to start without keys, and ConfigService prefers

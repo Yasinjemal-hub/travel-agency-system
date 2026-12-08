@@ -1,5 +1,6 @@
 import {
   Injectable,
+  Optional,
   BadRequestException,
   ConflictException,
   ForbiddenException,
@@ -16,6 +17,8 @@ import { auditTime } from '../../common/utils/audit-time';
 import { eatToday } from '../../common/utils/eat-date';
 import { changedFields } from '../customers/customers.service';
 import { PassengersService, PASSENGER_SELECT } from '../passengers/passengers.service';
+import { SettingsService } from '../settings/settings.service';
+import { syncDepartureReminders } from '../scheduler/departure-schedule';
 import { randomUUID } from 'crypto';
 import { validateInquiryTransition } from '../inquiries/inquiry-status-machine';
 import {
@@ -23,12 +26,14 @@ import {
   UpdateSaleDto,
   ChangeSaleStatusDto,
   IssueTicketsDto,
+  RescheduleSaleDto,
   SaleListQueryDto,
   SaleSegmentDto,
   SaleSortField,
 } from './dto/sale.dto';
 import {
   CLOSED_SALE_STATUSES,
+  CONFIRMED_SALE_STATUSES,
   EDITABLE_SALE_STATUSES,
   EVIDENCE_REQUIRED,
   computeSaleTotals,
@@ -140,7 +145,12 @@ export class SalesService {
     private readonly prisma: PrismaService,
     private readonly references: ReferenceService,
     private readonly passengers: PassengersService,
+    @Optional() private readonly settings?: SettingsService,
   ) {}
+
+  private async agencySettings() {
+    return this.settings ? await this.settings.get() : null;
+  }
 
   // ───────────────────────── access rules ─────────────────────────
 
@@ -256,6 +266,9 @@ export class SalesService {
     if (query.customerId) and.push({ customerId: query.customerId });
     if (query.inquiryId) and.push({ inquiryId: query.inquiryId });
     if (query.currency) and.push({ currency: query.currency });
+    if (query.confirmed === 'true') and.push({ ticketStatus: { in: [...CONFIRMED_SALE_STATUSES] } });
+    if (query.issuedFrom) and.push({ issuedAt: { gte: new Date(`${query.issuedFrom.slice(0, 10)}T00:00:00.000+03:00`) } });
+    if (query.issuedTo) and.push({ issuedAt: { lte: new Date(`${query.issuedTo.slice(0, 10)}T23:59:59.999+03:00`) } });
     if (query.saleDateFrom) and.push({ saleDate: { gte: new Date(query.saleDateFrom.slice(0, 10)) } });
     if (query.saleDateTo) and.push({ saleDate: { lte: new Date(query.saleDateTo.slice(0, 10)) } });
 
@@ -325,6 +338,7 @@ export class SalesService {
 
   /** POST /sales: a direct sale (SAL-01), or the conversion of an inquiry when inquiryId is given (INQ-07). */
   async create(dto: CreateSaleDto, actor: SalesActor) {
+    await this.assertCurrency(dto.currency);
     if (dto.inquiryId) {
       const { inquiryId, ...rest } = dto;
       const { sale } = await this.convertInquiry(inquiryId, rest as ConversionInput, actor);
@@ -571,6 +585,7 @@ export class SalesService {
    */
   async update(id: string, dto: UpdateSaleDto, actor: SalesActor) {
     if (dto.segments) validateSegments(dto.segments);
+    await this.assertCurrency(dto.currency);
     if (dto.saleDate) assertSaleDate(dto.saleDate);
     for (const k of ['subtotal', 'serviceFee', 'taxRate', 'currency', 'saleDate', 'salesAgentId', 'segments'] as const) {
       if (dto[k] === null) throw bad('VALIDATION_ERROR', `${k} cannot be empty`);
@@ -675,6 +690,7 @@ export class SalesService {
   // ───────────────────────── status (SAL-06) ─────────────────────────
 
   async changeStatus(id: string, dto: ChangeSaleStatusDto, actor: SalesActor) {
+    const cfg = await this.agencySettings();
     await this.prisma.$transaction(async (tx) => {
       const before = await this.lockSale(tx, id);
       this.assertCanAccess(before, actor);
@@ -705,14 +721,7 @@ export class SalesService {
       }
 
       await tx.sale.update({ where: { id }, data });
-
-      // SAL-08: cancelling or refunding cancels the pending departure reminder
-      if (dto.status === TicketStatus.CANCELLED || dto.status === TicketStatus.REFUNDED) {
-        await tx.notification.updateMany({
-          where: { relatedType: 'sale', relatedId: id, type: 'PRE_DEPARTURE_REMINDER', status: 'QUEUED' },
-          data: { status: 'CANCELLED' },
-        });
-      }
+      await syncDepartureReminders(tx, id, cfg); // SAL-08
 
       await this.audit(
         tx,
@@ -735,6 +744,7 @@ export class SalesService {
    * a 13-digit ticket number for every passenger and the issue date. Only a fully paid sale can be issued.
    */
   async issueTickets(id: string, dto: IssueTicketsDto, actor: SalesActor) {
+    const cfg = await this.agencySettings();
     await this.prisma.$transaction(async (tx) => {
       const before = await this.lockSale(tx, id);
       this.assertCanAccess(before, actor);
@@ -800,8 +810,77 @@ export class SalesService {
         { ticketStatus: before.ticketStatus },
         { ticketStatus: TicketStatus.TICKET_ISSUED, pnr: before.pnr, issuedAt: issuedAt.toISOString(), tickets: dto.tickets.length },
       );
+
+      // TG-05 / SAL-07: the customer's thank-you, queued in the same transaction (one per sale: stable dedupe key).
+      const first = await tx.saleSegment.findFirst({
+        where: { saleId: id },
+        orderBy: { departAt: 'asc' },
+        select: { origin: true, destination: true, airline: true, flightNo: true, departAt: true },
+      });
+      await recordEvent(tx, {
+        type: EVENT.SALE_TICKETS_ISSUED,
+        aggregateType: 'sales',
+        aggregateId: id,
+        actorId: actor.id,
+        dedupeKey: `sale.tickets_issued:${id}`,
+        payload: {
+          saleId: id,
+          saleReference: before.reference,
+          customerId: before.customerId,
+          pnr: before.pnr ?? null,
+          departAt: first?.departAt.toISOString() ?? null,
+          route: first ? `${first.origin}-${first.destination}` : '',
+          airline: first?.airline ?? '',
+          flightNo: first?.flightNo ?? '',
+          tickets: byPassenger.size,
+        },
+      });
+      await syncDepartureReminders(tx, id, cfg); // SAL-07: the reminder exists, with its send time, as soon as the ticket does
     });
 
     return this.findOne(id, actor);
+  }
+
+  // ───────────────────────── flight changes and reminders (SAL-08) ─────────────────────────
+
+  async reschedule(id: string, dto: RescheduleSaleDto, actor: SalesActor) {
+    const cfg = await this.agencySettings();
+    const next = validateSegments(dto.segments);
+    await this.prisma.$transaction(async (tx) => {
+      const before = await this.lockSale(tx, id);
+      this.assertCanAccess(before, actor);
+      this.assertVersion(before, dto.version);
+      if (CLOSED_SALE_STATUSES.includes(before.ticketStatus) || before.ticketStatus === TicketStatus.TRAVEL_COMPLETED) {
+        throw new ConflictException({ code: 'SALE_LOCKED', message: `The flights of a ${before.ticketStatus} sale cannot change`, fields: { status: before.ticketStatus } });
+      }
+      if (JSON.stringify(next) === JSON.stringify(before.segments)) return;
+      await this.passengers.assertFitsTrip(tx, id, next);
+      const after = await tx.sale.update({
+        where: { id },
+        data: { segments: { deleteMany: {}, create: next }, version: { increment: 1 } },
+        include: SNAPSHOT_INCLUDE,
+      });
+      await this.audit(tx, actor, 'sales', 'RESCHEDULE', id, { segments: before.segments }, { segments: after.segments, reason: dto.reason });
+      await syncDepartureReminders(tx, id, cfg);
+    });
+    return this.findOne(id, actor);
+  }
+
+  async reminders(id: string, actor: SalesActor) {
+    const sale = await this.prisma.sale.findUnique({ where: { id }, select: { id: true, salesAgentId: true } });
+    if (!sale) throw new NotFoundException(`Sale with ID ${id} not found`);
+    this.assertCanAccess(sale, actor);
+    const data = await this.prisma.notification.findMany({
+      where: { relatedType: 'sales', relatedId: id, type: 'PRE_DEPARTURE_REMINDER' },
+      orderBy: [{ createdAt: 'desc' }, { scheduledFor: 'asc' }],
+      select: { id: true, status: true, scheduledFor: true, sentAt: true, createdAt: true, updatedAt: true, failureKind: true },
+    });
+    return { data };
+  }
+
+  /** SAL-10: only currencies the administrator enabled. */
+  private async assertCurrency(currency: string | undefined | null) {
+    const allowed = (await this.agencySettings())?.currencies;
+    if (currency && allowed && !allowed.includes(currency)) throw bad('CURRENCY_NOT_ENABLED', `${currency} is not enabled; use ${allowed.join(', ')}`, { allowed });
   }
 }

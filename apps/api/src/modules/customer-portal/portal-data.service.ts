@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { CasePriority, CaseStatus, NotificationStatus, PaymentStatus, Prisma, TicketStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ReferenceService } from '../../common/references/reference.service';
+import { COUNTED_PAYMENTS_WHERE, computeBalance, money } from '../payments/payment-rules';
 import { recordEvent } from '../events/record-event';
 import { EVENT } from '../events/event-types';
 import { auditTime } from '../../common/utils/audit-time';
@@ -48,7 +49,7 @@ export class PortalDataService {
         registeredAt: true,
         emailOptOut: true,
         assignedAgent: {
-          select: { id: true, name: true, email: true, role: true },
+          select: { id: true, name: true, role: true },
         },
         telegramChats: {
           where: { isVerified: true },
@@ -84,7 +85,7 @@ export class PortalDataService {
         email: true,
         phone: true,
         assignedAgent: {
-          select: { id: true, name: true, email: true, role: true },
+          select: { id: true, name: true, role: true },
         },
       },
     });
@@ -117,16 +118,14 @@ export class PortalDataService {
         },
         passengers: { select: { firstName: true, lastName: true } },
         payments: {
-          where: { status: PaymentStatus.CONFIRMED },
+          where: COUNTED_PAYMENTS_WHERE,
           select: { id: true, amount: true, currency: true, isRefund: true, paidAt: true },
         },
-        salesAgent: { select: { id: true, name: true, email: true, role: true } },
+        salesAgent: { select: { id: true, name: true, role: true } },
       },
     });
 
     // Monetary & booking aggregation
-    let totalSpent = 0;
-    let pendingBalance = 0;
     let activeTripsCount = 0;
     let completedTripsCount = 0;
 
@@ -169,9 +168,7 @@ export class PortalDataService {
       const balance = Math.max(0, due - paid);
 
       if (!isCancelled) {
-        totalSpent += paid;
         if (balance > 0) {
-          pendingBalance += balance;
           const firstSeg = s.segments[0];
           pendingPaymentBookings.push({
             id: s.id,
@@ -321,8 +318,6 @@ export class PortalDataService {
         totalBookings: sales.length,
         activeTrips: activeTripsCount,
         completedTrips: completedTripsCount,
-        totalSpent: totalSpent.toFixed(2),
-        pendingBalance: pendingBalance.toFixed(2),
         inquiriesCount,
         openSupportCases,
         unreadMessages,
@@ -355,8 +350,7 @@ export class PortalDataService {
         saleDate: true,
         issuedAt: true,
         cancelledAt: true,
-        cancellationReason: true,
-        salesAgent: { select: { id: true, name: true, email: true } },
+        salesAgent: { select: { id: true, name: true } },
         segments: {
           orderBy: { sequence: 'asc' },
           select: {
@@ -374,7 +368,7 @@ export class PortalDataService {
           select: { id: true, firstName: true, lastName: true, ticketNumber: true },
         },
         payments: {
-          where: { status: PaymentStatus.CONFIRMED },
+          where: COUNTED_PAYMENTS_WHERE,
           select: { amount: true, isRefund: true },
         },
       },
@@ -406,7 +400,6 @@ export class PortalDataService {
         paymentStatus,
         issuedAt: s.issuedAt,
         cancelledAt: s.cancelledAt,
-        cancellationReason: s.cancellationReason,
         salesAgent: s.salesAgent ?? null,
         segments: s.segments,
         passengers: s.passengers.map((p) => ({
@@ -429,10 +422,8 @@ export class PortalDataService {
             firstName: true,
             lastName: true,
             passengerType: true,
-            dateOfBirth: true,
             gender: true,
             nationality: true,
-            passportExpiryDate: true,
             ticketNumber: true,
             passportNumberEnc: true,
           },
@@ -446,12 +437,11 @@ export class PortalDataService {
             currency: true,
             method: true,
             status: true,
-            referenceNo: true,
             paidAt: true,
             isRefund: true,
           },
         },
-        salesAgent: { select: { id: true, name: true, email: true } },
+        salesAgent: { select: { id: true, name: true } },
         supportCases: {
           select: { id: true, reference: true, subject: true, status: true, priority: true, createdAt: true },
         },
@@ -461,7 +451,7 @@ export class PortalDataService {
     if (!s) throw new NotFoundException('Booking not found');
 
     const paid = s.payments
-      .filter((p) => p.status === PaymentStatus.CONFIRMED)
+      .filter((p) => p.status === PaymentStatus.CONFIRMED || (!p.isRefund && p.status === PaymentStatus.REFUNDED)) // COUNTED_PAYMENTS_WHERE
       .reduce((acc, p) => {
         const val = Number(p.amount);
         return p.isRefund ? acc - Math.abs(val) : acc + Math.abs(val);
@@ -480,10 +470,8 @@ export class PortalDataService {
       lastName: p.lastName,
       fullName: `${p.firstName} ${p.lastName}`,
       passengerType: p.passengerType,
-      dateOfBirth: p.dateOfBirth,
       gender: p.gender,
       nationality: p.nationality,
-      passportExpiryDate: p.passportExpiryDate,
       ticketNumber: p.ticketNumber,
       passportMasked: this.safeMaskPassport(p.passportNumberEnc, p.id),
     }));
@@ -506,8 +494,6 @@ export class PortalDataService {
       paymentStatus,
       issuedAt: s.issuedAt,
       cancelledAt: s.cancelledAt,
-      cancellationReason: s.cancellationReason,
-      notes: s.notes,
       salesAgent: s.salesAgent ?? null,
       segments: s.segments,
       passengers: safePassengers,
@@ -542,7 +528,7 @@ export class PortalDataService {
       where: { customerId },
       orderBy: { createdAt: 'desc' },
       include: {
-        agent: { select: { id: true, name: true, email: true } },
+        agent: { select: { id: true, name: true } },
         options: {
           orderBy: { createdAt: 'asc' },
           select: {
@@ -562,6 +548,7 @@ export class PortalDataService {
       },
     });
 
+    // Notes and budget are the agent's working data; prices are shown once they were sent to the customer.
     return items.map((inq) => ({
       id: inq.id,
       reference: inq.reference,
@@ -576,11 +563,8 @@ export class PortalDataService {
       preferredAirline: inq.preferredAirline,
       travelClass: inq.travelClass,
       status: inq.status,
-      budget: inq.budget ? inq.budget.toString() : null,
-      budgetCurrency: inq.budgetCurrency,
-      notes: inq.notes,
       assignedAgent: inq.agent ?? null,
-      options: inq.options.map((opt) => ({
+      options: (inq.respondedAt ? inq.options : []).map((opt) => ({
         ...opt,
         totalPrice: opt.totalPrice.toString(),
       })),
@@ -643,63 +627,49 @@ export class PortalDataService {
   // ───────────────────────── Payments Ledger ─────────────────────────
 
   async payments(customerId: string) {
-    const payments = await this.prisma.payment.findMany({
-      where: { sale: { customerId } },
-      orderBy: { paidAt: 'desc' },
-      select: {
-        id: true,
-        paymentReference: true,
-        amount: true,
-        currency: true,
-        method: true,
-        status: true,
-        channel: true,
-        referenceNo: true,
-        paidAt: true,
-        isRefund: true,
-        sale: {
-          select: {
-            id: true,
-            reference: true,
-            pnr: true,
-            amountDue: true,
-            currency: true,
-          },
+    const [payments, sales] = await Promise.all([
+      this.prisma.payment.findMany({
+        where: { sale: { customerId } },
+        orderBy: { paidAt: 'desc' },
+        select: {
+          id: true,
+          paymentReference: true,
+          amount: true,
+          currency: true,
+          method: true,
+          status: true,
+          channel: true,
+          paidAt: true,
+          isRefund: true,
+          sale: { select: { id: true, reference: true } },
         },
-      },
-    });
+      }),
+      this.prisma.sale.findMany({
+        where: { customerId, ticketStatus: { notIn: [TicketStatus.CANCELLED, TicketStatus.REFUNDED] } },
+        select: { amountDue: true, currency: true, payments: { select: { amount: true, isRefund: true, status: true } } },
+      }),
+    ]);
 
-    let totalPaid = 0;
-    const formatted = payments.map((p) => {
-      const val = Number(p.amount);
-      if (p.status === PaymentStatus.CONFIRMED) {
-        if (p.isRefund) totalPaid -= Math.abs(val);
-        else totalPaid += Math.abs(val);
-      }
-      return {
-        id: p.id,
-        paymentReference: p.paymentReference,
-        amount: p.amount.toString(),
-        currency: p.currency,
-        method: p.method,
-        status: p.status,
-        channel: p.channel,
-        referenceNo: p.referenceNo,
-        paidAt: p.paidAt,
-        isRefund: p.isRefund,
-        booking: {
-          id: p.sale.id,
-          reference: p.sale.reference,
-          pnr: p.sale.pnr,
-          amountDue: p.sale.amountDue.toString(),
-          currency: p.sale.currency,
-        },
-      };
-    });
+    // Currencies are never added together (SAL-10).
+    const zero = () => new Prisma.Decimal(0);
+    const totals = new Map<string, { amountDue: Prisma.Decimal; paid: Prisma.Decimal; pending: Prisma.Decimal; outstanding: Prisma.Decimal }>();
+    for (const s of sales) {
+      const sum = (test: (p: (typeof s.payments)[number]) => boolean) => s.payments.filter(test).reduce((t, p) => t.add(p.amount), zero());
+      const b = computeBalance({
+        amountDue: s.amountDue,
+        received: sum((p) => !p.isRefund && (p.status === PaymentStatus.CONFIRMED || p.status === PaymentStatus.REFUNDED)),
+        refunded: sum((p) => p.isRefund && p.status === PaymentStatus.CONFIRMED).neg(),
+        pending: sum((p) => !p.isRefund && p.status === PaymentStatus.PENDING),
+      });
+      const t = totals.get(s.currency) ?? { amountDue: zero(), paid: zero(), pending: zero(), outstanding: zero() };
+      totals.set(s.currency, { amountDue: t.amountDue.add(b.amountDue), paid: t.paid.add(b.netPaid), pending: t.pending.add(b.pending), outstanding: t.outstanding.add(b.outstanding) });
+    }
 
     return {
-      totalPaid: totalPaid.toFixed(2),
-      payments: formatted,
+      totals: [...totals]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([currency, t]) => ({ currency, amountDue: money(t.amountDue), paid: money(t.paid), pending: money(t.pending), outstanding: money(t.outstanding) })),
+      payments: payments.map(({ sale, amount, ...p }) => ({ ...p, amount: amount.toString(), booking: sale })),
     };
   }
 
@@ -707,7 +677,13 @@ export class PortalDataService {
 
   async notifications(customerId: string) {
     const list = await this.prisma.notification.findMany({
-      where: { customerId },
+      where: {
+        customerId,
+        AND: [
+          { OR: [{ scheduledFor: null }, { scheduledFor: { lte: new Date() } }] }, // a reminder for later is not news yet
+          { OR: [{ relatedType: null }, { relatedType: { not: 'messages' } }] }, // chat replies are shown in the conversation
+        ],
+      },
       orderBy: { createdAt: 'desc' },
       take: 50,
       select: {

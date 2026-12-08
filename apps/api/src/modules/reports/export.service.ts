@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Optional } from '@nestjs/common';
 import { UserRole } from '@prisma/client';
 import { Response } from 'express';
 import { ExportFormat } from './dto/export-query.dto';
@@ -15,13 +15,32 @@ import { exportExcelToStream } from './exporters/excel-exporter';
 import { exportPdfToStream } from './exporters/pdf-exporter';
 import { sanitizeFilename } from './exporters/formula-sanitizer';
 import { ReportExportData } from './exporters/report-exporter.interface';
-import { ReportsService } from './reports.service';
+import { ReportHeaderService } from './report-header.service';
+import { StandardReport } from './standard-reports.service';
+import { currencyListText, ReportsService } from './reports.service';
 
-const MAX_EXPORT_RECORDS = 5000;
+const MAX_EXPORT_RECORDS = 20_000;
+
+/** "salesAgentId: ..." style filter list for the header; paging is not a filter. */
+const filterText = (query: object) =>
+  Object.entries(query)
+    .filter(([k, v]) => !['format', 'page', 'pageSize', 'sort'].includes(k) && v !== undefined && v !== null && v !== '')
+    .map(([k, v]) => `${k.replace(/([A-Z])/g, ' $1').toLowerCase().replace(/^./, (c) => c.toUpperCase())}: ${/^\d{4}-\d{2}-\d{2}/.test(String(v)) ? String(v).slice(0, 10).split('-').reverse().join('/') : v}`);
 
 @Injectable()
 export class ExportService {
-  constructor(private readonly reportsService: ReportsService) {}
+  constructor(
+    private readonly reportsService: ReportsService,
+    @Optional() private readonly headers?: ReportHeaderService,
+  ) {}
+
+  /** RPT-10: prints the same rows and totals the screen shows. */
+  async exportStandard(report: StandardReport, format: 'xlsx' | 'pdf' | 'csv', actor: { id: string; role: UserRole; name?: string }, res: Response) {
+    const f = format === 'xlsx' ? ExportFormat.EXCEL : format === 'pdf' ? ExportFormat.PDF : ExportFormat.CSV;
+    this.prepareHeaders(res, report.key.replace(/-/g, '_'), f);
+    const data: ReportExportData = { title: report.title, generatedAt: new Date(), generatedBy: actor.name || actor.role, columns: report.columns, rows: report.rows, summary: report.totals };
+    return this.streamReport(data, f, res, report.filters, actor);
+  }
 
   private prepareHeaders(res: Response, baseFilename: string, format: ExportFormat) {
     const today = new Date().toISOString().slice(0, 10);
@@ -47,7 +66,18 @@ export class ExportService {
     }
   }
 
-  private async streamReport(data: ReportExportData, format: ExportFormat, res: Response): Promise<void> {
+  private async streamReport(data: ReportExportData, format: ExportFormat, res: Response, filters: string[], actor: { id: string }, total = data.rows.length): Promise<void> {
+    if (total > data.rows.length) {
+      // never a file that silently holds less than the screen's totals
+      res.removeHeader('Content-Disposition');
+      res.removeHeader('Content-Type');
+      throw new BadRequestException({ code: 'EXPORT_TOO_LARGE', message: `This report has ${total} rows; exports hold up to ${MAX_EXPORT_RECORDS}. Choose a shorter period.` });
+    }
+    data.filters = filters;
+    if (this.headers) {
+      Object.assign(data, await this.headers.header());
+      await this.headers.recordExport(actor.id, data.title, format, filters, data.rows.length);
+    }
     switch (format) {
       case ExportFormat.EXCEL:
         return exportExcelToStream(data, res);
@@ -91,6 +121,7 @@ export class ExportService {
         { header: 'Sales Count', key: 'totalSales', width: 12 },
         { header: 'Total Spent', key: 'totalSpent', width: 14 },
         { header: 'Currency', key: 'currency', width: 10 },
+        { header: 'All Currencies', key: 'allCurrencies', width: 28 },
         { header: 'Created Date', key: 'createdDate', width: 14 },
       ],
       rows: result.data.map((c) => ({
@@ -103,6 +134,7 @@ export class ExportService {
         totalSales: c.totalSales,
         totalSpent: c.totalSpent,
         currency: c.currency,
+        allCurrencies: currencyListText(c.totalsByCurrency),
         createdDate: new Date(c.createdAt).toISOString().slice(0, 10),
       })),
       summary: {
@@ -112,7 +144,7 @@ export class ExportService {
       },
     };
 
-    return this.streamReport(exportData, format, res);
+    return this.streamReport(exportData, format, res, filterText(query), actor, result.total);
   }
 
   // 2. Export Inquiries
@@ -167,7 +199,7 @@ export class ExportService {
       },
     };
 
-    return this.streamReport(exportData, format, res);
+    return this.streamReport(exportData, format, res, filterText(query), actor, result.total);
   }
 
   // 3. Export Sales
@@ -225,7 +257,7 @@ export class ExportService {
       },
     };
 
-    return this.streamReport(exportData, format, res);
+    return this.streamReport(exportData, format, res, filterText(query), actor, result.total);
   }
 
   // 4. Export Payments
@@ -288,7 +320,7 @@ export class ExportService {
       },
     };
 
-    return this.streamReport(exportData, format, res);
+    return this.streamReport(exportData, format, res, filterText(query), actor, result.total);
   }
 
   // 5. Export Revenue
@@ -326,7 +358,7 @@ export class ExportService {
       })),
     };
 
-    return this.streamReport(exportData, format, res);
+    return this.streamReport(exportData, format, res, filterText(query), actor);
   }
 
   // 6. Export Agents Performance
@@ -360,6 +392,7 @@ export class ExportService {
         { header: 'Sales Count', key: 'salesCount', width: 14 },
         { header: 'Total Sales Revenue', key: 'totalSalesAmount', width: 18 },
         { header: 'Currency', key: 'currency', width: 10 },
+        { header: 'All Currencies', key: 'allCurrencies', width: 28 },
       ],
       rows: result.data.map((a: any) => ({
         agentName: a.agentName,
@@ -370,9 +403,10 @@ export class ExportService {
         salesCount: a.salesCount,
         totalSalesAmount: a.totalSalesAmount,
         currency: a.currency,
+        allCurrencies: currencyListText(a.totalsByCurrency),
       })),
     };
 
-    return this.streamReport(exportData, format, res);
+    return this.streamReport(exportData, format, res, filterText(query), actor, result.total);
   }
 }

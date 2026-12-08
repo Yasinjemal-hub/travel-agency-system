@@ -45,8 +45,7 @@ export function PortalPaymentsPage() {
   const filtered = payments.filter((p) => {
     const matchesSearch =
       p.paymentReference.toLowerCase().includes(search.toLowerCase()) ||
-      p.booking.reference.toLowerCase().includes(search.toLowerCase()) ||
-      (p.referenceNo?.toLowerCase().includes(search.toLowerCase()) ?? false);
+      p.booking.reference.toLowerCase().includes(search.toLowerCase());
 
     if (!matchesSearch) return false;
     if (methodFilter !== 'ALL' && p.method !== methodFilter) return false;
@@ -72,7 +71,7 @@ export function PortalPaymentsPage() {
           </CardHeader>
           <CardContent>
             <div className="text-2xl font-bold text-slate-900">
-              {data ? formatMoney(data.totalPaid, 'ETB') : '—'}
+              {data ? data.totals.map((t) => formatMoney(t.paid, t.currency)).join(' + ') || formatMoney('0', 'ETB') : '—'}
             </div>
             <p className="mt-1 text-xs text-slate-500">Lifetime reconciled travel funds</p>
           </CardContent>
@@ -132,7 +131,7 @@ export function PortalPaymentsPage() {
               onClick={() => setMethodFilter(tab.id)}
               className={cn(
                 'h-8 text-xs font-semibold rounded-lg',
-                methodFilter === tab.id ? 'bg-[#1769AA] text-white' : 'text-slate-600 hover:text-slate-900'
+                methodFilter === tab.id ? 'bg-[#1769AA] text-white' : 'text-slate-600 hover:text-slate-900',
               )}
             >
               {tab.label}
@@ -202,7 +201,6 @@ export function PortalPaymentsPage() {
                   <TableHead className="font-bold text-xs text-slate-700">Booking Ref</TableHead>
                   <TableHead className="font-bold text-xs text-slate-700">Method</TableHead>
                   <TableHead className="font-bold text-xs text-slate-700">Date & Time</TableHead>
-                  <TableHead className="font-bold text-xs text-slate-700">Transaction ID</TableHead>
                   <TableHead className="font-bold text-xs text-slate-700 text-right">Amount</TableHead>
                   <TableHead className="font-bold text-xs text-slate-700 text-center">Status</TableHead>
                   <TableHead className="font-bold text-xs text-slate-700 text-right">Action</TableHead>
@@ -223,11 +221,8 @@ export function PortalPaymentsPage() {
                     <TableCell className="text-xs text-slate-500">
                       {formatDateTime(p.paidAt)}
                     </TableCell>
-                    <TableCell className="font-mono text-xs text-slate-400">
-                      {p.referenceNo ?? '—'}
-                    </TableCell>
                     <TableCell className={cn('text-xs font-bold text-right', p.isRefund ? 'text-rose-600' : 'text-slate-900')}>
-                      {p.isRefund ? '-' : ''}{formatMoney(p.amount, p.currency)}
+                      {formatMoney(p.amount, p.currency)}
                     </TableCell>
                     <TableCell className="text-center">
                       <PaymentStatus status={p.status} />

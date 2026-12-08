@@ -71,7 +71,7 @@ function TicketTimeline({ status }: { status: string }) {
                   isPassed
                     ? 'border-[#1769AA] bg-[#1769AA] text-white shadow-xs'
                     : 'border-slate-300 bg-white text-slate-400',
-                  isCurrent && 'ring-4 ring-sky-100'
+                  isCurrent && 'ring-4 ring-sky-100',
                 )}
               >
                 {isPassed ? <CheckCircle2 className="size-4" /> : idx + 1}
@@ -79,7 +79,7 @@ function TicketTimeline({ status }: { status: string }) {
               <span
                 className={cn(
                   'mt-2 text-center text-xs font-medium',
-                  isCurrent ? 'font-bold text-[#102A43]' : isPassed ? 'text-slate-700' : 'text-slate-400'
+                  isCurrent ? 'font-bold text-[#102A43]' : isPassed ? 'text-slate-700' : 'text-slate-400',
                 )}
               >
                 {s.label}

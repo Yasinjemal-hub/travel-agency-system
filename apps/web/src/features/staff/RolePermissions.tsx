@@ -11,8 +11,11 @@ const AREA_LABEL: Record<Area, string> = {
   SUPPORT: 'Support cases',
   CONVERSATIONS: 'Agent inbox',
   TELEGRAM_SEND: 'Send on Telegram',
+  BROADCASTS: 'Telegram broadcasts',
+  INTEGRATIONS: 'Messages and delivery log',
   USERS_AUDIT: 'Staff and audit log',
   AIRPORTS: 'Destinations',
+  TEMPLATES_SETTINGS: 'Templates and settings',
 };
 const ACTIONS: { key: Action; label: string }[] = [
   { key: 'READ', label: 'View' },

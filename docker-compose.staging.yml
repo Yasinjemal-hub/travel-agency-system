@@ -14,6 +14,38 @@ services:
       timeout: 5s
       retries: 5
 
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes']
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-postgres}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.staging}
+      PGDATABASE: travel_agency_staging
+      TZ: Africa/Addis_Ababa
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-30}
+      UPLOAD_DIR: /uploads
+    volumes:
+      - ./deploy/backup:/scripts:ro
+      - backups:/backups
+      - file_uploads:/uploads:ro
+    entrypoint: ['/bin/sh', '/scripts/backup.sh']
+
   api:
     build:
       context: .
@@ -22,8 +54,13 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     env_file:
       - .env.staging
+    environment:
+      REDIS_URL: redis://redis:6379
+      UPLOAD_DIR: /app/uploads
     volumes:
       - file_uploads:/app/uploads
     ports:
@@ -42,3 +79,5 @@ services:
 volumes:
   pgdata:
   file_uploads:
+  redis_data:
+  backups:

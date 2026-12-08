@@ -1,4 +1,5 @@
 import {
+  IsIn,
   IsEnum,
   IsNotEmpty,
   IsString,
@@ -30,9 +31,9 @@ export class CreateTemplateDto {
   @IsBoolean()
   isActive?: boolean;
 
-  @ApiPropertyOptional({ default: 'HTML' })
+  @ApiPropertyOptional({ default: 'HTML', enum: ['HTML', 'TEXT'] })
   @IsOptional()
-  @IsString()
+  @IsIn(['HTML', 'TEXT'])
   parseMode?: string;
 }
 
@@ -51,6 +52,11 @@ export class UpdateTemplateDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+
+  @ApiPropertyOptional({ enum: ['HTML', 'TEXT'] })
+  @IsOptional()
+  @IsIn(['HTML', 'TEXT'])
+  parseMode?: string;
 }
 
 export class PreviewTemplateDto {

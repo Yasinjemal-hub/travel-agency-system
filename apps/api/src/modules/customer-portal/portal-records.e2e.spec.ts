@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { randomBytes } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { PassportModule } from '@nestjs/passport';
@@ -9,6 +9,9 @@ import * as bcrypt from 'bcrypt';
 import { PrismaModule } from '../../prisma/prisma.module';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ReferenceService } from '../../common/references/reference.service';
+import { PassportCryptoService } from '../../common/crypto/passport-crypto.service';
+import { purgePayments } from '../payments/testing/payment-test-utils';
+import { testCrypto } from '../../common/crypto/testing/test-crypto';
 import { HttpExceptionFilter } from '../../common/filters/http-exception.filter';
 import { resetRateLimits } from '../../common/rate-limit/rate-limit.guard';
 import { CustomerAuthService } from './customer-auth.service';
@@ -57,6 +60,7 @@ d('Customer portal records: inquiries, bookings, payments, notifications (real P
     return u;
   };
   const mkSale = async (customerId: string, ref: string, agentId?: string) => {
+    const passengerId = randomUUID();
     const s = await prisma.sale.create({
       data: {
         reference: ref,
@@ -67,14 +71,14 @@ d('Customer portal records: inquiries, bookings, payments, notifications (real P
         currency: 'ETB',
         notes: SECRET.saleNote,
         segments: { create: [{ sequence: 1, airline: 'Ethiopian', flightNo: 'ET302', origin: 'ADD', destination: 'NBO', departAt: new Date(Date.now() + 10 * 864e5), arriveAt: new Date(Date.now() + 10 * 864e5 + 7.2e6), travelClass: 'Economy' }] },
-        passengers: { create: [{ fullName: 'Liya Tesfaye', firstName: 'Liya', lastName: 'Tesfaye', passengerType: 'adult', passportNumberEnc: SECRET.passport, passportHash: 'h'.repeat(64), ticketNumber: '0711234567890', dateOfBirth: new Date('1990-01-02') }] },
+        passengers: { create: [{ id: passengerId, fullName: 'Liya Tesfaye', firstName: 'Liya', lastName: 'Tesfaye', passengerType: 'adult', passportNumberEnc: testCrypto().encrypt(SECRET.passport, passengerId), passportHash: 'h'.repeat(64), ticketNumber: '0711234567890', dateOfBirth: new Date('1990-01-02') }] },
       },
     });
     made.sales.push(s.id);
     return s;
   };
   const pay = (saleId: string, ref: string, amount: number, status: 'CONFIRMED' | 'PENDING' | 'FAILED') =>
-    prisma.payment.create({ data: { paymentReference: ref, saleId, amount, currency: 'ETB', method: 'BANK_TRANSFER', status, referenceNo: SECRET.bankRef, note: SECRET.paymentNote, paidAt: new Date(), statusReason: status === 'FAILED' ? 'bounced' : null } });
+    prisma.payment.create({ data: { paymentReference: ref, saleId, amount, currency: 'ETB', method: 'BANK_TRANSFER', status, referenceNo: `${SECRET.bankRef}-${ref}`.toUpperCase(), confirmedAt: status === 'CONFIRMED' ? new Date() : null, note: SECRET.paymentNote, paidAt: new Date(), statusReason: status === 'FAILED' ? 'bounced' : null } });
 
   let a: Awaited<ReturnType<typeof mkCustomer>>;
   let b: Awaited<ReturnType<typeof mkCustomer>>;
@@ -91,7 +95,7 @@ d('Customer portal records: inquiries, bookings, payments, notifications (real P
     const mod = await Test.createTestingModule({
       imports: [ConfigModule.forRoot({ isGlobal: true }), PrismaModule, PassportModule],
       controllers: [PortalController],
-      providers: [CustomerAuthService, CustomerJwtStrategy, CustomerJwtGuard, PortalDataService, ReferenceService],
+      providers: [CustomerAuthService, CustomerJwtStrategy, CustomerJwtGuard, PortalDataService, ReferenceService, { provide: PassportCryptoService, useValue: testCrypto() }],
     }).compile();
     app = mod.createNestApplication();
     app.setGlobalPrefix('api/v1');
@@ -149,7 +153,7 @@ d('Customer portal records: inquiries, bookings, payments, notifications (real P
   afterAll(async () => {
     if (prisma) {
       await prisma.notification.deleteMany({ where: { customerId: { in: made.customers } } });
-      await prisma.payment.deleteMany({ where: { saleId: { in: made.sales } } });
+      await purgePayments(prisma, made.sales);
       await prisma.sale.deleteMany({ where: { id: { in: made.sales } } });
       await prisma.inquiry.deleteMany({ where: { id: { in: made.inquiries } } });
       await prisma.customerRefreshToken.deleteMany({ where: { customerId: { in: made.customers } } });
@@ -160,7 +164,7 @@ d('Customer portal records: inquiries, bookings, payments, notifications (real P
   });
 
   it('every new route needs a customer session', async () => {
-    for (const p of ['/portal/inquiries', `/portal/inquiries/${inqA.id}`, `/portal/trips/${saleA.id}`, '/portal/payments', '/portal/notifications']) {
+    for (const p of ['/portal/dashboard', '/portal/inquiries', '/portal/passengers', '/portal/bookings', `/portal/bookings/${saleA.id}`, '/portal/payments', '/portal/notifications']) {
       expect([p, (await call('GET', p)).status]).toEqual([p, 401]);
     }
   });
@@ -170,33 +174,31 @@ d('Customer portal records: inquiries, bookings, payments, notifications (real P
       const r = await call('GET', '/portal/inquiries', a.token);
       expect(r.status).toBe(200);
       expect(r.body.map((i: any) => i.reference).sort()).toEqual([`I-${TAG}-A1`, `I-${TAG}-A2`]);
-      expect(r.body[0].agent).toEqual({ name: agent.name });
+      expect(r.body[0].assignedAgent).toEqual({ id: agent.id, name: agent.name });
       expect(r.text).not.toContain(SECRET.staffNote);
-      expect(r.text).not.toMatch(/budget|nextFollowUpAt|internalNotes|assignedTo|"email"/);
+      expect(r.text).not.toMatch(/budget|nextFollowUpAt|internalNotes|assignedTo"|"email"/);
     });
 
     it('shows price options only once they were sent to me', async () => {
-      const sent = await call('GET', `/portal/inquiries/${inqA.id}`, a.token);
-      expect(sent.status).toBe(200);
-      expect(sent.body.options).toHaveLength(1);
-      expect(sent.body.options[0]).toMatchObject({ airline: 'Emirates', totalPrice: '30000.00', currency: 'ETB' });
-      const notYet = await call('GET', `/portal/inquiries/${inqAOpen.id}`, a.token);
-      expect(notYet.body.options).toEqual([]);
-      expect(sent.text + notYet.text).not.toContain(SECRET.staffNote);
+      const r = await call('GET', '/portal/inquiries', a.token);
+      const options = (id: string) => r.body.find((i: any) => i.id === id).options;
+      expect(options(inqA.id)).toHaveLength(1);
+      expect(options(inqA.id)[0]).toMatchObject({ airline: 'Emirates', totalPrice: '30000', currency: 'ETB' });
+      expect(options(inqAOpen.id)).toEqual([]);
     });
 
-    it("another customer's inquiry is not found (404), and a bad id is refused (400)", async () => {
-      expect((await call('GET', `/portal/inquiries/${inqB.id}`, a.token)).status).toBe(404);
-      expect((await call('GET', '/portal/inquiries/not-a-uuid', a.token)).status).toBe(400);
+    it("another customer's inquiry is never listed, and a bad booking id is refused (400)", async () => {
+      expect((await call('GET', '/portal/inquiries', a.token)).text).not.toContain(inqB.id);
+      expect((await call('GET', '/portal/bookings/not-a-uuid', a.token)).status).toBe(400);
     });
   });
 
   describe('booking detail', () => {
     it('shows my booking with balance from confirmed payments only, the agent, and ticket progress', async () => {
-      const r = await call('GET', `/portal/trips/${saleA.id}`, a.token);
+      const r = await call('GET', `/portal/bookings/${saleA.id}`, a.token);
       expect(r.status).toBe(200);
-      expect(r.body).toMatchObject({ reference: saleA.reference, ticketStatus: 'RESERVED', agent: { name: agent.name } });
-      expect(r.body.balance).toEqual({ currency: 'ETB', amountDue: '1000.00', paid: '400.00', pending: '100.00', outstanding: '600.00', paymentStatus: 'PARTIALLY_PAID' });
+      expect(r.body).toMatchObject({ reference: saleA.reference, ticketStatus: 'RESERVED', salesAgent: { id: agent.id, name: agent.name } });
+      expect(r.body).toMatchObject({ currency: 'ETB', amountDue: '1000', totalPaid: '400.00', outstandingBalance: '600.00', paymentStatus: 'PARTIAL' });
       expect(r.body.segments[0]).toMatchObject({ flightNo: 'ET302', origin: 'ADD', destination: 'NBO' });
       expect(r.body.payments.map((p: any) => [p.paymentReference, p.status])).toEqual(
         expect.arrayContaining([
@@ -208,19 +210,30 @@ d('Customer portal records: inquiries, bookings, payments, notifications (real P
     });
 
     it('never sends passport numbers, birth dates, bank references or staff notes', async () => {
-      const r = await call('GET', `/portal/trips/${saleA.id}`, a.token);
-      expect(r.body.passengers).toEqual([{ id: expect.any(String), fullName: 'Liya Tesfaye', passengerType: 'adult', ticketNumber: '0711234567890', hasPassport: true }]);
+      const r = await call('GET', `/portal/bookings/${saleA.id}`, a.token);
+      expect(r.body.passengers).toHaveLength(1);
+      expect(r.body.passengers[0]).toMatchObject({ fullName: 'Liya Tesfaye', passengerType: 'adult', ticketNumber: '0711234567890', passportMasked: expect.stringMatching(/^\*/) });
       for (const s of Object.values(SECRET)) expect(r.text).not.toContain(s);
       expect(r.text).not.toMatch(/passportNumberEnc|passportHash|dateOfBirth|referenceNo|statusReason|receivedBy|confirmedBy|"version"/);
     });
 
+    it('a refunded payment leaves the full amount owed, not more', async () => {
+      const s = await mkSale(a.id, `S-${TAG}-R`);
+      const p = await prisma.payment.create({ data: { paymentReference: `P-${TAG}-R1`, saleId: s.id, amount: 400, currency: 'ETB', method: 'CASH', status: 'REFUNDED', confirmedAt: new Date(), paidAt: new Date(), statusReason: 'returned' } });
+      await prisma.payment.create({ data: { paymentReference: `P-${TAG}-R2`, saleId: s.id, amount: -400, isRefund: true, refundOfId: p.id, currency: 'ETB', method: 'CASH', status: 'CONFIRMED', confirmedAt: new Date(), paidAt: new Date(), statusReason: 'returned' } });
+      expect((await call('GET', `/portal/bookings/${s.id}`, a.token)).body).toMatchObject({ totalPaid: '0.00', outstandingBalance: '1000.00' });
+      expect((await call('GET', '/portal/bookings', a.token)).body.find((x: any) => x.id === s.id)).toMatchObject({ totalPaid: '0.00', outstandingBalance: '1000.00' });
+      await purgePayments(prisma, [s.id]);
+      await prisma.sale.delete({ where: { id: s.id } });
+    });
+
     it("another customer's booking is not found (404)", async () => {
-      expect((await call('GET', `/portal/trips/${saleB.id}`, a.token)).status).toBe(404);
+      expect((await call('GET', `/portal/bookings/${saleB.id}`, a.token)).status).toBe(404);
     });
 
     it('the trips list now names the assigned agent', async () => {
       const r = await call('GET', '/portal/trips', a.token);
-      expect(r.body.find((t: any) => t.reference === saleA.reference).agent).toEqual({ name: agent.name });
+      expect(r.body.find((t: any) => t.reference === saleA.reference).salesAgent).toEqual({ id: agent.id, name: agent.name });
     });
   });
 
@@ -241,7 +254,7 @@ d('Customer portal records: inquiries, bookings, payments, notifications (real P
       const r = await call('GET', '/portal/notifications', a.token);
       expect(r.status).toBe(200);
       expect(r.body.map((n: any) => n.type).sort()).toEqual(['PAYMENT_REMINDER', 'SALE_CONFIRMATION']);
-      expect(r.body.find((n: any) => n.type === 'SALE_CONFIRMATION')).toMatchObject({ channel: 'TELEGRAM', status: 'SENT', body: `Your booking ${saleA.reference} is confirmed` });
+      expect(r.body.find((n: any) => n.type === 'SALE_CONFIRMATION')).toMatchObject({ channel: 'TELEGRAM', status: 'SENT', message: `Your booking ${saleA.reference} is confirmed` });
       expect(r.text).not.toMatch(/chatId|123456789|smtp down|"error"|emailData|telegramMessageId/);
       expect(r.text).not.toContain(`Welcome B ${TAG}`);
     });

@@ -9,6 +9,8 @@ import { PrismaClient } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import { PrismaModule } from '../../prisma/prisma.module';
 import { ReferenceService } from '../../common/references/reference.service';
+import { PassportCryptoService } from '../../common/crypto/passport-crypto.service';
+import { testCrypto } from '../../common/crypto/testing/test-crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { HttpExceptionFilter } from '../../common/filters/http-exception.filter';
 import { resetRateLimits } from '../../common/rate-limit/rate-limit.guard';
@@ -114,7 +116,7 @@ d('Telegram registration and customer portal (real PostgreSQL)', () => {
     const mod = await Test.createTestingModule({
       imports: [ConfigModule.forRoot({ isGlobal: true }), PrismaModule, PassportModule],
       controllers: [RegistrationController, PortalController, StaffProbeController],
-      providers: [TelegramRegistrationService, CustomerAuthService, CustomerJwtStrategy, CustomerJwtGuard, PortalDataService, ReferenceService, JwtStrategy, JwtAuthGuard, { provide: TelegramProvider, useValue: fakeTelegram }],
+      providers: [TelegramRegistrationService, CustomerAuthService, CustomerJwtStrategy, CustomerJwtGuard, PortalDataService, ReferenceService, { provide: PassportCryptoService, useValue: testCrypto() }, JwtStrategy, JwtAuthGuard, { provide: TelegramProvider, useValue: fakeTelegram }],
     }).compile();
     app = mod.createNestApplication();
     app.setGlobalPrefix('api/v1');
@@ -132,7 +134,7 @@ d('Telegram registration and customer portal (real PostgreSQL)', () => {
     base = (await app.getUrl()).replace('[::1]', 'localhost');
     prisma = app.get(PrismaService);
     regService = app.get(TelegramRegistrationService);
-    handler = new TelegramUpdateHandler(prisma as any, {} as any, {} as any, fakeTelegram as any, {} as any, regService);
+    handler = new TelegramUpdateHandler(prisma as any, {} as any, {} as any, fakeTelegram as any, {} as any, regService, undefined, { get: async () => ({ telegramSelfRegistrationEnabled: true }) } as any);
   });
 
   beforeEach(() => resetRateLimits());

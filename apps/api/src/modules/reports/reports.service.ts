@@ -19,6 +19,10 @@ export interface PaginatedReportResult<T, S = any> {
   summary?: S;
 }
 
+/** Timestamp columns: a plain day means that day in East Africa Time (DATE columns compare the day itself, below). */
+const eatStart = (d?: string) => parseStartDate(d && !d.includes('T') ? `${d}T00:00:00.000+03:00` : d);
+const eatEnd = (d?: string) => parseEndDate(d && !d.includes('T') ? `${d}T23:59:59.999+03:00` : d);
+
 function parseStartDate(d?: string): Date | undefined {
   if (!d) return undefined;
   const iso = d.includes('T') ? d : `${d}T00:00:00.000Z`;
@@ -74,6 +78,50 @@ const PAYMENT_SORT: SortMap = {
 };
 const AGENT_SORT: SortMap = { agentName: by('name'), name: by('name'), email: by('email') };
 
+/** Per-entity totals kept apart by currency (SAL-10). */
+export interface CurrencyTotals {
+  count: number;
+  last: Date | null;
+  byCurrency: Map<string, { count: number; total: Prisma.Decimal }>;
+}
+
+export function addCurrencyTotal(
+  map: Map<string, CurrencyTotals>,
+  id: string,
+  currency: string,
+  count: number,
+  amount: Prisma.Decimal | null | undefined,
+  last: Date | null,
+) {
+  const entry = map.get(id) ?? { count: 0, last: null, byCurrency: new Map() };
+  entry.count += count;
+  if (last && (!entry.last || last > entry.last)) entry.last = last;
+  const cur = entry.byCurrency.get(currency) ?? { count: 0, total: new Prisma.Decimal(0) };
+  cur.count += count;
+  cur.total = cur.total.add(amount ?? 0);
+  entry.byCurrency.set(currency, cur);
+  map.set(id, entry);
+}
+
+/** The currency with most bookings (ties: ETB first, then alphabetical). */
+export function primaryCurrency(t: CurrencyTotals): { currency: string; total: Prisma.Decimal } | null {
+  const list = [...t.byCurrency.entries()].sort(
+    (a, b) => b[1].count - a[1].count || (a[0] === 'ETB' ? -1 : b[0] === 'ETB' ? 1 : a[0].localeCompare(b[0])),
+  );
+  return list.length ? { currency: list[0][0], total: list[0][1].total } : null;
+}
+
+export function currencyList(t: CurrencyTotals): Array<{ currency: string; count: number; total: string }> {
+  return [...t.byCurrency.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([currency, v]) => ({ currency, count: v.count, total: toMoney(v.total) }));
+}
+
+/** "1,200.00 ETB; 300.00 USD" for exports: every currency, never summed. */
+export function currencyListText(list: Array<{ currency: string; total: string }> | undefined): string {
+  return (list ?? []).map((x) => `${x.total} ${x.currency}`).join('; ');
+}
+
 @Injectable()
 export class ReportsService {
   constructor(private readonly prisma: PrismaService) {}
@@ -104,8 +152,8 @@ export class ReportsService {
       if (status.toLowerCase() === 'inactive') where.isActive = false;
     }
 
-    const startDate = parseStartDate(query.startDate);
-    const endDate = parseEndDate(query.endDate);
+    const startDate = eatStart(query.startDate);
+    const endDate = eatEnd(query.endDate);
     if (startDate || endDate) {
       where.createdAt = {};
       if (startDate) where.createdAt.gte = startDate;
@@ -173,26 +221,25 @@ export class ReportsService {
     const inqMap = new Map<string, number>();
     for (const inq of inquiriesCount) inqMap.set(inq.customerId, inq._count);
 
-    const salesMap = new Map<string, { count: number; spent: Prisma.Decimal; currency: string; last: Date | null }>();
+    // SAL-10: one entry per (customer, currency); amounts in different currencies are never added together.
+    const salesMap = new Map<string, CurrencyTotals>();
     for (const s of salesAggregate) {
-      salesMap.set(s.customerId, {
-        count: s._count,
-        spent: s._sum.amountDue || new Prisma.Decimal(0),
-        currency: s.currency,
-        last: s._max?.saleDate ?? null,
-      });
+      addCurrencyTotal(salesMap, s.customerId, s.currency, s._count, s._sum.amountDue, s._max?.saleDate ?? null);
     }
 
     const isSupportAgent = actor?.role === UserRole.SUPPORT_AGENT;
 
     const enriched = data.map((c) => {
       const s = salesMap.get(c.id);
+      const primary = s ? primaryCurrency(s) : null;
       return {
         ...c,
         totalInquiries: inqMap.get(c.id) || 0,
         totalSales: isSupportAgent ? 0 : s?.count || 0,
-        totalSpent: isSupportAgent ? '0.00' : s ? toMoney(s.spent) : '0.00',
-        currency: s?.currency || 'ETB',
+        // Headline amount: ONE currency only (the one with most bookings). All currencies are in totalsByCurrency.
+        totalSpent: isSupportAgent || !primary ? '0.00' : toMoney(primary.total),
+        currency: primary?.currency || 'ETB',
+        totalsByCurrency: isSupportAgent || !s ? [] : currencyList(s),
         lastBookingDate: isSupportAgent ? null : s?.last ?? null,
       };
     });
@@ -225,8 +272,8 @@ export class ReportsService {
     if (status) where.status = status;
     if (salesAgentId) where.assignedTo = salesAgentId;
 
-    const startDate = parseStartDate(query.startDate);
-    const endDate = parseEndDate(query.endDate);
+    const startDate = eatStart(query.startDate);
+    const endDate = eatEnd(query.endDate);
     if (startDate || endDate) {
       where.createdAt = {};
       if (startDate) where.createdAt.gte = startDate;
@@ -429,8 +476,8 @@ export class ReportsService {
       where.sale = { salesAgentId: query.salesAgentId };
     }
 
-    const startDate = parseStartDate(query.startDate);
-    const endDate = parseEndDate(query.endDate);
+    const startDate = eatStart(query.startDate);
+    const endDate = eatEnd(query.endDate);
     if (startDate || endDate) {
       where.paidAt = {};
       if (startDate) where.paidAt.gte = startDate;
@@ -739,25 +786,21 @@ export class ReportsService {
     const convertedMap = new Map<string, number>();
     for (const c of inquiriesConverted) if (c.assignedTo) convertedMap.set(c.assignedTo, c._count);
 
-    const salesMap = new Map<string, { count: number; total: Prisma.Decimal; currency: string }>();
+    const salesMap = new Map<string, CurrencyTotals>();
     for (const s of salesData) {
-      if (s.salesAgentId) {
-        salesMap.set(s.salesAgentId, {
-          count: s._count,
-          total: s._sum.amountDue || new Prisma.Decimal(0),
-          currency: s.currency,
-        });
-      }
+      if (s.salesAgentId) addCurrencyTotal(salesMap, s.salesAgentId, s.currency, s._count, s._sum.amountDue, null);
     }
 
     const enriched = agents.map((agent) => {
       const assigned = assignedMap.get(agent.id) || 0;
       const converted = convertedMap.get(agent.id) || 0;
       const rate = assigned > 0 ? Number(((converted / assigned) * 100).toFixed(2)) : 0;
-      const sale = salesMap.get(agent.id) || {
-        count: 0,
-        total: new Prisma.Decimal(0),
-        currency: query.currency || 'ETB',
+      const totals = salesMap.get(agent.id);
+      const primary = totals ? primaryCurrency(totals) : null;
+      const sale = {
+        count: totals?.count ?? 0,
+        total: primary?.total ?? new Prisma.Decimal(0),
+        currency: primary?.currency ?? (query.currency || 'ETB'),
       };
 
       return {
@@ -770,6 +813,7 @@ export class ReportsService {
         salesCount: sale.count,
         totalSalesAmount: toMoney(sale.total),
         currency: sale.currency,
+        totalsByCurrency: totals ? currencyList(totals) : [],
       };
     });
 

@@ -181,10 +181,11 @@ export class CustomersController {
   }
 
   @Post('merge')
+  @SkipAutoAudit()
   @RequirePermission('CUSTOMERS', 'UPDATE')
   @ApiOperation({ summary: 'Merge two duplicate customer records (CUS-07)' })
-  merge(@Body() dto: MergeCustomersDto) {
-    return this.customersService.merge(dto);
+  merge(@Body() dto: MergeCustomersDto, @CurrentUser('role') role: UserRole, @AuditCtx() audit: AuditContext) {
+    return this.customersService.merge(dto, role, audit);
   }
 }
 

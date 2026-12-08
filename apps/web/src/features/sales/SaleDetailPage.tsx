@@ -27,6 +27,7 @@ import { formatCalendarDate, formatDateTime, formatMoney, isoToEatParts } from '
 import { SALES_ROLES, can, isManagerial } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 import { PAYMENT_METHODS, PAYMENT_METHOD_LABEL, PAYMENT_STATUS, TICKET_STATUS, isSaleClosed, saleStatusChoices, type PaymentMethod, type TicketStatus } from '@/lib/workflow';
+import { Attachments, UploadButton } from '../shared/Attachments';
 import { Field, HistoryTimeline, StaffCombobox } from '../shared/records';
 import {
   GENDER_LABEL,
@@ -65,8 +66,9 @@ import {
   type PaymentValues,
   type RefundValues,
 } from './saleForm';
+import { Reminders, RescheduleDialog } from './FlightChanges';
 
-const TABS = ['payments', 'flights', 'passengers', 'history'] as const;
+const TABS = ['payments', 'flights', 'passengers', 'files', 'history'] as const;
 type Tab = (typeof TABS)[number];
 const NONE = '__none';
 const endOfTodayEat = () => new Date(`${isoToEatParts(new Date().toISOString()).date}T23:59:59`);
@@ -156,6 +158,7 @@ export default function SaleDetailPage() {
                 <TabsTrigger value="payments">Payments ({payments.data?.data.length ?? '…'})</TabsTrigger>
                 <TabsTrigger value="flights">Flights ({sale.segments.length})</TabsTrigger>
                 <TabsTrigger value="passengers">Passengers ({sale.passengers.length})</TabsTrigger>
+                <TabsTrigger value="files">Files</TabsTrigger>
                 <TabsTrigger value="history">History</TabsTrigger>
               </TabsList>
             </div>
@@ -163,10 +166,13 @@ export default function SaleDetailPage() {
               <PaymentsTab sale={sale} payments={payments.data?.data} loading={payments.isLoading} error={payments.isError ? payments.error : undefined} onRetry={() => payments.refetch()} />
             </TabsContent>
             <TabsContent value="flights" className="pt-4">
-              <FlightsTab segments={sale.segments} />
+              <FlightsTab sale={sale} canUpdate={can(user?.role, 'SALES', 'UPDATE') && !isSaleClosed(sale.ticketStatus)} />
             </TabsContent>
             <TabsContent value="passengers" className="pt-4">
               <PassengersTab sale={sale} canUpdate={canEditPassengers} />
+            </TabsContent>
+            <TabsContent value="files" className="pt-4">
+              <Attachments owner="sales" id={sale.id} canAdd={can(user?.role, 'SALES', 'UPDATE')} />
             </TabsContent>
             <TabsContent value="history" className="pt-4">
               <HistoryTimeline entries={history.data?.data} loading={history.isLoading} />
@@ -575,8 +581,26 @@ function ReassignDialog({ sale, onClose }: { sale: SaleDetail; onClose: () => vo
 
 // ───────────────────────── flights ─────────────────────────
 
-function FlightsTab({ segments }: { segments: Segment[] }) {
-  if (!segments.length) return <EmptyState icon={<Plane className="size-6" />} title="No flights on this sale" />;
+function FlightsTab({ sale, canUpdate }: { sale: SaleDetail; canUpdate: boolean }) {
+  const [moving, setMoving] = useState(false);
+  if (!sale.segments.length) return <EmptyState icon={<Plane className="size-6" />} title="No flights on this sale" />;
+  return (
+    <>
+      {canUpdate && (
+        <div className="mb-4 flex justify-end">
+          <Button variant="outline" onClick={() => setMoving(true)}>
+            <Pencil className="size-4" /> Change flights
+          </Button>
+        </div>
+      )}
+      <FlightList segments={sale.segments} />
+      <Reminders saleId={sale.id} />
+      {moving && <RescheduleDialog sale={sale} onClose={() => setMoving(false)} />}
+    </>
+  );
+}
+
+function FlightList({ segments }: { segments: Segment[] }) {
   return (
     <ol aria-label="Flights" className="space-y-3">
       {[...segments]
@@ -905,6 +929,7 @@ function PaymentsTab({ sale, payments, loading, error, onRetry }: { sale: SaleDe
                   {p.isRefund ? '− ' : ''}
                   {formatMoney(p.amount, p.currency)}
                 </span>
+                {can(user?.role, 'PAYMENTS', 'CREATE') && <UploadButton owner="payments" id={p.id} label="Add receipt" size="sm" />}
                 {canManage && p.status === 'PENDING' && (
                   <span className="inline-flex gap-1">
                     <Button size="sm" disabled={!!deciding} onClick={() => decide(p, 'CONFIRMED')}>

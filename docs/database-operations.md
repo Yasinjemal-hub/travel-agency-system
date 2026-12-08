@@ -19,7 +19,7 @@
   pg_dump -U postgres -h localhost -F c -b -v -f "backups\travel_agency_$date.dump" travel-agency
   ```
 - **Retention Policy:**
-  - Daily backups: retain **14 days**
+  - Daily backups: retain **30 days** (BAK-01)
   - Weekly backups (Sunday): retain **8 weeks**
   - Monthly backups (1st of month): retain **12 months**
 
@@ -34,7 +34,7 @@
    ```
 3. **Verify row counts & migration state:**
    ```powershell
-   $env:DATABASE_URL="postgresql://postgres:Yasu1996@localhost:5432/travel_agency_restore_test?schema=public"
+   $env:DATABASE_URL="postgresql://postgres:<DB_PASSWORD>@localhost:5432/travel_agency_restore_test?schema=public"
    npx prisma migrate status --schema=apps/api/prisma/schema.prisma
    ```
 

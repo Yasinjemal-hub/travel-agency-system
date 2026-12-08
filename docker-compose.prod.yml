@@ -1,0 +1,41 @@
+# Production override (SEC-04, BAK-01):
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# Requires in .env: DOMAIN (e.g. crm.example.et), LETSENCRYPT_EMAIL, FRONTEND_URL=https://<DOMAIN>, TRUST_PROXY=1.
+# First certificate (once, BEFORE `web` starts: the HTTPS server block cannot load without it, so nginx would refuse
+# to start). Port 80 must be free and the DNS name must already point at this server:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml run --rm -p 80:80 --entrypoint certbot certbot \
+#     certonly --standalone -d "$DOMAIN" --email "$LETSENCRYPT_EMAIL" --agree-tos --no-eff-email
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# Renewals then use the webroot served by `web` (the certbot service below). NOT VERIFIED on a real host yet.
+services:
+  web:
+    ports: !override
+      - '80:80'
+      - '443:443'
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
+    volumes:
+      - ./apps/web/nginx.tls.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - letsencrypt:/etc/letsencrypt:ro
+      - certbot_webroot:/var/www/certbot:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- --no-check-certificate https://127.0.0.1/ >/dev/null || exit 1']
+
+  certbot:
+    image: certbot/certbot:latest
+    restart: unless-stopped
+    volumes:
+      - letsencrypt:/etc/letsencrypt
+      - certbot_webroot:/var/www/certbot
+    # Renews twice a day when due; nginx picks the new certificate up on its next reload (weekly restart or manual).
+    entrypoint: ['/bin/sh', '-c', 'trap exit TERM; while :; do certbot renew --webroot -w /var/www/certbot --quiet; sleep 12h & wait $${!}; done']
+
+  api:
+    environment:
+      NODE_ENV: production
+      TRUST_PROXY: ${TRUST_PROXY:-1}
+
+volumes:
+  letsencrypt:
+  certbot_webroot:

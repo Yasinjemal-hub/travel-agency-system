@@ -12,29 +12,9 @@ import {
   PreviewTemplateDto,
 } from './dto/template.dto';
 import { NotificationType } from '@prisma/client';
+import { ALLOWED_PLACEHOLDERS, PLACEHOLDERS_BY_TYPE, placeholdersFor, renderTemplateBody, SAMPLE_TEMPLATE_DATA, telegramHtmlProblems, unknownPlaceholders } from './template-render';
 
-export const ALLOWED_PLACEHOLDERS = [
-  '{customer_name}',
-  '{route}',
-  '{departure_date}',
-  '{departure_time}',
-  '{airline}',
-  '{flight_no}',
-  '{pnr}',
-  '{options}',
-  '{agency_phone}',
-];
-
-/**
- * Escapes characters for Telegram HTML mode (SEC-06, TPL-05)
- */
-export function escapeTelegramHtml(text: string): string {
-  if (!text) return '';
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-}
+export { ALLOWED_PLACEHOLDERS, escapeTelegramHtml } from './template-render';
 
 @Injectable()
 export class TemplatesService {
@@ -44,16 +24,20 @@ export class TemplatesService {
   ) {}
 
   /**
-   * TPL-02: Validates that body only contains allowed placeholders
+   * TPL-02: only allowed placeholders; TPL-05: for HTML templates, only markup Telegram accepts, properly closed.
+   * A bad template is refused when it is saved, never discovered when a customer message fails.
    */
-  private validatePlaceholders(body: string): void {
-    const foundPlaceholders = body.match(/\{[a-zA-Z0-9_]+\}/g) || [];
-    const invalid = foundPlaceholders.filter((ph) => !ALLOWED_PLACEHOLDERS.includes(ph));
-
+  private validateBody(type: NotificationType, body: string, parseMode: string): void {
+    const allowed = placeholdersFor(type);
+    const invalid = unknownPlaceholders(body, allowed);
     if (invalid.length > 0) {
       throw new BadRequestException(
-        `Unknown placeholders rejected: ${invalid.join(', ')}. Allowed: ${ALLOWED_PLACEHOLDERS.join(', ')} (TPL-02)`,
+        `Unknown placeholders rejected: ${invalid.join(', ')}. Allowed for this message type: ${allowed.join(', ')} (TPL-02)`,
       );
+    }
+    if (parseMode.toUpperCase() === 'HTML') {
+      const problems = telegramHtmlProblems(body);
+      if (problems.length) throw new BadRequestException(`The template markup would be rejected by Telegram: ${problems.join('; ')} (TPL-05)`);
     }
   }
 
@@ -61,13 +45,7 @@ export class TemplatesService {
    * TPL-03: Render function used by BOTH preview and actual sending
    */
   renderTemplate(body: string, data: Record<string, string>): string {
-    let rendered = body;
-    for (const [key, value] of Object.entries(data)) {
-      const placeholder = `{${key}}`;
-      const escapedValue = escapeTelegramHtml(value);
-      rendered = rendered.split(placeholder).join(escapedValue);
-    }
-    return rendered;
+    return renderTemplateBody(body, data);
   }
 
   async findAll() {
@@ -83,7 +61,7 @@ export class TemplatesService {
   }
 
   async create(dto: CreateTemplateDto, userId: string) {
-    this.validatePlaceholders(dto.body);
+    this.validateBody(dto.type, dto.body, dto.parseMode || 'HTML');
 
     const created = await this.prisma.messageTemplate.create({
       data: {
@@ -115,11 +93,11 @@ export class TemplatesService {
     return created;
   }
 
-  async update(id: string, dto: UpdateTemplateDto) {
+  async update(id: string, dto: UpdateTemplateDto, userId?: string) {
     const template = await this.findOne(id);
 
-    if (dto.body) {
-      this.validatePlaceholders(dto.body);
+    if (dto.body !== undefined || dto.parseMode !== undefined) {
+      this.validateBody(template.type, dto.body ?? template.body, dto.parseMode ?? template.parseMode);
     }
 
     // TPL-01: Ensure at least one active template per type remains
@@ -140,23 +118,25 @@ export class TemplatesService {
         ...(dto.name && { name: dto.name }),
         ...(dto.body && { body: dto.body }),
         ...(dto.isActive !== undefined && { isActive: dto.isActive }),
+        ...(dto.parseMode && { parseMode: dto.parseMode }),
       },
     });
 
     if (this.auditService) {
       await this.auditService.log({
+        userId: userId ?? null,
         action: 'TEMPLATE_UPDATED',
         entityType: 'template',
         entityId: id,
-        before: { name: template.name, body: template.body, isActive: template.isActive },
-        after: { name: updated.name, body: updated.body, isActive: updated.isActive },
+        before: { name: template.name, body: template.body, isActive: template.isActive, parseMode: template.parseMode },
+        after: { name: updated.name, body: updated.body, isActive: updated.isActive, parseMode: updated.parseMode },
       });
     }
 
     return updated;
   }
 
-  async remove(id: string) {
+  async remove(id: string, userId?: string) {
     const template = await this.findOne(id);
 
     const otherActive = await this.prisma.messageTemplate.count({
@@ -172,6 +152,7 @@ export class TemplatesService {
 
     if (this.auditService) {
       await this.auditService.log({
+        userId: userId ?? null,
         action: 'TEMPLATE_DELETED',
         entityType: 'template',
         entityId: id,
@@ -190,26 +171,18 @@ export class TemplatesService {
     const template = await this.findOne(id);
     const bodyToRender = dto.customBody || template.body;
 
-    const sampleDefaults: Record<string, string> = {
-      customer_name: 'Abebe Bikila',
-      route: 'ADD -> DXB',
-      departure_date: '01/12/2026',
-      departure_time: '08:00',
-      airline: 'Ethiopian Airlines',
-      flight_no: 'ET 600',
-      pnr: 'AB12CD',
-      options: '1. ET 600: 25,000 ETB (Direct)\n2. EK 724: 28,500 ETB (1 stop)',
-      agency_phone: '+251 11 661 0000',
-    };
-
-    const data = { ...sampleDefaults, ...(dto.sampleData || {}) };
-    const rendered = this.renderTemplate(bodyToRender, data);
+    const data = { ...SAMPLE_TEMPLATE_DATA, ...(dto.sampleData || {}) };
+    const rendered = renderTemplateBody(bodyToRender, data, template.parseMode?.toUpperCase() !== 'TEXT');
 
     return {
       templateId: template.id,
       parseMode: template.parseMode,
       rendered,
     };
+  }
+
+  getPlaceholdersByType() {
+    return PLACEHOLDERS_BY_TYPE;
   }
 
   getAllowedPlaceholders() {

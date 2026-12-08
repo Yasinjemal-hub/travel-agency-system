@@ -26,6 +26,8 @@ import FinancialAnalyticsPage from './features/analytics/FinancialAnalyticsPage'
 import SalesPerformancePage from './features/analytics/SalesPerformancePage';
 import CustomerReportsPage from './features/reports/CustomerReportsPage';
 import InquiryReportsPage from './features/reports/InquiryReportsPage';
+import MessagesPage from './features/messages/MessagesPage';
+import StandardReportPage from './features/reports/StandardReportPage';
 import SalesReportsPage from './features/reports/SalesReportsPage';
 import PaymentReportsPage from './features/reports/PaymentReportsPage';
 import RevenueReportsPage from './features/reports/RevenueReportsPage';
@@ -35,6 +37,8 @@ import StaffListPage from './features/staff/StaffListPage';
 import StaffFormPage from './features/staff/StaffFormPage';
 import StaffDetailPage from './features/staff/StaffDetailPage';
 import DestinationListPage from './features/destinations/DestinationListPage';
+import TemplatesPage from './features/admin/TemplatesPage';
+import SettingsPage from './features/admin/SettingsPage';
 import PortalRoutes from './portal/PortalPages';
 import RegisterTelegramPage from './portal/RegisterTelegramPage';
 
@@ -92,6 +96,8 @@ export default function App() {
         <Route path="/reports/payments" element={<PaymentReportsPage />} />
         <Route path="/reports/revenue" element={<RevenueReportsPage />} />
         <Route path="/reports/agents" element={<AgentReportsPage />} />
+        <Route path="/reports/:reportKey" element={<StandardReportPage />} />
+        <Route path="/messages" element={<MessagesPage />} />
         <Route path="/system/audit-logs" element={<AuditLogsPage />} />
         <Route path="/audit-logs" element={<Navigate to="/system/audit-logs" replace />} />
         <Route path="/change-password" element={<ChangePasswordPage />} />
@@ -117,6 +123,8 @@ export default function App() {
         <Route path="/staff/:id" element={<StaffDetailPage />} />
         <Route path="/staff/:id/edit" element={<StaffFormPage />} />
         <Route path="/destinations" element={<DestinationListPage />} />
+        <Route path="/admin/templates" element={<TemplatesPage />} />
+        <Route path="/admin/settings" element={<SettingsPage />} />
         <Route
           path="*"
           element={

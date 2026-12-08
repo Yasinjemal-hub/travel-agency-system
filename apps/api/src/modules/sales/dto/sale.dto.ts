@@ -191,6 +191,29 @@ export class CreateSaleDto extends SalePriceFields {
 }
 
 /** PATCH /sales/:id. `version` must be the version you read; send null to clear notes, pnr or discount. */
+/** SAL-08: the airline (or the customer) moved the flights of a sale that is already paid or ticketed. Prices do not change. */
+export class RescheduleSaleDto {
+  @ApiProperty({ example: 1, description: 'Version of the sale this change is based on (optimistic locking)' })
+  @IsInt()
+  @Min(1)
+  version!: number;
+
+  @ApiProperty({ maxLength: 500 })
+  @Transform(trim)
+  @IsString()
+  @IsNotEmpty({ message: 'Say why the flights change' })
+  @MaxLength(500)
+  reason!: string;
+
+  @ApiProperty({ type: [SaleSegmentDto], description: 'All segments, in travel order' })
+  @IsArray()
+  @ArrayMinSize(1, { message: 'A sale needs at least one segment (SAL-01)' })
+  @ArrayMaxSize(16)
+  @ValidateNested({ each: true })
+  @Type(() => SaleSegmentDto)
+  segments!: SaleSegmentDto[];
+}
+
 export class UpdateSaleDto extends SalePriceFields {
   @ApiProperty({ example: 1, description: 'Version of the sale this change is based on (optimistic locking)' })
   @IsInt()
@@ -351,4 +374,19 @@ export class SaleListQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsCalendarDate()
   saleDateTo?: string;
+
+  @ApiPropertyOptional({ description: 'Tickets issued on or after this day (Addis Ababa)' })
+  @IsOptional()
+  @IsCalendarDate()
+  issuedFrom?: string;
+
+  @ApiPropertyOptional({ description: 'Tickets issued on or before this day (Addis Ababa)' })
+  @IsOptional()
+  @IsCalendarDate()
+  issuedTo?: string;
+
+  @ApiPropertyOptional({ enum: ['true'], description: 'Only sales that are paid, ticketed or travelled' })
+  @IsOptional()
+  @IsIn(['true'])
+  confirmed?: 'true';
 }

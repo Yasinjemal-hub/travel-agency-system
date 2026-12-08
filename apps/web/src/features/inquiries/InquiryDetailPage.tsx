@@ -1,16 +1,18 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { useForm, useWatch, type Resolver } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { AlertTriangle, ArrowRightLeft, CalendarClock, CheckCircle2, ChevronDown, Info, Loader2, MessageSquareText, Pencil, Plane, Plus, Send, ShoppingCart, UserCheck, UserPlus } from 'lucide-react';
+import { AlertTriangle, ArrowRightLeft, CalendarClock, CheckCircle2, ChevronDown, Copy, Info, Loader2, MessageSquareText, Pencil, Plane, Plus, Send, ShoppingCart, Trash2, UserCheck, UserPlus } from 'lucide-react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { useAuth } from '@/auth/AuthProvider';
+import { useConfirm } from '@/components/app/ConfirmDialog';
 import { DatePicker, DateTimePicker } from '@/components/app/DatePickers';
 import { PageHeader } from '@/components/app/PageHeader';
 import { StatusBadge } from '@/components/app/StatusBadge';
 import { EmptyState, ErrorState } from '@/components/app/States';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Checkbox } from '@/components/ui/checkbox';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
@@ -34,12 +36,14 @@ import {
   useInquiryHistory,
   useInquiryStatus,
   useOptionsPreview,
+  useRemoveOption,
   useSendOptions,
   useUpdateInquiry,
+  useUpdateOption,
   type InquiryDetail,
   type InquiryOption,
 } from './api';
-import { EMPTY_OPTION, optionSchema, optionTotal, toOptionPayload, type OptionFormValues } from './inquiryForm';
+import { EMPTY_OPTION, fromOption, optionSchema, optionTotal, toOptionPayload, type OptionFormValues } from './inquiryForm';
 
 /** Statuses that need a short reason from the person changing them. */
 const NEEDS_REASON: InquiryStatus[] = ['CANCELLED', 'CLOSED'];
@@ -408,7 +412,9 @@ function FollowUpDialog({ inq, onClose }: { inq: InquiryDetail; onClose: () => v
 // ───────────────────────── options ─────────────────────────
 
 function OptionsTab({ inq, canWork }: { inq: InquiryDetail; canWork: boolean }) {
-  const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<InquiryOption | 'new' | null>(null);
+  const remove = useRemoveOption(inq.id);
+  const confirm = useConfirm();
   const [sending, setSending] = useState(false);
   const [converting, setConverting] = useState<InquiryOption | null>(null);
   const { user } = useAuth();
@@ -416,11 +422,21 @@ function OptionsTab({ inq, canWork }: { inq: InquiryDetail; canWork: boolean }) 
   const canConvert = canWork && inq.status === 'RESPONSE_SENT';
   const convertWhy = inq.status === 'PRICE_CONFIRMED' ? 'Send the options to the customer (status “Response sent”) before converting.' : undefined;
 
+  const removeOption = async (o: InquiryOption) => {
+    if (!(await confirm({ title: `Remove the ${o.airline} option?`, description: 'Messages already sent to the customer keep it.', confirmText: 'Remove', destructive: true }))) return;
+    try {
+      await remove.mutateAsync(o.id);
+      toast.success('Price option removed');
+    } catch (e) {
+      toast.error(errorText(e, 'Could not remove the option.'));
+    }
+  };
+
   return (
     <>
       {canWork && (
         <div className="mb-4 flex flex-wrap justify-end gap-2">
-          <Button variant="outline" onClick={() => setAdding(true)}>
+          <Button variant="outline" onClick={() => setEditing('new')}>
             <Plus className="size-4" /> Add price option
           </Button>
           {canSend && inq.options.length > 0 && (
@@ -469,7 +485,13 @@ function OptionsTab({ inq, canWork }: { inq: InquiryDetail; canWork: boolean }) 
                 </dl>
               )}
               {canWork && (
-                <div className="mt-3 flex justify-end">
+                <div className="mt-3 flex justify-end gap-2">
+                  <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" aria-label={`Remove the ${o.airline} option`} disabled={remove.isPending} onClick={() => removeOption(o)}>
+                    <Trash2 className="size-4" />
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setEditing(o)}>
+                    <Pencil className="size-4" /> Edit
+                  </Button>
                   <Why reason={!canConvert ? convertWhy : undefined}>
                     <Button size="sm" variant={canConvert ? 'default' : 'outline'} disabled={!canConvert} onClick={() => setConverting(o)}>
                       <ShoppingCart className="size-4" /> Convert to sale
@@ -481,7 +503,7 @@ function OptionsTab({ inq, canWork }: { inq: InquiryDetail; canWork: boolean }) 
           ))}
         </ul>
       )}
-      {adding && <AddOptionDialog inq={inq} onClose={() => setAdding(false)} />}
+      {editing && <OptionDialog inq={inq} option={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} />}
       {sending && <SendOptionsDialog inq={inq} onClose={() => setSending(false)} />}
       {converting && <ConvertDialog inq={inq} option={converting} onClose={() => setConverting(null)} />}
     </>
@@ -497,12 +519,14 @@ function Detail({ label, children, wide }: { label: string; children: ReactNode;
   );
 }
 
-function AddOptionDialog({ inq, onClose }: { inq: InquiryDetail; onClose: () => void }) {
+function OptionDialog({ inq, option, onClose }: { inq: InquiryDetail; option?: InquiryOption; onClose: () => void }) {
   const add = useAddOption(inq.id);
+  const update = useUpdateOption(inq.id, option?.id ?? '');
+  const save = option ? update : add;
   const inFlight = useRef(false);
   const form = useForm<OptionFormValues>({
     resolver: zodResolver(optionSchema) as unknown as Resolver<OptionFormValues>,
-    defaultValues: { ...EMPTY_OPTION, travelClass: inq.travelClass ? TRAVEL_CLASS_LABEL[inq.travelClass] : 'Economy', airline: inq.preferredAirline ?? '' },
+    defaultValues: option ? fromOption(option) : { ...EMPTY_OPTION, travelClass: inq.travelClass ? TRAVEL_CLASS_LABEL[inq.travelClass] : 'Economy', airline: inq.preferredAirline ?? '' },
   });
   const fares = useWatch({ control: form.control, name: ['fareAdult', 'fareChild', 'fareInfant', 'currency'] });
   const total = optionTotal({ fareAdult: fares[0] ?? '', fareChild: fares[1] ?? '', fareInfant: fares[2] ?? '' }, inq);
@@ -511,11 +535,11 @@ function AddOptionDialog({ inq, onClose }: { inq: InquiryDetail; onClose: () => 
     if (inFlight.current) return;
     inFlight.current = true;
     try {
-      await add.mutateAsync(toOptionPayload(v));
-      toast.success('Price option added');
+      await save.mutateAsync(toOptionPayload(v));
+      toast.success(option ? 'Price option updated' : 'Price option added');
       onClose();
     } catch (e) {
-      if (!applyApiErrors(form, e)) toast.error(errorText(e, 'Could not add the option.'));
+      if (!applyApiErrors(form, e)) toast.error(errorText(e, 'Could not save the option.'));
     } finally {
       inFlight.current = false;
     }
@@ -555,7 +579,7 @@ function AddOptionDialog({ inq, onClose }: { inq: InquiryDetail; onClose: () => 
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Add price option</DialogTitle>
+          <DialogTitle>{option ? 'Edit price option' : 'Add price option'}</DialogTitle>
           <DialogDescription>Times are Addis Ababa time (EAT). The system calculates the exact total.</DialogDescription>
         </DialogHeader>
         <Form {...form}>
@@ -597,8 +621,8 @@ function AddOptionDialog({ inq, onClose }: { inq: InquiryDetail; onClose: () => 
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" form="add-option" disabled={add.isPending}>
-            {add.isPending && <Loader2 className="size-4 animate-spin" aria-hidden />} Add option
+          <Button type="submit" form="add-option" disabled={save.isPending}>
+            {save.isPending && <Loader2 className="size-4 animate-spin" aria-hidden />} {option ? 'Save' : 'Add option'}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -606,19 +630,31 @@ function AddOptionDialog({ inq, onClose }: { inq: InquiryDetail; onClose: () => 
   );
 }
 
+const isExpired = (o: InquiryOption) => !!o.expiresAt && new Date(o.expiresAt) <= new Date();
+
 function SendOptionsDialog({ inq, onClose }: { inq: InquiryDetail; onClose: () => void }) {
-  const preview = useOptionsPreview(inq.id, true);
+  // Expired prices start unticked: the API refuses to send them.
+  const [chosen, setChosen] = useState(() => inq.options.filter((o) => !isExpired(o)).map((o) => o.id));
+  const preview = useOptionsPreview(inq.id, chosen);
   const send = useSendOptions(inq.id);
   const status = useInquiryStatus(inq.id);
   const p = preview.data;
 
   const viaTelegram = async () => {
     try {
-      await send.mutateAsync();
+      await send.mutateAsync(chosen);
       toast.success('Options queued for the customer on Telegram');
       onClose();
     } catch (e) {
       toast.error(errorText(e, 'Could not send the options.'));
+    }
+  };
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(p?.renderedText ?? '');
+      toast.success('Message copied');
+    } catch {
+      toast.error('Could not copy. Select the text and copy it by hand.');
     }
   };
   // When the options went out another way (phone, e-mail, in person), record that the customer has them.
@@ -639,7 +675,20 @@ function SendOptionsDialog({ inq, onClose }: { inq: InquiryDetail; onClose: () =
           <DialogTitle>Options for {inq.customer.fullName}</DialogTitle>
           <DialogDescription>This is the message the customer receives.</DialogDescription>
         </DialogHeader>
-        {preview.isLoading ? (
+        <ul aria-label="Options to send" className="space-y-2">
+          {inq.options.map((o) => (
+            <li key={o.id}>
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox checked={chosen.includes(o.id)} disabled={isExpired(o)} onCheckedChange={(v) => setChosen(inq.options.map((x) => x.id).filter((x) => (x === o.id ? v === true : chosen.includes(x))))} />
+                {o.airline} · {o.flightNumbers} · {formatMoney(o.totalPrice, o.currency)}
+                {isExpired(o) && <span className="text-destructive">(price expired)</span>}
+              </label>
+            </li>
+          ))}
+        </ul>
+        {!chosen.length ? (
+          <p className="py-6 text-center text-sm text-muted-foreground">Choose at least one option to send.</p>
+        ) : preview.isLoading ? (
           <Skeleton className="h-48 w-full" />
         ) : preview.isError ? (
           <ErrorState title="Could not prepare the message" error={preview.error} onRetry={() => preview.refetch()} />
@@ -649,8 +698,7 @@ function SendOptionsDialog({ inq, onClose }: { inq: InquiryDetail; onClose: () =
               <div role="alert" className="flex gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
                 <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
                 <div>
-                  <p className="font-medium">The customer has no linked Telegram chat.</p>
-                  {p.message && p.message !== 'The customer has no linked Telegram chat.' && <p>{p.message}</p>}
+                  <p>{p.message}</p>
                 </div>
               </div>
             )}
@@ -661,12 +709,15 @@ function SendOptionsDialog({ inq, onClose }: { inq: InquiryDetail; onClose: () =
           <Button variant="outline" onClick={onClose}>
             Close
           </Button>
+          <Button variant="outline" disabled={!chosen.length || !p?.renderedText} onClick={copy}>
+            <Copy className="size-4" /> Copy text
+          </Button>
           {inq.status === 'PRICE_CONFIRMED' && (
             <Button variant="outline" disabled={status.isPending} onClick={markSent}>
               {status.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <ArrowRightLeft className="size-4" />} I sent them another way
             </Button>
           )}
-          <Button disabled={!p?.canSendViaTelegram || send.isPending} onClick={viaTelegram}>
+          <Button disabled={!chosen.length || preview.isFetching || !p?.canSendViaTelegram || send.isPending} onClick={viaTelegram}>
             {send.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Send className="size-4" />} Send on Telegram
           </Button>
         </DialogFooter>

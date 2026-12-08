@@ -1,5 +1,6 @@
 import { PrismaClient, UserRole, NotificationType } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
+import { randomBytes } from 'crypto';
 
 const prisma = new PrismaClient();
 
@@ -11,7 +12,13 @@ async function main() {
   const existingAdmin = await prisma.user.findUnique({ where: { email: adminEmail } });
 
   if (!existingAdmin) {
-    const passwordHash = await bcrypt.hash('Admin1234!', 12);
+    // SEC-07: never a password written in the repository. Use SEED_ADMIN_PASSWORD, or a random one shown once.
+    const supplied = process.env.SEED_ADMIN_PASSWORD?.trim();
+    if (supplied && !(supplied.length >= 8 && /[A-Za-z]/.test(supplied) && /\d/.test(supplied))) {
+      throw new Error('SEED_ADMIN_PASSWORD must be at least 8 characters with letters and numbers (SEC-01)');
+    }
+    const initialPassword = supplied || `Tmp-${randomBytes(9).toString('base64url')}1a`;
+    const passwordHash = await bcrypt.hash(initialPassword, 12);
     await prisma.user.create({
       data: {
         name: 'System Administrator',
@@ -19,10 +26,11 @@ async function main() {
         passwordHash,
         role: UserRole.ADMIN,
         isActive: true,
-        mustChangePassword: false,
+        mustChangePassword: true, // USR-02: the first login must replace it
       },
     });
-    console.log('  ✓ Admin user created (admin@travelagency.et / Admin1234!)');
+    console.log(`  ✓ Admin user created: ${adminEmail}`);
+    if (!supplied) console.log(`    Temporary password (shown once, must be changed at first login): ${initialPassword}`);
   }
 
   // 2. Seed Common Airports (INQ-02: ADD / Addis Ababa Bole)

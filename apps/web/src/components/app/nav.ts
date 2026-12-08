@@ -5,14 +5,19 @@ import {
   UserCog,
   CreditCard,
   DollarSign,
+  FileBarChart,
   LayoutDashboard,
   LineChart,
+  MessageSquareText,
+  Settings,
+  Send,
   ShieldCheck,
   TrendingUp,
   Users,
 } from 'lucide-react';
 // Sidebar icons: Akar Icons (MIT), https://akaricons.com
 import { ChatQuestion, Inbox, PeopleGroup, Plane, Receipt } from 'akar-icons';
+import { STANDARD_REPORTS } from '@/features/reports/standardReports';
 import { can, type Area, type Role } from '@/lib/permissions';
 
 export interface NavItem {
@@ -33,7 +38,7 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     label: 'Analytics',
     items: [
-      { to: '/analytics', label: 'Overview', icon: LayoutDashboard, checkRole: () => true },
+      { to: '/analytics', label: 'Dashboard', icon: LayoutDashboard, checkRole: () => true },
       {
         to: '/analytics/financial',
         label: 'Financial Analytics',
@@ -91,17 +96,24 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: Award,
         checkRole: (role) => ['ADMIN', 'MANAGER', 'SALES_AGENT'].includes(role),
       },
+      ...STANDARD_REPORTS.map((r) => ({ to: `/reports/${r.key}`, label: r.title, icon: FileBarChart, checkRole: (role: Role) => r.roles.includes(role) })),
     ],
   },
   {
     label: 'System',
     items: [
+      { to: '/messages', label: 'Messages', icon: Send, area: 'INTEGRATIONS' },
       { to: '/system/audit-logs', label: 'Audit Logs', icon: ShieldCheck, area: 'USERS_AUDIT' },
     ],
   },
   {
     label: 'Admin',
-    items: [{ to: '/destinations', label: 'Destinations', icon: MapPin, area: 'AIRPORTS' }],
+    items: [
+      { to: '/destinations', label: 'Destinations', icon: MapPin, area: 'AIRPORTS' },
+      { to: '/admin/templates', label: 'Message templates', icon: MessageSquareText, area: 'TEMPLATES_SETTINGS' },
+      // USR-05: only administrators open Settings
+      { to: '/admin/settings', label: 'Settings', icon: Settings, checkRole: (role) => role === 'ADMIN' },
+    ],
   },
 ];
 

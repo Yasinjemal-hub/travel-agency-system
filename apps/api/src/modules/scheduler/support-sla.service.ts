@@ -1,9 +1,11 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { CasePriority, CaseStatus } from '@prisma/client';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { CasePriority, CaseStatus, UserRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { structuredLog } from '../../common/logging/structured-log';
 import { recordEvent } from '../events/record-event';
 import { EVENT } from '../events/event-types';
+import { SETTING_DEFAULTS, SettingsService } from '../settings/settings.service';
+import { escalateCase } from '../support/support-cases.service';
 
 export const SUPPORT_SLA_HOURS: Record<CasePriority, number> = {
   [CasePriority.URGENT]: 2,
@@ -32,7 +34,45 @@ export interface SupportSlaScanResult {
 export class SupportSlaService {
   private readonly log = new Logger(SupportSlaService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly settings?: SettingsService,
+  ) {}
+
+  /**
+   * SUP-05: a case still unresolved past the limit of its priority (Settings) is escalated once, to the longest-serving
+   * active manager (an administrator when there is no manager).
+   */
+  async autoEscalate(now = new Date(), limit = 100): Promise<number> {
+    const hours = (this.settings ? await this.settings.get() : SETTING_DEFAULTS).supportEscalationHours;
+    const due = await this.prisma.supportCase.findMany({
+      where: {
+        status: { notIn: [CaseStatus.RESOLVED, CaseStatus.CLOSED] },
+        escalatedAt: null,
+        OR: Object.values(CasePriority).map((priority) => ({ priority, createdAt: { lte: new Date(now.getTime() - hours[priority] * 3_600_000) } })),
+      },
+      select: { id: true },
+      orderBy: { createdAt: 'asc' },
+      take: limit,
+    });
+    if (!due.length) return 0;
+    const firstOf = (role: UserRole) => this.prisma.user.findFirst({ where: { isActive: true, role }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true } });
+    const target = (await firstOf(UserRole.MANAGER)) ?? (await firstOf(UserRole.ADMIN));
+    if (!target) return 0;
+
+    let n = 0;
+    for (const { id } of due) {
+      await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM support_cases WHERE id = ${id}::uuid FOR UPDATE`;
+        const c = await tx.supportCase.findUnique({ where: { id } });
+        if (!c || c.escalatedAt || c.status === CaseStatus.RESOLVED || c.status === CaseStatus.CLOSED) return; // a person was faster
+        await escalateCase(tx, c, { escalatedTo: target.id, reason: `Not resolved within ${hours[c.priority]} hours`, by: null });
+        n++;
+      });
+    }
+    structuredLog(this.log, 'log', 'support cases escalated automatically', { escalated: n });
+    return n;
+  }
 
   async runSlaCheck(now = new Date(), limit = 100): Promise<SupportSlaScanResult> {
     const todayIso = now.toISOString().slice(0, 10);

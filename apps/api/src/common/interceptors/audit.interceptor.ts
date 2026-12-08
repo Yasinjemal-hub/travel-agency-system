@@ -59,7 +59,7 @@ export class AuditInterceptor implements NestInterceptor {
               action: action,
               entityType: entityType,
               entityId: entityId,
-              before: null, // Specific before-states can be set by services
+              before: request.auditBefore ? JSON.stringify(redactSecrets(request.auditBefore)).slice(0, 4000) : null, // set by the route (SEC-05)
               after: responseBody ? JSON.stringify(redactSecrets(responseBody)).slice(0, 4000) : null,
               ipAddress: ip || request.socket?.remoteAddress || null,
             },

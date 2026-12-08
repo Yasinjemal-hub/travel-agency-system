@@ -10,7 +10,7 @@ import {
   HttpStatus,
   UnauthorizedException,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiBearerAuth, ApiBody } from '@nestjs/swagger';
+import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
@@ -19,6 +19,24 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { RateLimit, RateLimitGuard } from '../../common/rate-limit/rate-limit.guard';
 import { AllowWhilePasswordChangeRequired } from '../../common/decorators/allow-password-change.decorator';
+
+/** SEC-02: Secure unless explicitly running over plain http on a developer machine (COOKIE_INSECURE=true, never in production). */
+export function refreshCookieSecure(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.NODE_ENV === 'production') return true;
+  return env.COOKIE_INSECURE !== 'true';
+}
+
+const REFRESH_COOKIE_PATH = '/api/v1/auth';
+
+function setRefreshCookie(res: Response, token: string) {
+  res.cookie('refreshToken', token, {
+    httpOnly: true,
+    secure: refreshCookieSecure(),
+    sameSite: 'strict',
+    maxAge: 8 * 60 * 60 * 1000, // 8 hours, renewed on every refresh = idle timeout
+    path: REFRESH_COOKIE_PATH,
+  });
+}
 
 @ApiTags('Auth')
 @Controller('auth')
@@ -41,17 +59,11 @@ export class AuthController {
     const result = await this.authService.login(dto, ip);
 
     // Set refresh token as httpOnly cookie (SEC-02)
-    res.cookie('refreshToken', result.refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'strict',
-      maxAge: 8 * 60 * 60 * 1000, // 8 hours
-      path: '/api/v1/auth',
-    });
+    setRefreshCookie(res, result.refreshToken);
 
+    // SEC-02: the refresh token is never put in the body, so page scripts cannot read it.
     return {
       accessToken: result.accessToken,
-      refreshToken: result.refreshToken,
       user: result.user,
     };
   }
@@ -62,23 +74,15 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Logout and invalidate refresh token (SEC-02)' })
-  @ApiBody({
-    schema: {
-      type: 'object',
-      properties: { refreshToken: { type: 'string' } },
-    },
-    required: false,
-  })
   async logout(
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
-    @Body('refreshToken') bodyRefreshToken?: string,
   ) {
-    const refreshToken = (req as any).cookies?.refreshToken || bodyRefreshToken;
+    const refreshToken: string | undefined = (req as any).cookies?.refreshToken;
     if (refreshToken) {
       await this.authService.logout(refreshToken);
     }
-    res.clearCookie('refreshToken', { path: '/api/v1/auth' });
+    res.clearCookie('refreshToken', { path: REFRESH_COOKIE_PATH });
     return { message: 'Logged out successfully' };
   }
 
@@ -87,41 +91,27 @@ export class AuthController {
   @RateLimit({ scope: 'refresh', limit: 60, windowSeconds: 300 })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Refresh access token (SEC-02)' })
-  @ApiBody({
-    schema: {
-      type: 'object',
-      properties: { refreshToken: { type: 'string' } },
-    },
-    required: false,
-  })
   async refresh(
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
-    @Body('refreshToken') bodyRefreshToken?: string,
   ) {
-    const refreshToken = (req as any).cookies?.refreshToken || bodyRefreshToken;
+    // SEC-02: accepted only from the httpOnly cookie, never from the body.
+    const refreshToken: string | undefined = (req as any).cookies?.refreshToken;
     if (!refreshToken) {
       // Throw (don't write to `res`): returning the Response object from a handler made the
       // audit interceptor try to serialize it and crashed the process with "headers sent".
       throw new UnauthorizedException({
         code: 'NO_REFRESH_TOKEN',
-        message: 'Refresh token must be provided via cookie or request body',
+        message: 'No refresh cookie: please sign in again',
       });
     }
 
     const tokens = await this.authService.refresh(refreshToken);
 
-    res.cookie('refreshToken', tokens.refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'strict',
-      maxAge: 8 * 60 * 60 * 1000,
-      path: '/api/v1/auth',
-    });
+    setRefreshCookie(res, tokens.refreshToken);
 
     return {
       accessToken: tokens.accessToken,
-      refreshToken: tokens.refreshToken,
     };
   }
 

@@ -24,18 +24,19 @@ import { formatDateTime } from '@/lib/format';
 import { SUPPORT_ASSIGNEE_ROLES, can } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 import { CASE_OWNER_REQUIRED, CASE_PRIORITY, CASE_STATUS, CHANNEL_LABEL, caseStatusTargets, isCaseFinished, type CasePriority, type CaseStatus } from '@/lib/workflow';
+import { Attachments } from '../shared/Attachments';
 import { Field, HistoryTimeline, StaffCombobox, useStaff } from '../shared/records';
 import { minutesLabel, useAddCaseNote, useAssignCase, useCase, useCaseHistory, useCaseStatus, useCategories, useCustomerSales, useUpdateCase, type CaseComment, type CaseDetail } from './api';
+import EscalateButton from './EscalateButton';
 
-const TABS = ['conversation', 'history'] as const;
-type Tab = (typeof TABS)[number];
+type Tab = 'conversation' | 'files' | 'history';
 const NONE = '__none';
 
 export default function SupportDetailPage() {
   const { id = '' } = useParams();
   const { user } = useAuth();
   const [sp, setSp] = useSearchParams();
-  const tab: Tab = sp.get('tab') === 'history' ? 'history' : 'conversation';
+  const tab: Tab = sp.get('tab') === 'history' ? 'history' : sp.get('tab') === 'files' ? 'files' : 'conversation';
   const { data: c, isPending, isError, error, refetch } = useCase(id);
   const history = useCaseHistory(id, tab === 'history');
 
@@ -94,10 +95,14 @@ export default function SupportDetailPage() {
         <Tabs value={tab} onValueChange={(t) => setSp(t === 'conversation' ? {} : { tab: t }, { replace: true })} className="min-w-0 rounded-xl border bg-card p-3 shadow-card sm:p-5">
           <TabsList>
             <TabsTrigger value="conversation">Conversation ({c.comments.length + 1})</TabsTrigger>
+            <TabsTrigger value="files">Files</TabsTrigger>
             <TabsTrigger value="history">History</TabsTrigger>
           </TabsList>
           <TabsContent value="conversation" className="pt-4">
             <Conversation c={c} canWork={canWork} />
+          </TabsContent>
+          <TabsContent value="files" className="pt-4">
+            <Attachments owner="support-cases" id={c.id} canAdd={can(user?.role, 'SUPPORT', 'CREATE') && c.status !== 'CLOSED'} />
           </TabsContent>
           <TabsContent value="history" className="pt-4">
             <HistoryTimeline entries={history.data?.data} loading={history.isLoading} />
@@ -147,6 +152,12 @@ function CaseCard({ c }: { c: CaseDetail }) {
         </Row>
         <Row label="Category">{c.category?.name ?? '—'}</Row>
         <Row label="Assigned to">{c.assignee?.name ?? <span className="font-medium text-warning">Unassigned</span>}</Row>
+        {c.escalatedAt && (
+          <Row label="Escalated">
+            <span className="font-medium text-destructive">To {c.escalatee?.name ?? 'a manager'}</span>, {formatDateTime(c.escalatedAt)}
+            {c.escalationReason && <div className="text-xs text-muted-foreground">{c.escalationReason}</div>}
+          </Row>
+        )}
         <Row label="Reported via">{CHANNEL_LABEL[c.channel as keyof typeof CHANNEL_LABEL] ?? c.channel}</Row>
         <Row label="Opened">{formatDateTime(c.createdAt)}</Row>
         <Row label="First response">{c.firstResponseAt ? `${minutesLabel(c.firstResponseMinutes)} after opening` : 'Not yet'}</Row>
@@ -181,6 +192,7 @@ function CaseActions({ c }: { c: CaseDetail }) {
   return (
     <>
       <AssignButton c={c} />
+      {!isCaseFinished(c.status) && <EscalateButton c={c} />}
       {!isCaseFinished(c.status) && (
         <Button variant="outline" onClick={() => setEditing(true)}>
           <Pencil className="size-4" /> Edit

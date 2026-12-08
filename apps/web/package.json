@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
+    "lint": "eslint src --ext .ts,.tsx",
     "test": "vitest run",
     "e2e": "node e2e/walkthrough.mjs"
   },
@@ -21,6 +22,7 @@
     "cmdk": "^1.1.1",
     "dayjs": "^1.11.13",
     "lucide-react": "^1.77.0",
+    "qrcode.react": "^4.2.0",
     "radix-ui": "^1.8.1",
     "react": "^18.3.1",
     "react-day-picker": "^9.14.0",

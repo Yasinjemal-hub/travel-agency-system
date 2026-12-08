@@ -770,7 +770,7 @@ d('Sales Management API (real PostgreSQL)', () => {
     it('cancelling cancels the pending departure reminder (SAL-08) in the same transaction', async () => {
       const sale = (await newSale()).body;
       const n = await prisma.notification.create({
-        data: { type: 'PRE_DEPARTURE_REMINDER', customerId: customerA, body: 'r', status: 'QUEUED', relatedType: 'sale', relatedId: sale.id, scheduledFor: new Date(Date.now() + 86_400_000) },
+        data: { type: 'PRE_DEPARTURE_REMINDER', customerId: customerA, body: 'r', status: 'QUEUED', relatedType: 'sales', relatedId: sale.id, scheduledFor: new Date(Date.now() + 86_400_000) },
       });
       await call('PATCH', `/sales/${sale.id}/status`, users.agentA, { version: 1, status: 'CANCELLED', reason: 'x' });
       expect((await prisma.notification.findUniqueOrThrow({ where: { id: n.id } })).status).toBe('CANCELLED');

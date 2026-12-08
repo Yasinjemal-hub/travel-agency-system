@@ -17,6 +17,8 @@ export const EVENT = {
   PAYMENT_REMINDER_UPCOMING: 'payment.reminder_upcoming',
   PAYMENT_OVERDUE: 'payment.overdue',
   SALE_DEPARTURE_REMINDER: 'sale.departure_reminder',
+  /** TG-05: tickets were issued for a sale (once per sale): the customer gets the thank-you message. */
+  SALE_TICKETS_ISSUED: 'sale.tickets_issued',
   CUSTOMER_MESSAGE_FAILED: 'customer_message.failed',
   SALE_CREATED: 'sale.created',
   PAYMENT_RECORDED: 'payment.recorded',
@@ -24,6 +26,7 @@ export const EVENT = {
   SUPPORT_CASE_CREATED: 'support_case.created',
   SUPPORT_CASE_ASSIGNED: 'support_case.assigned',
   SUPPORT_CASE_RESOLVED: 'support_case.resolved',
+  SUPPORT_CASE_ESCALATED: 'support_case.escalated',
   SUPPORT_CASE_RESPONSE_ADDED: 'support_case.response_added',
   SUPPORT_CASE_STATUS_CHANGED: 'support_case.status_changed',
   SUPPORT_CASE_SLA_BREACHED: 'support_case.sla_breached',
@@ -72,6 +75,23 @@ export interface DepartureReminderPayload {
   route: string;
   /** hours before departure this reminder is for (e.g. 24) */
   hoursBefore: number;
+  /** first segment, for the template (TG-06) */
+  airline?: string;
+  flightNo?: string;
+  pnr?: string | null;
+}
+
+export interface TicketsIssuedPayload {
+  saleId: string;
+  saleReference: string;
+  customerId: string;
+  pnr: string | null;
+  /** first segment: ISO departure time, "ADD-DXB", airline, flight number */
+  departAt: string | null;
+  route: string;
+  airline: string;
+  flightNo: string;
+  tickets: number;
 }
 
 export interface CustomerMessageFailedPayload {
@@ -138,6 +158,11 @@ export interface SupportCaseSlaBreachedPayload extends SupportCasePayload {
   unresponded: boolean;
 }
 
+export interface SupportCaseEscalatedPayload extends SupportCasePayload {
+  escalatedTo: string;
+  automatic: boolean;
+}
+
 export interface SupportCaseUnassignedPayload extends SupportCasePayload {
   unassignedMinutes: number;
 }
@@ -153,6 +178,7 @@ export interface EventPayloads {
   'payment.overdue': PaymentOverduePayload;
   'payment.reminder_upcoming': PaymentOverduePayload;
   'sale.departure_reminder': DepartureReminderPayload;
+  'sale.tickets_issued': TicketsIssuedPayload;
   'customer_message.failed': CustomerMessageFailedPayload;
   'sale.created': SaleCreatedPayload;
   'payment.recorded': PaymentPayload;
@@ -160,6 +186,7 @@ export interface EventPayloads {
   'support_case.created': SupportCasePayload;
   'support_case.assigned': SupportCasePayload;
   'support_case.resolved': SupportCasePayload;
+  'support_case.escalated': SupportCaseEscalatedPayload;
   'support_case.response_added': SupportCaseResponsePayload;
   'support_case.status_changed': SupportCaseStatusChangedPayload;
   'support_case.sla_breached': SupportCaseSlaBreachedPayload;

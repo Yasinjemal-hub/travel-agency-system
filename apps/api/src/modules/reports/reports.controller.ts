@@ -1,4 +1,4 @@
-import { Controller, Get, Query, Res, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Query, Res, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiProduces, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '@prisma/client';
 import { Response } from 'express';
@@ -24,7 +24,10 @@ import {
   SalesReportQueryDto,
 } from './dto/report-query.dto';
 import { ExportService } from './export.service';
+import { AGENT_REPORT_ROLES, FINANCIAL_REPORT_ROLES, ReportRoles } from './report-roles.guard';
 import { ReportsService } from './reports.service';
+import { StandardReportQueryDto } from './dto/standard-report-query.dto';
+import { StandardReportsService } from './standard-reports.service';
 
 @ApiTags('Reports')
 @Controller('reports')
@@ -34,6 +37,7 @@ export class ReportsController {
   constructor(
     private readonly reportsService: ReportsService,
     private readonly exportService: ExportService,
+    private readonly standardReports: StandardReportsService,
   ) {}
 
   // ───────────────────────── 1. Customers ─────────────────────────
@@ -99,6 +103,7 @@ export class ReportsController {
   // ───────────────────────── 3. Sales ─────────────────────────
 
   @Get('sales')
+  @ReportRoles(...FINANCIAL_REPORT_ROLES)
   @RequirePermission('REPORTS', 'READ')
   @ApiOperation({ summary: 'Sales ledger report with pricing breakdown and ticket status' })
   @ApiResponse({ status: 200, description: 'Paginated sales report with currency totals' })
@@ -110,6 +115,7 @@ export class ReportsController {
   }
 
   @Get('sales/export')
+  @ReportRoles(...FINANCIAL_REPORT_ROLES)
   @RequirePermission('REPORTS', 'READ')
   @RateLimit({ scope: 'report-export', limit: 20, windowSeconds: 60 })
   @ApiOperation({ summary: 'Export sales report as Excel (.xlsx), PDF (.pdf), or CSV (.csv)' })
@@ -129,6 +135,7 @@ export class ReportsController {
   // ───────────────────────── 4. Payments ─────────────────────────
 
   @Get('payments')
+  @ReportRoles(...FINANCIAL_REPORT_ROLES)
   @RequirePermission('REPORTS', 'READ')
   @ApiOperation({ summary: 'Payment transactions, methods, and refund reconciliation report' })
   @ApiResponse({ status: 200, description: 'Paginated payments report with gross and net collected totals' })
@@ -140,6 +147,7 @@ export class ReportsController {
   }
 
   @Get('payments/export')
+  @ReportRoles(...FINANCIAL_REPORT_ROLES)
   @RequirePermission('REPORTS', 'READ')
   @RateLimit({ scope: 'report-export', limit: 20, windowSeconds: 60 })
   @ApiOperation({ summary: 'Export payments report as Excel (.xlsx), PDF (.pdf), or CSV (.csv)' })
@@ -159,6 +167,7 @@ export class ReportsController {
   // ───────────────────────── 5. Revenue ─────────────────────────
 
   @Get('revenue')
+  @ReportRoles(...FINANCIAL_REPORT_ROLES)
   @RequirePermission('REPORTS', 'READ')
   @ApiOperation({ summary: 'Revenue performance trends grouped by day or month' })
   @ApiResponse({ status: 200, description: 'Interval revenue breakdown (booked vs. collected vs. refunded)' })
@@ -170,6 +179,7 @@ export class ReportsController {
   }
 
   @Get('revenue/export')
+  @ReportRoles(...FINANCIAL_REPORT_ROLES)
   @RequirePermission('REPORTS', 'READ')
   @RateLimit({ scope: 'report-export', limit: 20, windowSeconds: 60 })
   @ApiOperation({ summary: 'Export revenue report as Excel (.xlsx), PDF (.pdf), or CSV (.csv)' })
@@ -189,6 +199,7 @@ export class ReportsController {
   // ───────────────────────── 6. Agent Performance ─────────────────────────
 
   @Get('agents')
+  @ReportRoles(...AGENT_REPORT_ROLES)
   @RequirePermission('REPORTS', 'READ')
   @ApiOperation({ summary: 'Sales agent performance report with conversion rates and revenue' })
   @ApiResponse({ status: 200, description: 'Paginated agent performance report' })
@@ -200,6 +211,7 @@ export class ReportsController {
   }
 
   @Get('agents/export')
+  @ReportRoles(...AGENT_REPORT_ROLES)
   @RequirePermission('REPORTS', 'READ')
   @RateLimit({ scope: 'report-export', limit: 20, windowSeconds: 60 })
   @ApiOperation({ summary: 'Export agent performance report as Excel (.xlsx), PDF (.pdf), or CSV (.csv)' })
@@ -214,5 +226,23 @@ export class ReportsController {
     @Res() res: Response,
   ) {
     return this.exportService.exportAgents(query, query.format, actor, res);
+  }
+
+  // ───────────────────────── 7. SRS standard reports ─────────────────────────
+
+  // Declared last: the named routes above must match first.
+  @Get(':reportKey')
+  @RequirePermission('REPORTS', 'READ')
+  @RateLimit({ scope: 'standard-report', limit: 60, windowSeconds: 60 })
+  @ApiOperation({ summary: 'RPT-02, 04-09: inquiry-summary, sales-by-airline, sales-by-destination, customer-history, upcoming-departures, pending-payments, cancelled-refunded, support-performance. format=json (screen), xlsx, pdf or csv' })
+  async standardReport(
+    @Param('reportKey') key: string,
+    @Query() query: StandardReportQueryDto,
+    @CurrentUser() actor: { id: string; role: UserRole; name?: string },
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const report = await this.standardReports.build(key, query, actor);
+    if (!query.format || query.format === 'json') return report;
+    await this.exportService.exportStandard(report, query.format, actor, res);
   }
 }

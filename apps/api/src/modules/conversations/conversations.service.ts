@@ -13,6 +13,7 @@ import {
   Message,
   MessageChannel,
   MessageSenderType,
+  NotificationType,
   Prisma,
   TelegramDeliveryStatus,
   UserNotificationType,
@@ -548,14 +549,25 @@ export class ConversationsService {
         },
       });
 
+      // TG-03 / TG-08: the reply goes through the customer outbound queue like every other message (throttled, retried,
+      // kept in the message history); the worker records the outcome on this message too.
+      if (willSendTelegram) {
+        await tx.notification.create({
+          data: {
+            type: NotificationType.SUPPORT_RESPONSE,
+            customerId: conv.customerId,
+            chatId: linkedChat.chatId,
+            body: dto.body.trim().slice(0, 4096),
+            relatedType: 'messages',
+            relatedId: msg.id,
+            idempotencyKey: `conversation-message:${msg.id}`,
+            createdBy: actor.id,
+          },
+        });
+      }
+
       return msg;
     });
-
-    // Cross-post to Telegram directly if bot is available and customer has linked Telegram
-    if (willSendTelegram && linkedChat?.chatId) {
-      this.crossPostToTelegram(message.id, linkedChat.chatId, dto.body.trim())
-        .catch((err) => this.log.warn(`Telegram reply send error: ${err.message}`));
-    }
 
     // Publish SSE events
     this.events.publish({
@@ -570,32 +582,6 @@ export class ConversationsService {
     });
 
     return message;
-  }
-
-  private async crossPostToTelegram(messageId: string, chatId: bigint, body: string) {
-    try {
-      if (this.telegram?.api) {
-        const sent = await this.telegram.api.sendMessage(chatId.toString(), body);
-        await this.prisma.message.update({
-          where: { id: messageId },
-          data: {
-            telegramDeliveryStatus: TelegramDeliveryStatus.SENT,
-            telegramMessageId: BigInt(sent.message_id),
-          },
-        });
-      } else {
-        await this.prisma.message.update({
-          where: { id: messageId },
-          data: { telegramDeliveryStatus: TelegramDeliveryStatus.FAILED },
-        });
-      }
-    } catch (e: any) {
-      this.log.error(`Failed to send telegram message for ${messageId}: ${e.message}`);
-      await this.prisma.message.update({
-        where: { id: messageId },
-        data: { telegramDeliveryStatus: TelegramDeliveryStatus.FAILED },
-      });
-    }
   }
 
   async assignConversation(actor: StaffActor, conversationId: string, dto: AssignConversationDto) {

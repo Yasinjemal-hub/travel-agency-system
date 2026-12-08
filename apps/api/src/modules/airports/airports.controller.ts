@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AirportsService } from './airports.service';
 import { AirportListQueryDto, AirportSearchQueryDto, ChangeAirportStatusDto, CreateAirportDto, UpdateAirportDto } from './dto/airport.dto';
@@ -53,14 +53,16 @@ export class AirportsController {
   @Patch(':id')
   @RequirePermission('AIRPORTS', 'UPDATE')
   @ApiOperation({ summary: 'Update an airport (administrators)' })
-  update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateAirportDto) {
+  async update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateAirportDto, @Req() req: any) {
+    req.auditBefore = await this.airports.get(id, true);
     return this.airports.update(id, dto);
   }
 
   @Patch(':id/status')
   @RequirePermission('AIRPORTS', 'UPDATE')
   @ApiOperation({ summary: 'Activate or deactivate an airport (administrators)' })
-  setStatus(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ChangeAirportStatusDto) {
+  async setStatus(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ChangeAirportStatusDto, @Req() req: any) {
+    req.auditBefore = await this.airports.get(id, true);
     return this.airports.setStatus(id, dto.isActive);
   }
 }

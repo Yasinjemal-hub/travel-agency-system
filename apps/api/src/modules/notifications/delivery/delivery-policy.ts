@@ -2,7 +2,8 @@ import { ProviderError } from '../../integrations/common/provider-error';
 
 /** Maximum attempts: a customer's receipt is worth retrying longer than a staff ping. */
 export const MAX_ATTEMPTS_STAFF = 5;
-export const MAX_ATTEMPTS_CUSTOMER = 8;
+/** TG-09: customer messages are retried automatically up to 3 attempts in total, with backoff; then manual retry. */
+export const MAX_ATTEMPTS_CUSTOMER = 3;
 /** A claim older than this is a crashed worker's: it may be taken over. */
 export const STUCK_CLAIM_MS = 10 * 60_000;
 const BASE_MS = 60_000;

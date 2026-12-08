@@ -1,7 +1,7 @@
 import { Controller, Get, Post, Patch, Param, Body, Query, UseGuards, ParseUUIDPipe } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { SalesService, SalesActor } from './sales.service';
-import { CreateSaleDto, UpdateSaleDto, ChangeSaleStatusDto, IssueTicketsDto, SaleListQueryDto } from './dto/sale.dto';
+import { CreateSaleDto, UpdateSaleDto, ChangeSaleStatusDto, IssueTicketsDto, RescheduleSaleDto, SaleListQueryDto } from './dto/sale.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
@@ -86,6 +86,21 @@ export class SalesController {
     @AuditCtx() audit: AuditContext,
   ) {
     return this.salesService.issueTickets(id, dto, actorOf(user, audit));
+  }
+
+  @Post(':id/reschedule')
+  @SkipAutoAudit()
+  @RequirePermission('SALES', 'UPDATE')
+  @ApiOperation({ summary: 'Change the flights of a paid or ticketed sale; its departure reminders move with them (SAL-08)' })
+  reschedule(@Param('id', ParseUUIDPipe) id: string, @Body() dto: RescheduleSaleDto, @CurrentUser() user: any, @AuditCtx() audit: AuditContext) {
+    return this.salesService.reschedule(id, dto, actorOf(user, audit));
+  }
+
+  @Get(':id/reminders')
+  @RequirePermission('SALES', 'READ')
+  @ApiOperation({ summary: 'Departure reminders of a sale with their send time and status (SAL-07, SAL-08)' })
+  reminders(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: any) {
+    return this.salesService.reminders(id, actorOf(user));
   }
 
   @Get(':id/history')

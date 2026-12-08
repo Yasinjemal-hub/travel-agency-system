@@ -1,6 +1,6 @@
 import { Writable } from 'stream';
 import { sanitizeCellValue } from './formula-sanitizer';
-import { ReportExportData } from './report-exporter.interface';
+import { generatedText, ReportExportData } from './report-exporter.interface';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const PDFDocument = require('pdfkit');
@@ -22,6 +22,14 @@ export function exportPdfToStream(data: ReportExportData, stream: Writable): Pro
       stream.on('finish', resolve);
 
       // Title & Header
+      if (data.logo) {
+        try {
+          doc.image(data.logo, (isLandscape ? 841.89 : 595.28) - 40 - 90, 30, { fit: [90, 42], align: 'right' });
+        } catch {
+          // an unreadable logo never blocks the report
+        }
+      }
+      if (data.agencyName) doc.fontSize(11).fillColor('#0F172A').text(data.agencyName, { align: 'left' }).moveDown(0.3);
       doc.fontSize(18).fillColor('#1E3A8A').text(data.title, { align: 'left' });
       doc.moveDown(0.3);
 
@@ -30,8 +38,10 @@ export function exportPdfToStream(data: ReportExportData, stream: Writable): Pro
         doc.moveDown(0.2);
       }
 
+      if (data.filters?.length) doc.fontSize(9).fillColor('#475569').text(data.filters.join('  |  '), { align: 'left' }).moveDown(0.2);
+
       doc.fontSize(9).fillColor('#64748B').text(
-        `Generated: ${data.generatedAt.toISOString().slice(0, 19).replace('T', ' ')} UTC  |  Author: ${data.generatedBy}`,
+        `Generated: ${generatedText(data.generatedAt)}  |  Author: ${data.generatedBy}`,
         { align: 'left' },
       );
       doc.moveDown(1);

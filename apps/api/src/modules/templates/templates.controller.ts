@@ -28,6 +28,13 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 export class TemplatesController {
   constructor(private readonly templatesService: TemplatesService) {}
 
+  @Get('placeholders/by-type')
+  @RequirePermission('TEMPLATES_SETTINGS', 'READ')
+  @ApiOperation({ summary: 'Placeholders available per message type (TPL-02)' })
+  getPlaceholdersByType() {
+    return this.templatesService.getPlaceholdersByType();
+  }
+
   @Get('placeholders')
   @RequirePermission('TEMPLATES_SETTINGS', 'READ')
   @ApiOperation({ summary: 'List allowed placeholders per template (TPL-02)' })
@@ -65,15 +72,16 @@ export class TemplatesController {
   update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateTemplateDto,
+    @CurrentUser('id') userId: string,
   ) {
-    return this.templatesService.update(id, dto);
+    return this.templatesService.update(id, dto, userId);
   }
 
   @Delete(':id')
   @RequirePermission('TEMPLATES_SETTINGS', 'DELETE')
   @ApiOperation({ summary: 'Delete a template (TPL-01)' })
-  remove(@Param('id', ParseUUIDPipe) id: string) {
-    return this.templatesService.remove(id);
+  remove(@Param('id', ParseUUIDPipe) id: string, @CurrentUser('id') userId: string) {
+    return this.templatesService.remove(id, userId);
   }
 
   @Post(':id/preview')

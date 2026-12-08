@@ -450,7 +450,7 @@ export class AnalyticsService {
   }): Promise<PendingSupportSummary> {
     const where: Prisma.SupportCaseWhereInput = {
       status: {
-        in: [CaseStatus.OPEN, CaseStatus.IN_PROGRESS, CaseStatus.WAITING_FOR_CUSTOMER],
+        in: [CaseStatus.OPEN, CaseStatus.ASSIGNED, CaseStatus.IN_PROGRESS, CaseStatus.WAITING_FOR_CUSTOMER],
       },
     };
 

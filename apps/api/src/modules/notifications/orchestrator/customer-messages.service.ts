@@ -1,5 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { NotificationChannel, NotificationStatus, Prisma } from '@prisma/client';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { NotificationChannel, NotificationStatus, NotificationType, Prisma } from '@prisma/client';
+import { renderCustomerMessage } from './render-customer-message';
+import { AgencySettings, SettingsService } from '../../settings/settings.service';
 import { currentCorrelationId } from '../../../common/correlation/correlation';
 import { structuredLog } from '../../../common/logging/structured-log';
 import { ProviderRegistry } from '../../integrations/common/provider-registry';
@@ -13,6 +15,18 @@ import { portalBaseUrl } from '../../customer-portal/portal-config';
 export const EMAIL_ADDRESS = /^[^\s@<>(),;:\\"]+@[^\s@<>(),;:\\"]+\.[A-Za-z]{2,}$/;
 
 export type EnqueueResult = 'QUEUED' | 'SKIPPED' | 'DUPLICATE';
+
+/** Message types an administrator can switch off on the Settings screen (USR-05, TG-05, TG-06). */
+export function disabledBySettings(type: NotificationType, s: AgencySettings | null): boolean {
+  if (!s) return false;
+  if (type === NotificationType.THANK_YOU) return !s.thankYouEnabled;
+  if (type === NotificationType.PAYMENT_RECEIPT) return !s.paymentReceiptsEnabled;
+  if (type === NotificationType.PAYMENT_REMINDER) return !s.paymentRemindersEnabled;
+  if (type === NotificationType.SUPPORT_CONFIRMATION) return !s.supportConfirmationsEnabled;
+  if (type === NotificationType.INQUIRY_FOLLOW_UP) return !s.inquiryFollowUpsEnabled;
+  if (type === NotificationType.PRE_DEPARTURE_REMINDER) return !s.departureRemindersEnabled;
+  return false;
+}
 
 /**
  * Writes a message for a CUSTOMER into the existing customer outbound queue (`notifications`). It never sends:
@@ -28,6 +42,7 @@ export class CustomerMessagesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly registry: ProviderRegistry,
+    @Optional() private readonly settings?: SettingsService,
   ) {}
 
   async enqueue(tx: Prisma.TransactionClient | PrismaService, draft: CustomerMessageDraft, eventId?: string): Promise<EnqueueResult> {
@@ -37,16 +52,23 @@ export class CustomerMessagesService {
       orderBy: { linkedAt: 'desc' },
     });
 
+    const cfg = this.settings ? await this.settings.get() : null;
+    const off = disabledBySettings(draft.type, cfg);
+    const skip = off ? 'DISABLED_IN_SETTINGS' : chat ? null : 'NO_LINKED_CHAT';
+    const text = await renderCustomerMessage(tx, draft, cfg, this.log);
+
     const { count } = await tx.notification.createMany({
       data: [
         {
           type: draft.type,
           customerId: draft.customerId,
           chatId: chat?.chatId ?? null,
-          body: draft.body,
-          status: chat ? NotificationStatus.QUEUED : NotificationStatus.SKIPPED,
-          error: chat ? null : 'NO_LINKED_CHAT',
-          failureKind: chat ? null : 'NO_LINKED_CHAT',
+          body: text.body,
+          parseMode: text.parseMode,
+          templateId: text.templateId,
+          status: skip ? NotificationStatus.SKIPPED : NotificationStatus.QUEUED,
+          error: skip,
+          failureKind: skip,
           relatedType: draft.relatedType,
           relatedId: draft.relatedId,
           idempotencyKey: draft.idempotencyKey,
@@ -58,7 +80,7 @@ export class CustomerMessagesService {
     });
     void eventId;
     if (count === 0) return 'DUPLICATE';
-    return chat ? 'QUEUED' : 'SKIPPED';
+    return skip ? 'SKIPPED' : 'QUEUED';
   }
 
   /**
@@ -77,7 +99,10 @@ export class CustomerMessagesService {
     const c = await tx.customer.findUnique({ where: { id: draft.customerId }, select: { fullName: true, email: true, isActive: true, emailOptOut: true } });
     if (!c) return 'SKIPPED'; // the foreign key would refuse a row for a customer that does not exist
     const provider = this.registry.enabled(NotificationChannel.EMAIL);
-    let skip: string | null = !provider
+    const off = disabledBySettings(draft.type, this.settings ? await this.settings.get() : null);
+    let skip: string | null = off
+      ? 'DISABLED_IN_SETTINGS'
+      : !provider
       ? 'EMAIL_NOT_CONFIGURED'
       : !c.isActive ? 'CUSTOMER_INACTIVE' : c.emailOptOut ? 'EMAIL_OPT_OUT' : !c.email || !EMAIL_ADDRESS.test(c.email.trim()) ? 'NO_EMAIL'
       : provider.allowsRecipient && !provider.allowsRecipient(c.email) ? 'TEST_MODE_RECIPIENT_BLOCKED' // e-mail test mode: never queued to send

@@ -55,6 +55,7 @@ model User {
   telegramLink            StaffTelegramLink?
   assignedConversations   Conversation[]           @relation("ConversationAssignee")
   sentMessages            Message[]
+  broadcasts              Broadcast[]              @relation("BroadcastsCreated")
 
   @@map("users")
 }
@@ -149,6 +150,8 @@ model TelegramChat {
   status            String    @default("active") @db.VarChar(20) // active, pending, blocked, opted_out
   isVerified        Boolean   @default(false) @map("is_verified")
   isActive          Boolean   @default(true) @map("is_active")
+  // /stop: no broadcasts in this chat; trip messages are still sent
+  broadcastOptOut   Boolean   @default(false) @map("broadcast_opt_out")
   // Link tokens are stored as SHA-256 hex (64 chars). Legacy rows may still hold a raw 32-char code.
   linkCode          String?   @unique @map("link_code") @db.VarChar(100)
   linkCodeExpiresAt DateTime? @map("link_code_expires_at") @db.Timestamptz
@@ -514,7 +517,8 @@ enum CasePriority {
 }
 
 enum CaseStatus {
-  OPEN
+  OPEN // SRS "New"
+  ASSIGNED
   IN_PROGRESS
   WAITING_FOR_CUSTOMER
   RESOLVED
@@ -533,24 +537,28 @@ model SupportCategory {
 }
 
 model SupportCase {
-  id              String       @id @default(uuid()) @db.Uuid
-  reference       String       @unique @db.VarChar(20) // SUP-YYYY-nnnnn
-  customerId      String       @map("customer_id") @db.Uuid
-  saleId          String?      @map("sale_id") @db.Uuid
-  categoryId      String       @map("category_id") @db.Uuid
-  priority        CasePriority @default(MEDIUM)
-  subject         String       @db.VarChar(500)
-  description     String       @db.Text
-  channel         String       @db.VarChar(50)
-  status          CaseStatus   @default(OPEN)
-  assignedTo      String?      @map("assigned_to") @db.Uuid
-  escalatedTo     String?      @map("escalated_to") @db.Uuid
-  firstResponseAt DateTime?    @map("first_response_at") @db.Timestamptz
-  resolvedAt      DateTime?    @map("resolved_at") @db.Timestamptz
-  resolution      String?      @db.Text
-  createdBy       String?      @map("created_by") @db.Uuid
-  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt       DateTime     @updatedAt @map("updated_at") @db.Timestamptz
+  id               String       @id @default(uuid()) @db.Uuid
+  reference        String       @unique @db.VarChar(20) // SUP-YYYY-nnnnn
+  customerId       String       @map("customer_id") @db.Uuid
+  saleId           String?      @map("sale_id") @db.Uuid
+  categoryId       String       @map("category_id") @db.Uuid
+  priority         CasePriority @default(MEDIUM)
+  subject          String       @db.VarChar(500)
+  description      String       @db.Text
+  channel          String       @db.VarChar(50)
+  status           CaseStatus   @default(OPEN)
+  assignedTo       String?      @map("assigned_to") @db.Uuid
+  escalatedTo      String?      @map("escalated_to") @db.Uuid
+  // SUP-05: set while the case is escalated; escalatedBy null = automatic (unresolved past the per-priority limit)
+  escalatedAt      DateTime?    @map("escalated_at") @db.Timestamptz
+  escalatedBy      String?      @map("escalated_by") @db.Uuid
+  escalationReason String?      @map("escalation_reason") @db.VarChar(1000)
+  firstResponseAt  DateTime?    @map("first_response_at") @db.Timestamptz
+  resolvedAt       DateTime?    @map("resolved_at") @db.Timestamptz
+  resolution       String?      @db.Text
+  createdBy        String?      @map("created_by") @db.Uuid
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime     @updatedAt @map("updated_at") @db.Timestamptz
 
   customer      Customer        @relation(fields: [customerId], references: [id])
   category      SupportCategory @relation(fields: [categoryId], references: [id])
@@ -601,6 +609,7 @@ enum NotificationType {
   SUPPORT_CONFIRMATION
   INQUIRY_FOLLOW_UP
   STAFF_EMAIL
+  PAYMENT_RECEIPT
 }
 
 model MessageTemplate {
@@ -643,6 +652,8 @@ model Notification {
   chatId            BigInt?             @map("chat_id")
   templateId        String?             @map("template_id") @db.Uuid
   body              String              @db.Text
+  // TEXT: plain body; HTML: rendered from a template with every value escaped (sent with Telegram parse_mode HTML).
+  parseMode         String              @default("TEXT") @map("parse_mode") @db.VarChar(10)
   status            NotificationStatus  @default(QUEUED)
   scheduledFor      DateTime?           @map("scheduled_for") @db.Timestamptz
   sentAt            DateTime?           @map("sent_at") @db.Timestamptz
@@ -661,9 +672,13 @@ model Notification {
   createdAt         DateTime            @default(now()) @map("created_at") @db.Timestamptz
   updatedAt         DateTime            @updatedAt @map("updated_at") @db.Timestamptz
 
-  customer Customer?        @relation(fields: [customerId], references: [id])
-  template MessageTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  customer  Customer?        @relation(fields: [customerId], references: [id])
+  template  MessageTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  broadcast Broadcast?       @relation(fields: [broadcastId], references: [id], onDelete: SetNull)
 
+  @@index([broadcastId, status], map: "idx_notifications_broadcast")
+  @@index([createdAt], map: "idx_notifications_created")
+  @@index([relatedType, relatedId], map: "idx_notifications_related")
   @@index([status, nextAttemptAt], map: "idx_notifications_delivery")
   @@index([status, scheduledFor])
   @@index([customerId, createdAt], map: "idx_notifications_customer_created")
@@ -766,6 +781,27 @@ model Setting {
 }
 
 // ─── SEC: Audit Log (§SEC-05) ───
+
+// TG-07: one announcement to many customers. The recipients are `notifications` rows (broadcastId), sent by the delivery worker.
+model Broadcast {
+  id             String   @id @db.Uuid // chosen by the sender's screen, so a double click cannot send twice
+  title          String   @db.VarChar(150)
+  body           String   @db.Text
+  parseMode      String   @default("HTML") @map("parse_mode") @db.VarChar(10)
+  audience       Json     @db.JsonB
+  recipientCount Int      @map("recipient_count")
+  queuedCount    Int      @map("queued_count")
+  noChatCount    Int      @map("no_chat_count")
+  optedOutCount  Int      @map("opted_out_count")
+  createdBy      String?  @map("created_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  creator       User?          @relation("BroadcastsCreated", fields: [createdBy], references: [id])
+  notifications Notification[]
+
+  @@index([createdAt], map: "idx_broadcasts_created")
+  @@map("broadcasts")
+}
 
 model AuditLog {
   id         String   @id @default(uuid()) @db.Uuid

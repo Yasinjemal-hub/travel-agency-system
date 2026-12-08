@@ -699,14 +699,19 @@ async function main() {
     ok('registration succeeds', await cust.getByText('Registration successful').waitFor({ timeout: 30000 }).then(() => true, () => false));
 
     await cust.getByRole('link', { name: 'Go to my customer portal' }).click();
-    await custLabel('Email').fill(custEmail);
+    await custLabel('Email address').fill(custEmail);
     await custLabel('Password').fill(PW);
     await cust.getByRole('button', { name: 'Sign in' }).click();
-    ok('customer signs in to the portal', await cust.waitForURL(/\/portal\/profile/, { timeout: 30000 }).then(() => true, () => false));
-    ok('portal profile shows their details', await cust.getByText(custEmail).waitFor({ timeout: 30000 }).then(() => true, () => false));
+    ok('customer signs in to the portal', await cust.waitForURL(/\/portal\/dashboard/, { timeout: 30000 }).then(() => true, () => false));
+    for (const p of ['inquiries', 'passengers', 'payments', 'support', 'notifications']) {
+      await cust.goto(`${WEB}/portal/${p}`);
+      ok(`portal page opens: ${p}`, await cust.locator('main h1').first().waitFor({ timeout: 30000 }).then(() => true, () => false));
+    }
+    await cust.goto(WEB + '/portal/profile');
+    ok('portal profile shows their details', await cust.getByText(custEmail).first().waitFor({ timeout: 30000 }).then(() => true, () => false));
     await fitsCust('22-portal-profile');
-    await cust.goto(WEB + '/portal/trips');
-    ok('portal trips: a new customer has none yet', await cust.getByText('You have no trips yet').waitFor({ timeout: 30000 }).then(() => true, () => false));
+    await cust.goto(WEB + '/portal/bookings');
+    ok('portal trips: a new customer has none yet', await cust.getByText('You do not have any bookings in this section yet').waitFor({ timeout: 30000 }).then(() => true, () => false));
     await cust.goto(WEB + '/portal/messages');
     await cust.getByRole('button', { name: 'New conversation' }).first().click();
     await cust.locator('[role="dialog"] textarea').fill(`Hello from ${TAG}, can I change my seat?`);

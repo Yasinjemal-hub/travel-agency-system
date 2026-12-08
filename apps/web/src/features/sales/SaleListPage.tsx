@@ -21,7 +21,7 @@ import { TICKET_STATUS, type TicketStatus } from '@/lib/workflow';
 import { useSales, type SaleListItem, type SaleListParams } from './api';
 
 const PAGE_SIZE = 20;
-const KEYS = ['q', 'status', 'salesAgentId', 'saleDateFrom', 'saleDateTo', 'sort', 'page', 'pageSize'] as const;
+const KEYS = ['q', 'status', 'salesAgentId', 'saleDateFrom', 'saleDateTo', 'issuedFrom', 'issuedTo', 'confirmed', 'sort', 'page', 'pageSize'] as const;
 const STATUS_OPTIONS = (Object.keys(TICKET_STATUS) as TicketStatus[]).map((s) => ({ value: s, label: TICKET_STATUS[s].label }));
 
 function PaymentDue({ s }: { s: SaleListItem }) {
@@ -48,7 +48,7 @@ export default function SaleListPage() {
 
   const update = (patch: Partial<SaleListParams>, resetPage = true) =>
     setSp(writeListQuery({ ...params, ...patch, ...(resetPage ? { page: undefined } : {}) }), { replace: true });
-  const filtered = !!(params.q || params.status || params.salesAgentId || params.saleDateFrom || params.saleDateTo);
+  const filtered = !!(params.q || params.status || params.salesAgentId || params.saleDateFrom || params.saleDateTo || params.issuedFrom || params.issuedTo || params.confirmed);
 
   const columns: ColumnDef<SaleListItem>[] = [
     {

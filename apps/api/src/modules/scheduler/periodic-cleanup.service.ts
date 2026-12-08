@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { structuredLog } from '../../common/logging/structured-log';
-import { DOMAIN_EVENT_RETENTION_DAYS, NOTIFICATION_LOG_RETENTION_DAYS } from './scheduler.constants';
+import { DOMAIN_EVENT_RETENTION_DAYS } from './scheduler.constants';
 
 export interface CleanupResult {
   cleanedCustomerTokens: number;
@@ -34,13 +34,12 @@ export class PeriodicCleanupService {
 
   async runCleanup(now = new Date()): Promise<CleanupResult> {
     const eventsCutoff = new Date(now.getTime() - DOMAIN_EVENT_RETENTION_DAYS * 86_400_000);
-    const notificationsCutoff = new Date(now.getTime() - NOTIFICATION_LOG_RETENTION_DAYS * 86_400_000);
 
     let cleanedCustomerTokens = 0;
     let cleanedStaffTokens = 0;
     let cleanedTelegramLinks = 0;
     let cleanedDomainEvents = 0;
-    let cleanedNotifications = 0;
+    const cleanedNotifications = 0;
 
     // 1. Expired Customer Refresh Tokens
     try {
@@ -88,18 +87,8 @@ export class PeriodicCleanupService {
       structuredLog(this.log, 'warn', 'domain events cleanup failed', { error: (e as Error).message });
     }
 
-    // 5. Old Completed/Cancelled Notifications (> 90 days)
-    try {
-      const res = await this.prisma.notification.deleteMany({
-        where: {
-          status: { in: ['SENT', 'SKIPPED', 'CANCELLED'] },
-          createdAt: { lt: notificationsCutoff },
-        },
-      });
-      cleanedNotifications = res.count;
-    } catch (e) {
-      structuredLog(this.log, 'warn', 'notifications cleanup failed', { error: (e as Error).message });
-    }
+    // 5. Customer notifications are NOT purged: SRS §4 keeps notifications and audit logs for at least 3 years,
+    //    with no automatic purge in v1. The count stays in the result (always 0) for the admin status screen.
 
     const result: CleanupResult = {
       cleanedCustomerTokens,

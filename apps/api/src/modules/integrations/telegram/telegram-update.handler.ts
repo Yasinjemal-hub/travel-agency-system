@@ -9,6 +9,7 @@ import { STAFF_PAYLOAD_PREFIX, StaffTelegramLinkService } from '../common/staff-
 import { TelegramProvider } from './telegram.provider';
 import { AGENCY_NAME } from './telegram-templates';
 import { TelegramRegistrationService } from '../../customer-portal/telegram-registration.service';
+import { SettingsService } from '../../settings/settings.service';
 import { ConversationsService } from '../../conversations/conversations.service';
 
 /** What the bot says. Plain text, no user-controlled content except the customer's own first name, never in markup. */
@@ -16,8 +17,8 @@ export const REPLIES = {
   greeting: `Welcome to ${AGENCY_NAME}. To receive updates about your trip here, please open the personal link your travel agent gave you.`,
   customerLinked: 'Thank you! Your Telegram is now linked. We will send your trip updates here.',
   staffLinked: 'Done. This chat is now linked to your staff account. You can turn on Telegram notifications in your notification settings.',
-  invalidLink: 'This link is invalid or has already been used. Please ask for a new one.',
-  expiredLink: 'This link has expired. Please ask for a new one.',
+  invalidLink: 'This link is invalid or has already been used. Please contact the agency for a new link.',
+  expiredLink: 'This link has expired. Please contact the agency for a new link.',
   alreadyLinked: 'This Telegram account is already linked. Please contact your travel agent if you need help.',
   notLinked: 'This chat is not linked to a customer account yet. Please open the personal link your travel agent gave you.',
   received: 'Thank you, we received your message and will reply soon.',
@@ -25,6 +26,10 @@ export const REPLIES = {
   throttled: 'You have requested several registration links recently. Please wait a while and try again.',
   linkedWithoutPortal: 'Your Telegram is linked to a customer profile created by the agency. To get customer portal access, please contact your travel agent.',
   error: 'Sorry, something went wrong. Please try again in a moment.',
+  help: `This is the ${AGENCY_NAME} assistant.\n\nSend a message here to reach our travel team.\n/stop - stop announcements and offers (trip messages still arrive)\n/start - turn them back on\n/help - this message`,
+  stopped: 'You will no longer receive announcements and offers here. Messages about your own trips will still arrive. Send /start at any time to turn announcements back on.',
+  resumed: 'Welcome back! Announcements are switched on again for this chat.',
+  askAgency: `Welcome to ${AGENCY_NAME}. To link this chat, please contact the agency for a new link.`,
 } as const;
 
 export const minutesLeft = (d: Date) => Math.max(1, Math.round((d.getTime() - Date.now()) / 60000));
@@ -73,6 +78,7 @@ export class TelegramUpdateHandler {
     private readonly config: IntegrationsConfig,
     private readonly registration: TelegramRegistrationService,
     @Optional() private readonly conversations?: ConversationsService,
+    @Optional() private readonly settings?: SettingsService,
   ) {}
 
   async handle(update: Record<string, any>): Promise<void> {
@@ -84,6 +90,8 @@ export class TelegramUpdateHandler {
 
     const start = /^\/start(?:@\w+)?(?:\s+(\S+))?\s*$/.exec(text);
     if (start) return this.onStart(m, chatId, start[1]);
+    if (/^\/help(?:@\w+)?\s*$/.test(text)) return this.reply(chatId, REPLIES.help);
+    if (/^\/stop(?:@\w+)?\s*$/.test(text)) return this.onStop(chatId);
     if (!text) return; // stickers, photos...: not handled in this phase
 
     const chat = await this.prisma.telegramChat.findUnique({ where: { chatId } });
@@ -137,6 +145,15 @@ export class TelegramUpdateHandler {
 
   /** Bare /start: detect who this is (ids come from Telegram, never from a user-typed value) and send the right message. */
   private async onBareStart(m: Record<string, any>, chatId: bigint) {
+    // Announcements the customer switched off with /stop: back on.
+    const existing = await this.prisma.telegramChat.findUnique({ where: { chatId } });
+    if (existing?.isVerified && existing.broadcastOptOut) {
+      await this.prisma.telegramChat.updateMany({ where: { chatId }, data: { broadcastOptOut: false } });
+      structuredLog(this.log, 'log', 'telegram chat resumed by customer', { chat: shortHash(chatId) });
+      return this.reply(chatId, REPLIES.resumed);
+    }
+    // TG-02: an unknown chat is only ever linked through a staff-issued link, unless self-registration is switched on.
+    if (!existing?.isVerified && !(await this.settings?.get())?.telegramSelfRegistrationEnabled) return this.reply(chatId, REPLIES.askAgency);
     try {
       const out = await this.registration.onStart({
         telegramUserId: BigInt(m.from.id),
@@ -156,6 +173,13 @@ export class TelegramUpdateHandler {
       structuredLog(this.log, 'error', 'registration start failed', { chat: shortHash(chatId), message: (e as Error).message });
       return this.reply(chatId, REPLIES.error);
     }
+  }
+
+  /** /stop: no more broadcasts in this chat (also those already queued); messages about the customer's own trips go on. */
+  private async onStop(chatId: bigint) {
+    await this.prisma.telegramChat.updateMany({ where: { chatId, isVerified: true }, data: { broadcastOptOut: true } });
+    structuredLog(this.log, 'log', 'telegram chat opted out by customer', { chat: shortHash(chatId) });
+    return this.reply(chatId, REPLIES.stopped);
   }
 
   /** `my_chat_member`: the person blocked the bot (kicked) or left. Nothing may be sent to that chat any more. */

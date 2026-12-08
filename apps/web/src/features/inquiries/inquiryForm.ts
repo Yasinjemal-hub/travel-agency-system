@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { InquiryDetail, InquiryPayload, OptionPayload, TravelClass, TripType } from './api';
+import type { InquiryDetail, InquiryOption, InquiryPayload, OptionPayload, TravelClass, TripType } from './api';
 
 /** Form state: numbers are kept as the text the person typed and converted when the payload is built. */
 export interface InquiryFormValues {
@@ -208,3 +208,20 @@ export function toOptionPayload(v: OptionFormValues): OptionPayload {
   for (const k of Object.keys(body) as (keyof OptionPayload)[]) if (body[k] === undefined) delete body[k];
   return body;
 }
+
+/** A saved option back in the form, for corrections. */
+export const fromOption = (o: InquiryOption): OptionFormValues => ({
+  airline: o.airline,
+  flightNumbers: o.flightNumbers,
+  departAt: o.departAt,
+  arriveAt: o.arriveAt,
+  stops: String(o.stops),
+  travelClass: o.travelClass,
+  fareAdult: String(Number(o.fareAdult)),
+  fareChild: Number(o.fareChild) ? String(Number(o.fareChild)) : '',
+  fareInfant: Number(o.fareInfant) ? String(Number(o.fareInfant)) : '',
+  currency: o.currency,
+  baggage: o.baggage ?? '',
+  conditions: o.conditions ?? '',
+  expiresAt: o.expiresAt ?? undefined,
+});

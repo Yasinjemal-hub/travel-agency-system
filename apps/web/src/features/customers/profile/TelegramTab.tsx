@@ -5,6 +5,7 @@ import { formatDate, formatDateTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useTelegramMessages } from '../api';
 import type { CustomerDetail } from '../types';
+import TelegramLink from './TelegramLink';
 import ModuleEmpty, { QueryError } from './ModuleEmpty';
 
 export default function TelegramTab({ c }: { c: CustomerDetail }) {
@@ -32,6 +33,7 @@ export default function TelegramTab({ c }: { c: CustomerDetail }) {
           <dd className="mt-0.5 font-medium">{formatDate(chat?.linkedAt)}</dd>
         </div>
       </dl>
+      <TelegramLink c={c} />
 
       {messages.isPending ? (
         <div aria-busy className="space-y-2">

@@ -3,7 +3,8 @@ import { CaseStatus, UserRole } from '@prisma/client';
 
 /** Support case status transitions. Pure (no I/O) so it is cheap to unit-test. */
 export const ALLOWED_TRANSITIONS: Record<CaseStatus, CaseStatus[]> = {
-  OPEN: [CaseStatus.IN_PROGRESS, CaseStatus.WAITING_FOR_CUSTOMER, CaseStatus.RESOLVED, CaseStatus.CLOSED],
+  OPEN: [CaseStatus.IN_PROGRESS, CaseStatus.WAITING_FOR_CUSTOMER, CaseStatus.RESOLVED, CaseStatus.CLOSED], // "New"; becomes ASSIGNED through assignment
+  ASSIGNED: [CaseStatus.IN_PROGRESS, CaseStatus.WAITING_FOR_CUSTOMER, CaseStatus.RESOLVED, CaseStatus.CLOSED],
   IN_PROGRESS: [CaseStatus.WAITING_FOR_CUSTOMER, CaseStatus.RESOLVED, CaseStatus.CLOSED],
   WAITING_FOR_CUSTOMER: [CaseStatus.IN_PROGRESS, CaseStatus.RESOLVED, CaseStatus.CLOSED],
   RESOLVED: [CaseStatus.IN_PROGRESS, CaseStatus.CLOSED], // IN_PROGRESS = the customer says it is not fixed
@@ -29,6 +30,10 @@ export function validateCaseTransition(from: CaseStatus, to: CaseStatus, role: U
   if (from === to) return;
   if (from === CaseStatus.CLOSED && to === CaseStatus.IN_PROGRESS && role !== UserRole.MANAGER && role !== UserRole.ADMIN) {
     throw new ForbiddenException({ code: 'REOPEN_FORBIDDEN', message: 'Only a Manager or Administrator can reopen a closed support case' });
+  }
+  // SUP-03: Closed is set by a manager (or an administrator), or automatically some days after Resolved.
+  if (to === CaseStatus.CLOSED && role !== UserRole.MANAGER && role !== UserRole.ADMIN) {
+    throw new ForbiddenException({ code: 'CLOSE_FORBIDDEN', message: 'Only a Manager or Administrator can close a support case; mark it Resolved instead' });
   }
   const allowed = ALLOWED_TRANSITIONS[from] ?? [];
   if (!allowed.includes(to)) {

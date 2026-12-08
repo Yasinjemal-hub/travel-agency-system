@@ -124,11 +124,12 @@ export const PAYMENT_METHOD_LABEL: Record<PaymentMethod, string> = {
 
 // ───────────────────────── Support cases ─────────────────────────
 
-export type CaseStatus = 'OPEN' | 'IN_PROGRESS' | 'WAITING_FOR_CUSTOMER' | 'RESOLVED' | 'CLOSED';
+export type CaseStatus = 'OPEN' | 'ASSIGNED' | 'IN_PROGRESS' | 'WAITING_FOR_CUSTOMER' | 'RESOLVED' | 'CLOSED';
 export type CasePriority = 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
 
 export const CASE_STATUS: Record<CaseStatus, StatusMeta> = {
-  OPEN: { label: 'Open', color: 'blue' },
+  OPEN: { label: 'New', color: 'blue' },
+  ASSIGNED: { label: 'Assigned', color: 'geekblue' },
   IN_PROGRESS: { label: 'In progress', color: 'gold' },
   WAITING_FOR_CUSTOMER: { label: 'Waiting for customer', color: 'purple' },
   RESOLVED: { label: 'Resolved', color: 'green' },
@@ -137,23 +138,24 @@ export const CASE_STATUS: Record<CaseStatus, StatusMeta> = {
 
 export const CASE_PRIORITY: Record<CasePriority, StatusMeta> = {
   LOW: { label: 'Low', color: 'default' },
-  MEDIUM: { label: 'Medium', color: 'blue' },
+  MEDIUM: { label: 'Normal', color: 'blue' },
   HIGH: { label: 'High', color: 'orange' },
   URGENT: { label: 'Urgent', color: 'red' },
 };
 
 export const CASE_TRANSITIONS: Record<CaseStatus, CaseStatus[]> = {
   OPEN: ['IN_PROGRESS', 'WAITING_FOR_CUSTOMER', 'RESOLVED', 'CLOSED'],
+  ASSIGNED: ['IN_PROGRESS', 'WAITING_FOR_CUSTOMER', 'RESOLVED', 'CLOSED'],
   IN_PROGRESS: ['WAITING_FOR_CUSTOMER', 'RESOLVED', 'CLOSED'],
   WAITING_FOR_CUSTOMER: ['IN_PROGRESS', 'RESOLVED', 'CLOSED'],
   RESOLVED: ['IN_PROGRESS', 'CLOSED'],
   CLOSED: ['IN_PROGRESS'],
 };
 
-/** Reopening a closed case is for managers and administrators. */
+/** Closing a case and reopening a closed one are for managers and administrators (SUP-03). */
 export function caseStatusTargets(from: CaseStatus, role: Role | undefined): CaseStatus[] {
-  if (from === 'CLOSED' && !isManagerial(role)) return [];
-  return CASE_TRANSITIONS[from];
+  if (isManagerial(role)) return CASE_TRANSITIONS[from];
+  return from === 'CLOSED' ? [] : CASE_TRANSITIONS[from].filter((s) => s !== 'CLOSED');
 }
 
 /** A case must have an owner before it can move to these statuses. */

@@ -43,6 +43,9 @@ describe('ConversationsService', () => {
         updateMany: jest.fn(),
         update: jest.fn(),
       },
+      notification: {
+        create: jest.fn(),
+      },
       conversationAssignment: {
         create: jest.fn(),
       },
@@ -214,7 +217,7 @@ describe('ConversationsService', () => {
   });
 
   describe('sendAgentReply', () => {
-    it('delivers reply and cross-posts to Telegram if customer has linked chat', async () => {
+    it('queues the reply for Telegram (TG-03) if customer has linked chat', async () => {
       mockPrisma.conversation.findUnique.mockResolvedValue({
         id: 'conv-1',
         customerId: 'cust-1',
@@ -239,10 +242,16 @@ describe('ConversationsService', () => {
       );
 
       expect(res.id).toBe('agent-msg-1');
-      expect(mockTelegram.api.sendMessage).toHaveBeenCalledWith(
-        '987654321',
-        'Hello Abebe, we have confirmed your booking.',
-      );
+      expect(mockPrisma.notification.create).toHaveBeenCalledTimes(1);
+      expect(mockPrisma.notification.create.mock.calls[0][0].data).toMatchObject({
+        type: 'SUPPORT_RESPONSE',
+        chatId: BigInt(987654321),
+        body: 'Hello Abebe, we have confirmed your booking.',
+        relatedType: 'messages',
+        relatedId: 'agent-msg-1',
+        idempotencyKey: 'conversation-message:agent-msg-1',
+      });
+      expect(mockTelegram.api.sendMessage).not.toHaveBeenCalled(); // the queue worker sends it, once
     });
   });
 

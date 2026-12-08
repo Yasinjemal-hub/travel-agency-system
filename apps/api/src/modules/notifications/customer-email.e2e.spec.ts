@@ -113,7 +113,7 @@ d('customer e-mail: queue, delivery, retry, preferences (real PostgreSQL)', () =
       const c = await mkCustomer();
       const { result, row } = await queueFor(c.id);
       expect(result).toBe('QUEUED');
-      expect(row).toMatchObject({ channel: 'EMAIL', status: NotificationStatus.QUEUED, type: 'THANK_YOU', emailTemplate: 'payment_confirmation', chatId: null, customerId: c.id });
+      expect(row).toMatchObject({ channel: 'EMAIL', status: NotificationStatus.QUEUED, type: 'PAYMENT_RECEIPT', emailTemplate: 'payment_confirmation', chatId: null, customerId: c.id });
       expect(row!.subject).toBe('Payment received for booking SAL-2026-00044');
       expect(row!.body).toContain('5,000.00 ETB');
       expect(JSON.stringify(row, (_k, v) => (typeof v === 'bigint' ? v.toString() : v))).not.toContain(c.email); // the address is read at send time, never stored

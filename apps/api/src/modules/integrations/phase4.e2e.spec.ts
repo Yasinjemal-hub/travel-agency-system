@@ -384,7 +384,7 @@ d('Phase 4: notification events, customer delivery, reminders, preferences (real
       await run(EVENT.PAYMENT_CONFIRMED, p.paymentId, p);
       const rows = await customerMsgs({ relatedId: p.paymentId, channel: 'TELEGRAM' });
       expect(rows).toHaveLength(1);
-      expect(rows[0]).toMatchObject({ type: 'THANK_YOU', status: 'QUEUED', customerId, chatId, relatedType: 'payments' });
+      expect(rows[0]).toMatchObject({ type: 'PAYMENT_RECEIPT', status: 'QUEUED', customerId, chatId, relatedType: 'payments' });
       expect(rows[0].body).toContain('7500.00 ETB');
       // reprocess the same event
       const ev = (await eventsOf(p.paymentId))[0];

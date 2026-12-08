@@ -1,15 +1,15 @@
 import { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { 
-  Users, 
-  Search, 
-  ShieldCheck, 
-  Calendar, 
-  Globe, 
-  UserCheck, 
-  Plane, 
-  Clock, 
-  Sparkles 
+import {
+  Users,
+  Search,
+  ShieldCheck,
+  Calendar,
+  Globe,
+  UserCheck,
+  Plane,
+  Clock,
+  Sparkles,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Input } from '@/components/ui/input';

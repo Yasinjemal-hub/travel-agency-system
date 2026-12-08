@@ -1,4 +1,4 @@
-import { Injectable, OnApplicationBootstrap } from '@nestjs/common';
+import { Injectable, OnApplicationBootstrap, Optional } from '@nestjs/common';
 import { QueueService } from '../queue/queue.service';
 import { FollowUpsService } from './follow-ups.service';
 import { CustomerFollowUpsService } from './customer-follow-ups.service';
@@ -7,6 +7,7 @@ import { PaymentRemindersService } from './payment-reminders.service';
 import { UpcomingPaymentRemindersService } from './upcoming-payment-reminders.service';
 import { OverdueInquiriesService } from './overdue-inquiries.service';
 import { PeriodicCleanupService } from './periodic-cleanup.service';
+import { LifecycleService } from './lifecycle.service';
 import { SupportSlaService } from './support-sla.service';
 import {
   JOB_CUSTOMER_FOLLOW_UPS,
@@ -50,6 +51,7 @@ export class SchedulerRunner implements OnApplicationBootstrap {
     private readonly customerFollowUps: CustomerFollowUpsService,
     private readonly cleanup: PeriodicCleanupService,
     private readonly supportSla: SupportSlaService,
+    @Optional() private readonly lifecycle?: LifecycleService,
   ) {}
 
   async onApplicationBootstrap() {
@@ -73,9 +75,12 @@ export class SchedulerRunner implements OnApplicationBootstrap {
     });
     await this.queue.work(JOB_PERIODIC_CLEANUP, async () => {
       await this.cleanup.runCleanup();
+      // SAL-09 travel completed, SUP-03 auto-close: nightly, with the cleanup
+      await this.lifecycle?.run();
     });
     await this.queue.work(JOB_SUPPORT_SLA, async () => {
       await this.supportSla.runSlaCheck();
+      await this.supportSla.autoEscalate(); // SUP-05
     });
 
     // Schedule regular cron jobs

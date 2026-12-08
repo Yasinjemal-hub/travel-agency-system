@@ -22,7 +22,7 @@ import { Field, StaffCombobox, useStaff } from '../shared/records';
 import { travellers, useAssignInquiry, useInquiries, type InquiryListItem, type InquiryListParams } from './api';
 
 const PAGE_SIZE = 20;
-const KEYS = ['q', 'status', 'assignedTo', 'followUpDue', 'overdue', 'sort', 'page', 'pageSize'] as const;
+const KEYS = ['q', 'status', 'assignedTo', 'followUpDue', 'overdue', 'awaiting', 'createdFrom', 'createdTo', 'sort', 'page', 'pageSize'] as const;
 const STATUS_OPTIONS = (Object.keys(INQUIRY_STATUS) as InquiryStatus[]).map((s) => ({ value: s, label: INQUIRY_STATUS[s].label }));
 
 function FollowUp({ i }: { i: InquiryListItem }) {
@@ -95,7 +95,7 @@ export default function InquiryListPage() {
 
   const update = (patch: Partial<InquiryListParams>, resetPage = true) =>
     setSp(writeListQuery({ ...params, ...patch, ...(resetPage ? { page: undefined } : {}) }), { replace: true });
-  const filtered = !!(params.q || params.status || params.assignedTo || params.followUpDue || params.overdue);
+  const filtered = !!(params.q || params.status || params.assignedTo || params.followUpDue || params.overdue || params.awaiting || params.createdFrom || params.createdTo);
   const followUpView = params.overdue ? 'overdue' : params.followUpDue ? 'due' : undefined;
 
   const columns: ColumnDef<InquiryListItem>[] = [

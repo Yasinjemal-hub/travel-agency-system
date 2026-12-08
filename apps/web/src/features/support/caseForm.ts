@@ -44,7 +44,7 @@ export function toCasePayload(v: CaseFormValues, canPickStaff: boolean): CasePay
 
 /** "true" = open cases (the default view), "false" = resolved & closed, "all" = every case. */
 export type CaseView = 'true' | 'false' | 'all';
-const KEYS = ['q', 'status', 'priority', 'categoryId', 'assignedTo', 'sort', 'page', 'pageSize'] as const;
+const KEYS = ['q', 'status', 'priority', 'categoryId', 'assignedTo', 'escalated', 'sort', 'page', 'pageSize'] as const;
 
 export function readCaseQuery(sp: URLSearchParams): { params: CaseListParams; view: CaseView } {
   const raw = sp.get('open');

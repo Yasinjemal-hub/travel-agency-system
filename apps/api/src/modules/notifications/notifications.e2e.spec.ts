@@ -504,7 +504,7 @@ d('Notification Management API (real PostgreSQL)', () => {
       expect(await row(n.id)).toMatchObject({ status: 'SENT', attempts: 2 });
     });
 
-    it("failed deliveries are visible to the admin with details, and the owner sees only the status", async () => {
+    it('failed deliveries are visible to the admin with details, and the owner sees only the status', async () => {
       behaviour.mode = 'fail';
       const n = await external({ userIds: [users.agentB.id] });
       await svc.processDue(500);

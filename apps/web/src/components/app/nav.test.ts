@@ -62,10 +62,17 @@ describe('People and Admin menu groups', () => {
     }
   });
 
-  it('every role sees Destinations (/destinations) under Admin', () => {
-    for (const role of ['ADMIN', 'MANAGER', 'SALES_AGENT', 'SUPPORT_AGENT', 'FINANCE_OFFICER'] as const) {
+  it('Admin group: everyone sees Destinations; templates for admin + manager (read); Settings for admin only (USR-05)', () => {
+    const expected = {
+      ADMIN: ['/destinations', '/admin/templates', '/admin/settings'],
+      MANAGER: ['/destinations', '/admin/templates'],
+      SALES_AGENT: ['/destinations'],
+      SUPPORT_AGENT: ['/destinations'],
+      FINANCE_OFFICER: ['/destinations'],
+    } as const;
+    for (const role of Object.keys(expected) as Array<keyof typeof expected>) {
       const admin = visibleNav(role).find((g) => g.label === 'Admin');
-      expect([role, admin?.items.map((i) => i.to)]).toEqual([role, ['/destinations']]);
+      expect([role, admin?.items.map((i) => i.to)]).toEqual([role, expected[role]]);
     }
   });
 });

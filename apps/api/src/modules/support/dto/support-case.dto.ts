@@ -93,6 +93,44 @@ export class AssignSupportCaseDto {
   assignedTo?: string;
 }
 
+export class EscalateSupportCaseDto {
+  @ApiProperty({ description: 'The manager or administrator who takes over the escalation' })
+  @IsUUID()
+  escalatedTo!: string;
+
+  @ApiProperty({ maxLength: 1000 })
+  @Transform(trim)
+  @IsString()
+  @IsNotEmpty({ message: 'Say why the case is escalated' })
+  @MaxLength(1000)
+  reason!: string;
+}
+
+export class CreateSupportCategoryDto {
+  @ApiProperty({ maxLength: 100 })
+  @Transform(trim)
+  @IsString()
+  @IsNotEmpty({ message: 'Category name is required' })
+  @MaxLength(100)
+  name!: string;
+}
+
+export class UpdateSupportCategoryDto {
+  @ApiPropertyOptional({ maxLength: 100 })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @IsNotEmpty({ message: 'Category name must not be empty' })
+  @MaxLength(100)
+  name?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Transform(({ obj }) => obj.isActive)
+  @IsBoolean({ message: 'isActive must be true or false' })
+  isActive?: boolean;
+}
+
 export class ChangeSupportCaseStatusDto {
   @ApiProperty({ enum: CaseStatus })
   @IsEnum(CaseStatus)
@@ -173,4 +211,9 @@ export class SupportCaseListQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsIn(['true', 'false'])
   open?: 'true' | 'false';
+
+  @ApiPropertyOptional({ enum: ['true'], description: 'Only escalated cases (SUP-05)' })
+  @IsOptional()
+  @IsIn(['true'])
+  escalated?: 'true';
 }

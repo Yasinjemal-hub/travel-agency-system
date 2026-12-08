@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { InquiryStatus, NotificationChannel, NotificationStatus, NotificationType, Prisma } from '@prisma/client';
+import { InquiryStatus, NotificationChannel, NotificationStatus, NotificationType, Prisma, TelegramDeliveryStatus } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { safeErrorMessage, shortHash } from '../../../common/logging/redact';
 import { structuredLog } from '../../../common/logging/structured-log';
@@ -13,6 +13,7 @@ import { AWAITING_RESPONSE_STATUSES } from '../../inquiries/inquiry-status-machi
 import { ledgerBalance } from '../../payments/sale-balance';
 import { renderStoredEmail } from '../../integrations/email/email-templates';
 import { portalBaseUrl } from '../../customer-portal/portal-config';
+import { htmlToPlainText } from '../../templates/template-render';
 import { CircuitBreaker, decideRetry, MAX_ATTEMPTS_CUSTOMER, STUCK_CLAIM_MS, Throttle } from './delivery-policy';
 
 export interface CustomerDeliveryResult {
@@ -44,6 +45,8 @@ export class CustomerDeliveryService {
   private readonly breakers: Record<'TELEGRAM' | 'EMAIL', CircuitBreaker> = { TELEGRAM: new CircuitBreaker(5, 60_000), EMAIL: new CircuitBreaker(5, 60_000) };
   /** Telegram allows about 1 message/second per chat and about 30/second overall. */
   private readonly throttle = new Throttle(1000, 40);
+  /** TG-10: after a 429 the whole channel waits as long as the provider asked, not only the message that met the limit. */
+  private readonly pausedUntil: Record<'TELEGRAM' | 'EMAIL', number> = { TELEGRAM: 0, EMAIL: 0 };
 
   constructor(
     private readonly prisma: PrismaService,
@@ -63,14 +66,14 @@ export class CustomerDeliveryService {
   private async processChannel(channel: 'TELEGRAM' | 'EMAIL', limit: number, now: Date): Promise<CustomerDeliveryResult> {
     const provider = this.registry.enabled(channel as NotificationChannel);
     const breaker = this.breakers[channel];
-    if (!provider || breaker.isOpen) return { ...EMPTY }; // rows simply wait
+    if (!provider || breaker.isOpen || now.getTime() < this.pausedUntil[channel]) return { ...EMPTY }; // rows simply wait
 
     const rows = await this.claim(limit, now, channel);
     const result: CustomerDeliveryResult = { ...EMPTY, claimed: rows.length };
 
     for (const row of rows) {
-      if (breaker.isOpen) {
-        await this.release(row.id); // provider went down mid-batch: put the rest back untouched
+      if (breaker.isOpen || now.getTime() < this.pausedUntil[channel]) {
+        await this.release(row.id); // provider went down, or asked us to slow down, mid-batch: put the rest back untouched
         continue;
       }
       await withCorrelation(async () => {
@@ -100,7 +103,7 @@ export class CustomerDeliveryService {
         WHERE channel = ${channel}::"NotificationChannel"
           AND ((status = 'QUEUED' AND COALESCE(next_attempt_at, scheduled_for, created_at) <= ${now})
            OR (status = 'SENDING' AND locked_at < ${stuckBefore}))
-        ORDER BY created_at, id
+        ORDER BY (type = 'BROADCAST'), COALESCE(scheduled_for, created_at), id -- a large broadcast never delays a customer's own message
         LIMIT ${limit}
         FOR UPDATE SKIP LOCKED`);
       if (!ids.length) return [];
@@ -149,12 +152,29 @@ export class CustomerDeliveryService {
     // 1. Is the recipient still reachable? (The customer may have unlinked, blocked the bot, changed or removed their e-mail,
     // or opted out since the message was queued: preferences are checked again at send time.)
     if (channel === 'TELEGRAM') {
-      const chat = row.chatId ? await this.prisma.telegramChat.findUnique({ where: { chatId: row.chatId } }) : null;
+      // A scheduled message has no chat yet: it goes to whichever chat the customer has linked by now.
+      const chat = row.chatId
+        ? await this.prisma.telegramChat.findUnique({ where: { chatId: row.chatId } })
+        : await this.prisma.telegramChat.findFirst({ where: { customerId: row.customerId ?? undefined, isVerified: true, isActive: true, status: 'active', chatId: { not: null } }, orderBy: { linkedAt: 'desc' } });
+      if (row.type === NotificationType.BROADCAST && chat?.broadcastOptOut) {
+        await this.finish(row, NotificationStatus.SKIPPED, { error: 'BROADCAST_OPT_OUT', failureKind: 'BROADCAST_OPT_OUT' });
+        await this.attempt(row, provider.name, started, 'SKIPPED', { errorKind: 'BROADCAST_OPT_OUT' });
+        return 'skipped';
+      }
+      if (!row.chatId && !chat) {
+        await this.finish(row, NotificationStatus.SKIPPED, { error: 'NO_LINKED_CHAT', failureKind: 'NO_LINKED_CHAT' });
+        await this.attempt(row, provider.name, started, 'SKIPPED', { errorKind: 'NO_LINKED_CHAT' });
+        return 'skipped';
+      }
       if (!chat || !chat.isVerified || !chat.isActive || chat.status !== 'active') {
-        await this.finish(row.id, NotificationStatus.SKIPPED, { error: 'CHAT_NOT_ACTIVE', failureKind: 'CHAT_NOT_ACTIVE' });
+        await this.finish(row, NotificationStatus.SKIPPED, { error: 'CHAT_NOT_ACTIVE', failureKind: 'CHAT_NOT_ACTIVE' });
         await this.attempt(row, provider.name, started, 'SKIPPED', { errorKind: 'CHAT_NOT_ACTIVE' });
         log('warn', 'customer message skipped: chat not active');
         return 'skipped';
+      }
+      if (!row.chatId) {
+        row.chatId = chat.chatId;
+        await this.prisma.notification.update({ where: { id: row.id }, data: { chatId: chat.chatId } });
       }
       address = row.chatId!.toString();
     } else {
@@ -164,7 +184,7 @@ export class CustomerDeliveryService {
         : provider.allowsRecipient && !provider.allowsRecipient(c.email) ? 'TEST_MODE_RECIPIENT_BLOCKED'
         : null;
       if (reason) {
-        await this.finish(row.id, NotificationStatus.SKIPPED, { error: reason, failureKind: reason });
+        await this.finish(row, NotificationStatus.SKIPPED, { error: reason, failureKind: reason });
         await this.attempt(row, provider.name, started, 'SKIPPED', { errorKind: reason });
         log('log', 'customer e-mail skipped', { reason });
         return 'skipped';
@@ -184,7 +204,7 @@ export class CustomerDeliveryService {
         return 'retried';
       }
       if (verdict !== 'OK') {
-        await this.finish(row.id, NotificationStatus.CANCELLED, { error: verdict, failureKind: verdict });
+        await this.finish(row, NotificationStatus.CANCELLED, { error: verdict, failureKind: verdict });
         await this.prisma.paymentReminder
           .updateMany({ where: { notificationKey: row.idempotencyKey ?? '', status: 'SCHEDULED' }, data: { status: 'SKIPPED', skipReason: verdict } })
           .catch(() => undefined);
@@ -199,7 +219,7 @@ export class CustomerDeliveryService {
     if (row.type === NotificationType.PRE_DEPARTURE_REMINDER && row.relatedId) {
       const verdict = await this.departureReminderStillValid(row.relatedId, row.idempotencyKey ?? '', now);
       if (verdict !== 'OK') {
-        await this.finish(row.id, NotificationStatus.CANCELLED, { error: verdict, failureKind: verdict });
+        await this.finish(row, NotificationStatus.CANCELLED, { error: verdict, failureKind: verdict });
         await this.attempt(row, provider.name, started, 'SKIPPED', { errorKind: verdict });
         log('log', 'departure reminder cancelled before sending', { reason: verdict });
         return 'skipped';
@@ -211,7 +231,7 @@ export class CustomerDeliveryService {
     if (row.type === NotificationType.INQUIRY_FOLLOW_UP && row.relatedId) {
       const verdict = await this.inquiryFollowUpStillValid(row.relatedId);
       if (verdict !== 'OK') {
-        await this.finish(row.id, NotificationStatus.CANCELLED, { error: verdict, failureKind: verdict });
+        await this.finish(row, NotificationStatus.CANCELLED, { error: verdict, failureKind: verdict });
         await this.attempt(row, provider.name, started, 'SKIPPED', { errorKind: verdict });
         log('log', 'inquiry follow-up cancelled before sending', { reason: verdict });
         return 'skipped';
@@ -229,7 +249,7 @@ export class CustomerDeliveryService {
       return 'skipped';
     }
     if (await this.prisma.deliveryAttempt.count({ where: { targetType: 'notification', targetId: row.id, outcome: 'SENT' } })) {
-      await this.markSent(row.id, channel, undefined);
+      await this.markSent(row, channel, undefined);
       log('warn', 'already sent by an earlier attempt: recorded as SENT, not sent again');
       return 'sent';
     }
@@ -241,17 +261,31 @@ export class CustomerDeliveryService {
       let outbound: Parameters<typeof provider.send>[0];
       if (channel === 'TELEGRAM') {
         await this.throttle.acquire(address);
-        outbound = { deliveryId: row.id, correlationId: row.correlationId, channel: NotificationChannel.TELEGRAM, address, body: row.body, format: 'text' };
+        // TPL-05: a template-rendered row is HTML (every value escaped at render time); everything else is plain text.
+        const html = row.parseMode === 'HTML';
+        outbound = { deliveryId: row.id, correlationId: row.correlationId, channel: NotificationChannel.TELEGRAM, address, body: row.body, format: html ? 'html' : 'text' };
+        try {
+          sent = await provider.send(outbound);
+        } catch (e) {
+          const pe = asProviderError(e);
+          if (!html || pe.code !== 'PARSE_ENTITIES') throw e;
+          // The template's markup was rejected by Telegram: the customer still gets the message, as plain text.
+          log('warn', 'telegram rejected the HTML of a rendered template; resent as plain text');
+          sent = await provider.send({ ...outbound, body: htmlToPlainText(row.body), format: 'text' });
+        }
       } else {
         // The template is rendered now, from the stored data; a render problem falls back to the plain text, never loses the message.
         const mail = renderStoredEmail(row.emailTemplate, row.emailData, { subject: row.subject, body: row.body, portalUrl: `${portalBaseUrl()}/portal/login` });
         outbound = { deliveryId: row.id, correlationId: row.correlationId, channel: NotificationChannel.EMAIL, address, title: mail.subject, body: mail.text, html: mail.html, format: 'html' };
+        sent = await provider.send(outbound);
       }
-      sent = await provider.send(outbound);
     } catch (e) {
       const pe: ProviderError = asProviderError(e);
       breaker.onFailure(pe);
-      const decision = decideRetry(pe, row.attempts, MAX_ATTEMPTS_CUSTOMER, now);
+      // TG-10: "slow down" says nothing about this message, so it does not use up one of its attempts.
+      const limited = pe.kind === 'RATE_LIMITED';
+      const decision = decideRetry(pe, limited ? 1 : row.attempts, MAX_ATTEMPTS_CUSTOMER, now);
+      if (limited && decision.action === 'retry') this.pausedUntil[channel] = decision.at.getTime();
       const message = safeErrorMessage(pe, 500);
 
       if (channel === 'TELEGRAM' && pe.kind === 'RECIPIENT_UNREACHABLE' && row.chatId) {
@@ -262,7 +296,7 @@ export class CustomerDeliveryService {
       if (decision.action === 'retry') {
         await this.prisma.notification.update({
           where: { id: row.id },
-          data: { status: NotificationStatus.QUEUED, lockedAt: null, nextAttemptAt: decision.at, error: message, failureKind: pe.kind },
+          data: { status: NotificationStatus.QUEUED, lockedAt: null, ...(limited ? { attempts: { decrement: 1 } } : {}), nextAttemptAt: decision.at, error: message, failureKind: pe.kind },
         });
         await this.attempt(row, provider.name, started, 'RETRY', { errorKind: pe.kind, errorCode: pe.code });
         log('warn', 'customer message will be retried', { kind: pe.kind, retryAt: decision.at.toISOString() });
@@ -270,9 +304,10 @@ export class CustomerDeliveryService {
       }
 
       // Dead letter: kept as FAILED for an operator, and the staff member who caused it is told.
-      await this.finish(row.id, NotificationStatus.FAILED, { error: message, failureKind: pe.kind });
+      await this.finish(row, NotificationStatus.FAILED, { error: message, failureKind: pe.kind });
       await this.attempt(row, provider.name, started, 'FAILED', { errorKind: pe.kind, errorCode: pe.code });
-      await recordEvent(this.prisma, {
+      // A failed broadcast copy shows in the broadcast's own counters: thousands of them must not flood the staff inbox.
+      if (row.type !== NotificationType.BROADCAST) await recordEvent(this.prisma, {
         type: EVENT.CUSTOMER_MESSAGE_FAILED,
         aggregateType: 'notifications',
         aggregateId: row.id,
@@ -289,18 +324,18 @@ export class CustomerDeliveryService {
     // was written) stops a takeover from sending again.
     breaker.onSuccess();
     await this.attempt(row, provider.name, started, 'SENT', { providerMessageId: sent.providerMessageId });
-    const recorded = await this.markSent(row.id, channel, sent.providerMessageId);
+    const recorded = await this.markSent(row, channel, sent.providerMessageId);
     if (recorded) log('log', 'customer message sent', { durationMs: Date.now() - started });
     else log('error', 'customer message SENT but the database could not record it (it will not be sent again by this worker)', { durationMs: Date.now() - started });
     return 'sent';
   }
 
   /** Records a delivered message as SENT, retrying briefly: a lost write must not make the message look unsent. */
-  private async markSent(id: string, channel: 'TELEGRAM' | 'EMAIL', providerMessageId: string | undefined): Promise<boolean> {
+  private async markSent(row: { id: string; relatedType: string | null; relatedId: string | null }, channel: 'TELEGRAM' | 'EMAIL', providerMessageId: string | undefined): Promise<boolean> {
     for (let i = 0; i < 3; i++) {
       try {
         await this.prisma.notification.update({
-          where: { id },
+          where: { id: row.id },
           data: {
             status: NotificationStatus.SENT,
             sentAt: new Date(),
@@ -311,6 +346,7 @@ export class CustomerDeliveryService {
             telegramMessageId: channel === 'TELEGRAM' && providerMessageId && /^\d+$/.test(providerMessageId) ? BigInt(providerMessageId) : null,
           },
         });
+        await this.inboxStatus(row, TelegramDeliveryStatus.SENT, providerMessageId);
         return true;
       } catch {
         await new Promise((r) => setTimeout(r, 500 * (i + 1)));
@@ -319,8 +355,17 @@ export class CustomerDeliveryService {
     return false;
   }
 
-  private finish(id: string, status: NotificationStatus, data: { error: string; failureKind: string }) {
-    return this.prisma.notification.update({ where: { id }, data: { status, lockedAt: null, nextAttemptAt: null, error: data.error, failureKind: data.failureKind } });
+  /** An inbox reply (TG-03) also shows its delivery state in the conversation. */
+  private async inboxStatus(row: { relatedType: string | null; relatedId: string | null }, status: TelegramDeliveryStatus, providerMessageId?: string) {
+    if (row.relatedType !== 'messages' || !row.relatedId) return;
+    await this.prisma.message
+      .updateMany({ where: { id: row.relatedId }, data: { telegramDeliveryStatus: status, ...(providerMessageId && /^\d+$/.test(providerMessageId) ? { telegramMessageId: BigInt(providerMessageId) } : {}) } })
+      .catch(() => undefined);
+  }
+
+  private async finish(row: { id: string; relatedType: string | null; relatedId: string | null }, status: NotificationStatus, data: { error: string; failureKind: string }) {
+    await this.inboxStatus(row, TelegramDeliveryStatus.FAILED);
+    return this.prisma.notification.update({ where: { id: row.id }, data: { status, lockedAt: null, nextAttemptAt: null, error: data.error, failureKind: data.failureKind } });
   }
 
   /** OK | POSTPONE (a payment awaits confirmation) | SETTLED | CLOSED_SALE | SALE_GONE */

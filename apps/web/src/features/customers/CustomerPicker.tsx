@@ -21,7 +21,7 @@ export default function CustomerPicker({
   invalid,
 }: {
   value?: string;
-  onChange?: (customerId: string | undefined) => void;
+  onChange?: (customerId: string | undefined, label?: string) => void;
   placeholder?: string;
   excludeId?: string;
   id?: string;
@@ -35,7 +35,7 @@ export default function CustomerPicker({
     <AsyncCombobox
       id={id}
       value={value}
-      onChange={(v) => onChange?.(v)}
+      onChange={(v) => onChange?.(v, options.find((o) => o.value === v)?.label)}
       options={options}
       loading={isFetching}
       onSearch={setTerm}

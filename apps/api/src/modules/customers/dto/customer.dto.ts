@@ -359,7 +359,6 @@ export class SendCustomerEmailDto {
   message!: string;
 }
 
-
 /** Cursor pagination for per-customer history feeds (newest first). */
 export class HistoryQueryDto {
   @ApiPropertyOptional({ default: 50, minimum: 1, maximum: 200 })

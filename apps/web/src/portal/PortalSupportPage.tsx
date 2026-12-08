@@ -1,15 +1,15 @@
 import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { 
-  LifeBuoy, 
-  Plus, 
-  Search, 
-  MessageSquare, 
-  CheckCircle2, 
-  Send, 
+import {
+  LifeBuoy,
+  Plus,
+  Search,
+  MessageSquare,
+  CheckCircle2,
+  Send,
   Loader2,
   ChevronRight,
-  ArrowLeft
+  ArrowLeft,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -141,7 +141,7 @@ export default function PortalSupportPage() {
 
       const matchStatus =
         statusFilter === 'ALL' ||
-        (statusFilter === 'OPEN' && (c.status === 'OPEN' || c.status === 'IN_PROGRESS' || c.status === 'ESCALATED')) ||
+        (statusFilter === 'OPEN' && (c.status === 'OPEN' || !['RESOLVED', 'CLOSED'].includes(c.status))) ||
         (statusFilter === 'RESOLVED' && (c.status === 'RESOLVED' || c.status === 'CLOSED'));
 
       return matchSearch && matchStatus;
@@ -157,14 +157,18 @@ export default function PortalSupportPage() {
       case 'LOW':
         return <Badge className="bg-slate-50 text-slate-600 border-slate-200">Low</Badge>;
       default:
-        return <Badge className="bg-blue-50 text-blue-700 border-blue-200">Medium</Badge>;
+        return <Badge className="bg-blue-50 text-blue-700 border-blue-200">Normal</Badge>;
     }
   };
 
   const statusBadge = (status: string) => {
     switch (status.toUpperCase()) {
       case 'OPEN':
-        return <Badge className="bg-blue-100 text-blue-800 border-blue-200">Open</Badge>;
+        return <Badge className="bg-blue-100 text-blue-800 border-blue-200">New</Badge>;
+      case 'ASSIGNED':
+        return <Badge className="bg-indigo-100 text-indigo-800 border-indigo-200">Assigned</Badge>;
+      case 'WAITING_FOR_CUSTOMER':
+        return <Badge className="bg-purple-100 text-purple-800 border-purple-200">Waiting for you</Badge>;
       case 'IN_PROGRESS':
         return <Badge className="bg-amber-100 text-amber-800 border-amber-200">In Progress</Badge>;
       case 'RESOLVED':

@@ -22,7 +22,8 @@ export const INQUIRY_LOOKBACK_DAYS = 14;
 // Retention policies for periodic cleanup (in days)
 export const TOKEN_EXPIRY_GRACE_DAYS = 1;
 export const DOMAIN_EVENT_RETENTION_DAYS = 30;
-export const NOTIFICATION_LOG_RETENTION_DAYS = 90;
+/** SRS §4: notifications and audit logs are kept at least 3 years; v1 never purges them. */
+export const NOTIFICATION_LOG_RETENTION_DAYS = null;
 
 // Background Job Names
 export const JOB_PAYMENT_REMINDERS = 'scheduler.payment_reminders';

@@ -158,31 +158,17 @@ export function PortalInquiriesPage() {
                       </div>
                     </div>
 
-                    {inq.notes && (
-                      <div className="text-xs text-slate-500 bg-slate-50 p-2.5 rounded-lg border border-slate-100 mt-2">
-                        <span className="font-medium text-slate-700">Client Note: </span>
-                        {inq.notes}
-                      </div>
-                    )}
                   </div>
 
-                  {/* Agent & Budget */}
+                  {/* Agent */}
                   <div className="border-t md:border-t-0 md:border-l border-slate-100 pt-3 md:pt-0 md:pl-5 space-y-2 text-xs">
                     {inq.assignedAgent ? (
                       <div>
                         <div className="text-slate-400 font-medium">Assigned Agent</div>
                         <div className="font-bold text-slate-800">{inq.assignedAgent.name}</div>
-                        <div className="text-slate-500 truncate">{inq.assignedAgent.email}</div>
                       </div>
                     ) : (
                       <div className="text-slate-400">Reviewing by Agency Desk</div>
-                    )}
-
-                    {inq.budget && (
-                      <div className="pt-1">
-                        <div className="text-slate-400 font-medium">Target Budget</div>
-                        <div className="font-bold text-slate-900">{formatMoney(inq.budget, inq.budgetCurrency)}</div>
-                      </div>
                     )}
                   </div>
                 </div>
@@ -205,7 +191,7 @@ export function PortalInquiriesPage() {
                             'rounded-xl border p-4 transition',
                             opt.selected
                               ? 'border-emerald-300 bg-emerald-50/50 ring-1 ring-emerald-400'
-                              : 'border-slate-200 bg-slate-50/60 hover:bg-slate-50'
+                              : 'border-slate-200 bg-slate-50/60 hover:bg-slate-50',
                           )}
                         >
                           <div className="flex justify-between items-start">

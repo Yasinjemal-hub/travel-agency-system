@@ -72,7 +72,14 @@ d('Phase 3 critical workflow (real app, real JWT, real PostgreSQL)', () => {
     } catch {
       json = text;
     }
-    return { status: res.status, body: json };
+    const setCookie = res.headers.get('set-cookie') ?? '';
+    const refreshCookie = /refreshToken=([^;]+)/.exec(setCookie)?.[1];
+    return { status: res.status, body: json, refreshCookie };
+  };
+  /** SEC-02: the refresh token travels only in the httpOnly cookie. */
+  const refreshWith = async (token: string | undefined) => {
+    const res = await fetch(`${base}/api/v1/auth/refresh`, { method: 'POST', headers: { cookie: `refreshToken=${token}` } });
+    return { status: res.status };
   };
   const permanentPw = 'Permanent#5678';
   const login = async (key: string, email: string, password: string) => {
@@ -117,7 +124,7 @@ d('Phase 3 critical workflow (real app, real JWT, real PostgreSQL)', () => {
 
   afterAll(async () => {
     await app?.close();
-    if (!prisma) return;
+    if (!prisma || !customerId) return; // without it the filters below would match every row
     const userIds = Object.values(ids);
     const sales = saleId ? [saleId] : [];
     const payments = (await prisma.payment.findMany({ where: { saleId: { in: sales } }, select: { id: true } })).map((p) => p.id);
@@ -173,7 +180,8 @@ d('Phase 3 critical workflow (real app, real JWT, real PostgreSQL)', () => {
     expect(first.status).toBe(200);
     expect(first.body.user.mustChangePassword).toBe(true);
     tokens.tmp = first.body.accessToken;
-    const refresh1 = first.body.refreshToken as string;
+    const refresh1 = decodeURIComponent(first.refreshCookie as string);
+    expect(first.body.refreshToken).toBeUndefined(); // never readable by page scripts (SEC-02)
 
     // the refresh token is stored only as a hash
     const stored = await prisma.refreshToken.findMany({ where: { userId: ids.tmp } });
@@ -202,7 +210,7 @@ d('Phase 3 critical workflow (real app, real JWT, real PostgreSQL)', () => {
     expect((await call('GET', '/customers', 'tmp')).status).toBe(200);
     // ...but the sessions opened with the old password are gone
     expect(await prisma.refreshToken.count({ where: { userId: ids.tmp } })).toBe(0);
-    const reuse = await call('POST', '/auth/refresh', null, { refreshToken: refresh1 });
+    const reuse = await refreshWith(refresh1);
     expect(reuse.status).toBe(401);
     // and the old (temporary) password no longer logs in
     expect((await call('POST', '/auth/login', null, { email, password: tempPw })).status).toBe(401);
@@ -215,7 +223,7 @@ d('Phase 3 critical workflow (real app, real JWT, real PostgreSQL)', () => {
     expect(await prisma.refreshToken.count({ where: { userId: ids.tmp } })).toBeGreaterThan(0);
     expect((await call('POST', `/users/${ids.tmp}/reset-password`, 'admin', { temporaryPassword: 'Reset#Temp99' })).status).toBe(201);
     expect(await prisma.refreshToken.count({ where: { userId: ids.tmp } })).toBe(0);
-    expect((await call('POST', '/auth/refresh', null, { refreshToken: a.body.refreshToken })).status).toBe(401);
+    expect((await refreshWith(a.refreshCookie)).status).toBe(401);
     // the reset puts them back in "must change password"
     const again = await call('POST', '/auth/login', null, { email: `${TAG}-tmp@test.local`, password: 'Reset#Temp99' });
     expect(again.body.user.mustChangePassword).toBe(true);
@@ -570,7 +578,7 @@ d('Phase 3 critical workflow (real app, real JWT, real PostgreSQL)', () => {
     app.get(ProviderRegistry).register(fakeTelegram as unknown as DeliveryProvider);
 
     // step 13 already processed this payment's event while the customer had no chat: a SKIPPED row is on record, not a lost message
-    const rows = await prisma.notification.findMany({ where: { relatedId: paymentId, type: 'THANK_YOU', channel: 'TELEGRAM' } }); // the e-mail copy is its own row
+    const rows = await prisma.notification.findMany({ where: { relatedId: paymentId, type: 'PAYMENT_RECEIPT', channel: 'TELEGRAM' } }); // the e-mail copy is its own row
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ status: 'SKIPPED', error: 'NO_LINKED_CHAT' });
 
@@ -585,7 +593,7 @@ d('Phase 3 critical workflow (real app, real JWT, real PostgreSQL)', () => {
     await app.get(DomainEventsDispatcher).processDue(500, new Date(Date.now() + 1000));
     const queued = await prisma.notification.findMany({ where: { relatedId: restId, channel: 'TELEGRAM' } });
     expect(queued).toHaveLength(1);
-    expect(queued[0]).toMatchObject({ type: 'THANK_YOU', status: 'QUEUED', chatId });
+    expect(queued[0]).toMatchObject({ type: 'PAYMENT_RECEIPT', status: 'QUEUED', chatId });
 
     await app.get(CustomerDeliveryService).processDue(50, new Date(Date.now() + 1000));
     const sent = fakeTelegram.sent.filter((m) => m.body.includes(saleReference));

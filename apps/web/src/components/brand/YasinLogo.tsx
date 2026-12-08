@@ -97,7 +97,7 @@ export function YasinLogo({
             className={cn(
               sizeClasses.text,
               'tracking-tight font-extrabold flex items-center gap-1',
-              isLight ? 'text-white' : 'text-[#102A43]'
+              isLight ? 'text-white' : 'text-[#102A43]',
             )}
           >
             <span>YASIN</span>
@@ -109,7 +109,7 @@ export function YasinLogo({
               className={cn(
                 sizeClasses.sub,
                 'font-medium tracking-wide mt-0.5',
-                isLight ? 'text-sky-200/90' : 'text-slate-500'
+                isLight ? 'text-sky-200/90' : 'text-slate-500',
               )}
             >
               Explore • Book • Travel
@@ -121,7 +121,7 @@ export function YasinLogo({
               className={cn(
                 sizeClasses.sub,
                 'font-medium tracking-tight mt-0.5',
-                isLight ? 'text-slate-300' : 'text-slate-500'
+                isLight ? 'text-slate-300' : 'text-slate-500',
               )}
             >
               Travel Agency Management System
@@ -133,7 +133,7 @@ export function YasinLogo({
               className={cn(
                 sizeClasses.sub,
                 'font-semibold uppercase tracking-wider mt-0.5',
-                isLight ? 'text-sky-300' : 'text-[#1769AA]'
+                isLight ? 'text-sky-300' : 'text-[#1769AA]',
               )}
             >
               Customer Portal

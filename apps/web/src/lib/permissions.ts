@@ -5,7 +5,7 @@
  */
 export type Role = 'ADMIN' | 'MANAGER' | 'SALES_AGENT' | 'SUPPORT_AGENT' | 'FINANCE_OFFICER';
 export type Action = 'CREATE' | 'READ' | 'UPDATE' | 'DELETE' | 'EXECUTE';
-export type Area = 'CUSTOMERS' | 'INQUIRIES' | 'SALES' | 'PAYMENTS' | 'SUPPORT' | 'CONVERSATIONS' | 'TELEGRAM_SEND' | 'USERS_AUDIT' | 'AIRPORTS';
+export type Area = 'CUSTOMERS' | 'INQUIRIES' | 'SALES' | 'PAYMENTS' | 'SUPPORT' | 'CONVERSATIONS' | 'TELEGRAM_SEND' | 'USERS_AUDIT' | 'AIRPORTS' | 'TEMPLATES_SETTINGS' | 'BROADCASTS' | 'INTEGRATIONS';
 
 export const PERMISSIONS: Record<Role, Record<Area, readonly Action[]>> = {
   ADMIN: {
@@ -18,6 +18,9 @@ export const PERMISSIONS: Record<Role, Record<Area, readonly Action[]>> = {
     TELEGRAM_SEND: ['EXECUTE'],
     USERS_AUDIT: ['CREATE', 'READ', 'UPDATE', 'DELETE'],
     AIRPORTS: ['CREATE', 'READ', 'UPDATE'],
+    TEMPLATES_SETTINGS: ['CREATE', 'READ', 'UPDATE', 'DELETE'],
+    BROADCASTS: ['EXECUTE'],
+    INTEGRATIONS: ['READ', 'UPDATE'],
   },
   MANAGER: {
     CUSTOMERS: ['CREATE', 'READ', 'UPDATE'],
@@ -29,6 +32,9 @@ export const PERMISSIONS: Record<Role, Record<Area, readonly Action[]>> = {
     TELEGRAM_SEND: ['EXECUTE'],
     USERS_AUDIT: ['READ'],
     AIRPORTS: ['READ'],
+    TEMPLATES_SETTINGS: ['READ'],
+    BROADCASTS: ['EXECUTE'],
+    INTEGRATIONS: ['READ', 'UPDATE'],
   },
   SALES_AGENT: {
     CUSTOMERS: ['CREATE', 'READ', 'UPDATE'],
@@ -40,6 +46,9 @@ export const PERMISSIONS: Record<Role, Record<Area, readonly Action[]>> = {
     TELEGRAM_SEND: ['EXECUTE'],
     USERS_AUDIT: [],
     AIRPORTS: ['READ'],
+    TEMPLATES_SETTINGS: [],
+    BROADCASTS: [],
+    INTEGRATIONS: [],
   },
   SUPPORT_AGENT: {
     CUSTOMERS: ['CREATE', 'READ', 'UPDATE'],
@@ -51,6 +60,9 @@ export const PERMISSIONS: Record<Role, Record<Area, readonly Action[]>> = {
     TELEGRAM_SEND: ['EXECUTE'],
     USERS_AUDIT: [],
     AIRPORTS: ['READ'],
+    TEMPLATES_SETTINGS: [],
+    BROADCASTS: [],
+    INTEGRATIONS: [],
   },
   FINANCE_OFFICER: {
     CUSTOMERS: ['READ'],
@@ -62,6 +74,9 @@ export const PERMISSIONS: Record<Role, Record<Area, readonly Action[]>> = {
     TELEGRAM_SEND: [],
     USERS_AUDIT: [],
     AIRPORTS: ['READ'],
+    TEMPLATES_SETTINGS: [],
+    BROADCASTS: [],
+    INTEGRATIONS: [],
   },
 };
 

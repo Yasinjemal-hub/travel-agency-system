@@ -5,8 +5,8 @@ import { ALLOWED_TRANSITIONS, isClosed, isFinished, minutesBetween, validateCase
 const ALL = Object.values(CaseStatus);
 
 describe('support case status machine', () => {
-  it('has exactly the five SRS statuses', () => {
-    expect([...ALL].sort()).toEqual(['CLOSED', 'IN_PROGRESS', 'OPEN', 'RESOLVED', 'WAITING_FOR_CUSTOMER']);
+  it('has exactly the six SRS statuses (OPEN is shown as New)', () => {
+    expect([...ALL].sort()).toEqual(['ASSIGNED', 'CLOSED', 'IN_PROGRESS', 'OPEN', 'RESOLVED', 'WAITING_FOR_CUSTOMER']);
     expect(Object.keys(ALLOWED_TRANSITIONS).sort()).toEqual([...ALL].sort());
   });
 
@@ -15,6 +15,10 @@ describe('support case status machine', () => {
     ['OPEN', 'WAITING_FOR_CUSTOMER'],
     ['OPEN', 'RESOLVED'],
     ['OPEN', 'CLOSED'],
+    ['ASSIGNED', 'IN_PROGRESS'],
+    ['ASSIGNED', 'WAITING_FOR_CUSTOMER'],
+    ['ASSIGNED', 'RESOLVED'],
+    ['ASSIGNED', 'CLOSED'],
     ['IN_PROGRESS', 'WAITING_FOR_CUSTOMER'],
     ['IN_PROGRESS', 'RESOLVED'],
     ['IN_PROGRESS', 'CLOSED'],
@@ -25,8 +29,15 @@ describe('support case status machine', () => {
     ['RESOLVED', 'CLOSED'],
   ] as Array<[CaseStatus, CaseStatus]>;
 
-  it.each(legal)('%s -> %s is allowed for a support agent', (from, to) => {
+  it.each(legal.filter(([, to]) => to !== 'CLOSED'))('%s -> %s is allowed for a support agent', (from, to) => {
     expect(() => validateCaseTransition(from, to, UserRole.SUPPORT_AGENT)).not.toThrow();
+  });
+
+  it.each(legal.filter(([, to]) => to === 'CLOSED'))('SUP-03: %s -> %s is for a manager or admin only', (from, to) => {
+    for (const role of [UserRole.MANAGER, UserRole.ADMIN]) expect(() => validateCaseTransition(from, to, role)).not.toThrow();
+    for (const role of [UserRole.SUPPORT_AGENT, UserRole.SALES_AGENT, UserRole.FINANCE_OFFICER]) {
+      expect(() => validateCaseTransition(from, to, role)).toThrow(ForbiddenException);
+    }
   });
 
   it('every pair not in the legal list is rejected with INVALID_STATUS_TRANSITION', () => {
@@ -47,7 +58,7 @@ describe('support case status machine', () => {
         }
       }
     }
-    expect(checked).toBe(5 * 4 - legalKeys.size);
+    expect(checked).toBe(6 * 5 - legalKeys.size);
   });
 
   it('staying in the same status is a no-op for everybody', () => {
@@ -67,8 +78,8 @@ describe('support case status machine', () => {
     for (const role of [UserRole.MANAGER, UserRole.ADMIN]) expect(() => validateCaseTransition('CLOSED', 'IN_PROGRESS', role)).not.toThrow();
   });
 
-  it('a CLOSED case cannot jump straight to RESOLVED / OPEN / WAITING even for an admin', () => {
-    for (const to of ['OPEN', 'RESOLVED', 'WAITING_FOR_CUSTOMER'] as CaseStatus[]) {
+  it('a CLOSED case cannot jump straight to RESOLVED / OPEN / ASSIGNED / WAITING even for an admin', () => {
+    for (const to of ['OPEN', 'ASSIGNED', 'RESOLVED', 'WAITING_FOR_CUSTOMER'] as CaseStatus[]) {
       expect(() => validateCaseTransition('CLOSED', to, UserRole.ADMIN)).toThrow(BadRequestException);
     }
   });

@@ -45,7 +45,9 @@ describe('PeriodicCleanupService', () => {
     expect(result.cleanedStaffTokens).toBe(2);
     expect(result.cleanedTelegramLinks).toBe(8);
     expect(result.cleanedDomainEvents).toBe(12);
-    expect(result.cleanedNotifications).toBe(15);
+    // SRS §4: notifications are kept (>= 3 years, no automatic purge in v1)
+    expect(result.cleanedNotifications).toBe(0);
+    expect(mockPrisma.notification.deleteMany).not.toHaveBeenCalled();
 
     // Verify customer tokens cleaned with lt: fixedNow
     expect(mockPrisma.customerRefreshToken.deleteMany).toHaveBeenCalledWith({

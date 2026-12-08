@@ -49,6 +49,9 @@ jobs:
         working-directory: apps/api
         run: npx tsc --noEmit
 
+      - name: Lint (Web)
+        run: npm run lint --workspace=apps/web
+
       - name: Run TypeScript checks (Web)
         run: npm run typecheck --workspace=apps/web
 
@@ -76,7 +79,7 @@ jobs:
         env:
           POSTGRES_USER: ci_test_user
           POSTGRES_PASSWORD: ci_test_password
-          POSTGRES_DB: travel_agency_test
+          POSTGRES_DB: travel_agency_bench
         ports:
           - 5432:5432
         options: >-
@@ -86,8 +89,8 @@ jobs:
           --health-retries 5
 
     env:
-      DATABASE_URL: postgresql://ci_test_user:ci_test_password@localhost:5432/travel_agency_test?schema=public
-      BENCH_DATABASE_URL: postgresql://ci_test_user:ci_test_password@localhost:5432/travel_agency_test?schema=public
+      DATABASE_URL: postgresql://ci_test_user:ci_test_password@localhost:5432/travel_agency_bench?schema=public&options=-c%20app.allow_audit_maintenance%3Don
+      BENCH_DATABASE_URL: postgresql://ci_test_user:ci_test_password@localhost:5432/travel_agency_bench?schema=public&options=-c%20app.allow_audit_maintenance%3Don
 
     steps:
       - name: Checkout repository
@@ -150,7 +153,7 @@ jobs:
     needs: integration-and-e2e
     # Do not automatically deploy to production in this phase; requires manual workflow_dispatch
     # AND GitHub Environment 'production' required reviewers approval.
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
     environment:
       name: production
 
@@ -164,7 +167,7 @@ jobs:
           envs: PRODUCTION_DATABASE_URL
           script: |
             cd ${{ secrets.PRODUCTION_APP_DIR }}
-            git fetch origin main
-            git checkout main
-            git pull origin main
-            docker compose -f docker-compose.yml up -d --build
+            git fetch origin ${{ github.ref_name }}
+            git checkout ${{ github.ref_name }}
+            git pull origin ${{ github.ref_name }}
+            docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build

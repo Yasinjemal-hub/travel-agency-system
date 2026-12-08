@@ -1,4 +1,5 @@
-import { ArrowLeft, ChevronDown, Pencil, Trash2, UserCheck, UserX } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowLeft, ChevronDown, Merge, Pencil, Trash2, UserCheck, UserX } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { useAuth } from '@/auth/AuthProvider';
@@ -6,9 +7,10 @@ import { useConfirm } from '@/components/app/ConfirmDialog';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { errorText } from '@/lib/errors';
-import { canCustomers } from '@/lib/permissions';
+import { canCustomers, isManagerial } from '@/lib/permissions';
 import { useDeleteCustomer, useSetCustomerActive } from '../api';
 import type { CustomerDetail } from '../types';
+import MergeDialog from './MergeDialog';
 import SendEmailDialog from './SendEmailDialog';
 
 /**
@@ -18,6 +20,7 @@ import SendEmailDialog from './SendEmailDialog';
 export default function CustomerActions({ c }: { c: CustomerDetail }) {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const [merging, setMerging] = useState(false);
   const confirm = useConfirm();
   const setActive = useSetCustomerActive(c.id);
   const del = useDeleteCustomer(c.id);
@@ -93,6 +96,11 @@ export default function CustomerActions({ c }: { c: CustomerDetail }) {
                 <UserCheck className="size-4" /> Reactivate customer
               </DropdownMenuItem>
             )}
+            {isManagerial(user?.role) && c.isActive && (
+              <DropdownMenuItem onSelect={() => setMerging(true)}>
+                <Merge className="size-4" /> Merge into another customer
+              </DropdownMenuItem>
+            )}
             {canDelete && (
               <>
                 <DropdownMenuSeparator />
@@ -105,6 +113,7 @@ export default function CustomerActions({ c }: { c: CustomerDetail }) {
           </DropdownMenuContent>
         </DropdownMenu>
       )}
+      {merging && <MergeDialog c={c} onClose={() => setMerging(false)} />}
     </div>
   );
 }

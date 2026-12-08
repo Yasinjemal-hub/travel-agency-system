@@ -67,7 +67,7 @@ export function PortalBookingsPage() {
           s.origin.toLowerCase().includes(search.toLowerCase()) ||
           s.destination.toLowerCase().includes(search.toLowerCase()) ||
           s.airline.toLowerCase().includes(search.toLowerCase()) ||
-          s.flightNo.toLowerCase().includes(search.toLowerCase())
+          s.flightNo.toLowerCase().includes(search.toLowerCase()),
       );
 
     if (!matchesSearch) return false;
@@ -115,7 +115,7 @@ export function PortalBookingsPage() {
               onClick={() => setFilter(tab.id)}
               className={cn(
                 'h-8 text-xs font-semibold rounded-lg',
-                filter === tab.id ? 'bg-[#1769AA] text-white' : 'text-slate-600 hover:text-slate-900'
+                filter === tab.id ? 'bg-[#1769AA] text-white' : 'text-slate-600 hover:text-slate-900',
               )}
             >
               {tab.label}

@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { SettingsService } from '../settings/settings.service';
 import { InquiryStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { structuredLog } from '../../common/logging/structured-log';
@@ -38,13 +39,22 @@ const bad = (code: string, message: string) => new BadRequestException({ code, m
 export class OverdueInquiriesService {
   private readonly log = new Logger(OverdueInquiriesService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly settings?: SettingsService,
+  ) {}
+
+  /** INQ-08: the response SLA from Settings (default 2 hours); without settings (unit tests) the constant. */
+  private async overdueHours(): Promise<number> {
+    const h = this.settings ? (await this.settings.get()).inquiryOverdueHours : INQUIRY_OVERDUE_HOURS;
+    return h > 0 ? h : INQUIRY_OVERDUE_HOURS;
+  }
 
   /**
    * Scans inquiries to detect overdue status and notify staff.
    */
   async detectAndAnnounceOverdue(now = new Date(), limit = 200): Promise<OverdueDetectionResult> {
-    const slaDeadline = new Date(now.getTime() - INQUIRY_OVERDUE_HOURS * 3_600_000);
+    const slaDeadline = new Date(now.getTime() - (await this.overdueHours()) * 3_600_000);
     const lookbackHorizon = new Date(now.getTime() - INQUIRY_LOOKBACK_DAYS * 86_400_000);
 
     // Candidates: Awaiting response past SLA or past nextFollowUpAt
@@ -234,7 +244,7 @@ export class OverdueInquiriesService {
         where: {
           status: { in: [...AWAITING_RESPONSE_STATUSES] },
           respondedAt: null,
-          createdAt: { lte: new Date(now.getTime() - INQUIRY_OVERDUE_HOURS * 3_600_000) },
+          createdAt: { lte: new Date(now.getTime() - (await this.overdueHours()) * 3_600_000) },
         },
       }),
     ]);

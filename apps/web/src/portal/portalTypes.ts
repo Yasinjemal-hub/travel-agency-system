@@ -9,7 +9,6 @@ export interface PortalProfile {
   assignedAgent: {
     id: string;
     name: string;
-    email: string;
     role: string;
   } | null;
   telegram: {
@@ -24,8 +23,6 @@ export interface PortalDashboardStats {
   totalBookings: number;
   activeTrips: number;
   completedTrips: number;
-  totalSpent: string;
-  pendingBalance: string;
   inquiriesCount: number;
   openSupportCases: number;
   unreadMessages: number;
@@ -93,7 +90,6 @@ export interface PortalDashboardData {
   assignedAgent: {
     id: string;
     name: string;
-    email: string;
     role: string;
   } | null;
   stats: PortalDashboardStats;
@@ -127,8 +123,7 @@ export interface PortalBooking {
   paymentStatus: 'PAID' | 'PARTIAL' | 'UNPAID';
   issuedAt: string | null;
   cancelledAt: string | null;
-  cancellationReason: string | null;
-  salesAgent: { id: string; name: string; email: string } | null;
+  salesAgent: { id: string; name: string } | null;
   segments: PortalSegment[];
   passengers: Array<{ id: string; name: string; ticketNumber: string | null }>;
 }
@@ -138,7 +133,6 @@ export interface PortalBookingDetail extends Omit<PortalBooking, 'passengers'> {
   serviceFee: string;
   taxAmount: string;
   discount: string;
-  notes: string | null;
   passengers: Array<{
     id: string;
     name: string;
@@ -146,10 +140,8 @@ export interface PortalBookingDetail extends Omit<PortalBooking, 'passengers'> {
     lastName: string;
     fullName: string;
     passengerType: string;
-    dateOfBirth: string | null;
     gender: string | null;
     nationality: string | null;
-    passportExpiryDate: string | null;
     ticketNumber: string | null;
     passportMasked: string | null;
   }>;
@@ -160,7 +152,6 @@ export interface PortalBookingDetail extends Omit<PortalBooking, 'passengers'> {
     currency: string;
     method: string;
     status: string;
-    referenceNo: string | null;
     paidAt: string;
     isRefund: boolean;
   }>;
@@ -202,10 +193,7 @@ export interface PortalInquiry {
   preferredAirline: string | null;
   travelClass: string;
   status: string;
-  budget: string | null;
-  budgetCurrency: string;
-  notes: string | null;
-  assignedAgent: { id: string; name: string; email: string } | null;
+  assignedAgent: { id: string; name: string } | null;
   options: PortalInquiryOption[];
   createdAt: string;
 }
@@ -233,20 +221,16 @@ export interface PortalPaymentItem {
   method: string;
   status: string;
   channel: string | null;
-  referenceNo: string | null;
   paidAt: string;
   isRefund: boolean;
   booking: {
     id: string;
     reference: string;
-    pnr: string | null;
-    amountDue: string;
-    currency: string;
   };
 }
 
 export interface PortalPaymentSummary {
-  totalPaid: string;
+  totals: Array<{ currency: string; amountDue: string; paid: string; pending: string; outstanding: string }>;
   payments: PortalPaymentItem[];
 }
 

@@ -7,7 +7,7 @@ import { DataTable } from '@/components/app/DataTable';
 import { FilterBar } from '@/components/app/FilterBar';
 import { FilterSelect } from '@/components/app/FilterSelect';
 import { PageHeader } from '@/components/app/PageHeader';
-import { StatusBadge } from '@/components/app/StatusBadge';
+import { StatusBadge, toneClass } from '@/components/app/StatusBadge';
 import { EmptyState } from '@/components/app/States';
 import { Button } from '@/components/ui/button';
 import { formatDateTime } from '@/lib/format';
@@ -41,7 +41,7 @@ export default function SupportListPage() {
     const { open: _ignored, ...rest } = { ...params, ...patch, ...(resetPage ? { page: undefined } : {}) };
     setSp(writeCaseQuery(rest, nextView), { replace: true });
   };
-  const filtered = !!(params.q || params.status || params.priority || params.categoryId || params.assignedTo || view !== 'true');
+  const filtered = !!(params.q || params.status || params.priority || params.categoryId || params.assignedTo || params.escalated || view !== 'true');
 
   const columns: ColumnDef<CaseListItem>[] = [
     {
@@ -53,6 +53,7 @@ export default function SupportListPage() {
           <Link to={`/support/${c.id}`} className="font-semibold text-primary hover:underline">
             {c.caseNumber}
           </Link>
+          {c.escalatedAt && <span className={cn('ml-2 rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset', toneClass('red'))}>Escalated</span>}
           <div className="truncate text-sm" title={c.subject}>
             {c.subject}
           </div>

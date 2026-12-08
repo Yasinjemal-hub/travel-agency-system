@@ -1,5 +1,6 @@
 import {
   Controller,
+  Delete,
   Get,
   Post,
   Patch,
@@ -17,6 +18,7 @@ import {
   UpdateInquiryDto,
   AssignInquiryDto,
   ChangeInquiryStatusDto,
+  ChooseOptionsDto,
   CreateInquiryOptionDto,
   CreateInquiryNoteDto,
   ConvertInquiryToSaleDto,
@@ -121,6 +123,28 @@ export class InquiriesController {
     return this.inquiriesService.addOption(id, dto, actorOf(user, audit));
   }
 
+  @Patch(':id/options/:optionId')
+  @SkipAutoAudit()
+  @RequirePermission('INQUIRIES', 'UPDATE')
+  @ApiOperation({ summary: 'Correct a flight option (INQ-04)' })
+  updateOption(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('optionId', ParseUUIDPipe) optionId: string,
+    @Body() dto: CreateInquiryOptionDto,
+    @CurrentUser() user: any,
+    @AuditCtx() audit: AuditContext,
+  ) {
+    return this.inquiriesService.updateOption(id, optionId, dto, actorOf(user, audit));
+  }
+
+  @Delete(':id/options/:optionId')
+  @SkipAutoAudit()
+  @RequirePermission('INQUIRIES', 'UPDATE')
+  @ApiOperation({ summary: 'Remove a flight option (INQ-04)' })
+  removeOption(@Param('id', ParseUUIDPipe) id: string, @Param('optionId', ParseUUIDPipe) optionId: string, @CurrentUser() user: any, @AuditCtx() audit: AuditContext) {
+    return this.inquiriesService.removeOption(id, optionId, actorOf(user, audit));
+  }
+
   @Post(':id/notes')
   @SkipAutoAudit()
   @RequirePermission('INQUIRIES', 'UPDATE')
@@ -144,8 +168,9 @@ export class InquiriesController {
   @Get(':id/preview-options')
   @RequirePermission('INQUIRIES', 'READ')
   @ApiOperation({ summary: 'Preview options message and check Telegram status (INQ-05, INQ-09)' })
-  previewOptions(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: any) {
-    return this.inquiriesService.previewOptions(id, actorOf(user));
+  async previewOptions(@Param('id', ParseUUIDPipe) id: string, @Query() choice: ChooseOptionsDto, @CurrentUser() user: any) {
+    const { outgoing: _outgoing, ...preview } = await this.inquiriesService.previewOptions(id, actorOf(user), choice.optionIds);
+    return preview;
   }
 
   @Post(':id/send-options')
@@ -153,8 +178,8 @@ export class InquiriesController {
   @HttpCode(200)
   @RequirePermission('TELEGRAM_SEND', 'EXECUTE')
   @ApiOperation({ summary: 'Send flight options to customer via Telegram (INQ-05)' })
-  sendOptions(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: any, @AuditCtx() audit: AuditContext) {
-    return this.inquiriesService.sendOptions(id, actorOf(user, audit));
+  sendOptions(@Param('id', ParseUUIDPipe) id: string, @Body() choice: ChooseOptionsDto, @CurrentUser() user: any, @AuditCtx() audit: AuditContext) {
+    return this.inquiriesService.sendOptions(id, actorOf(user, audit), choice?.optionIds);
   }
 
   @Post(':id/convert')

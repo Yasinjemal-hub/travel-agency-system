@@ -1,3 +1,4 @@
+import { LifecycleService } from './lifecycle.service';
 import { Module } from '@nestjs/common';
 import { QueueModule } from '../queue/queue.module';
 import { NotificationsModule } from '../notifications/notifications.module';
@@ -32,6 +33,7 @@ import { SchedulerRunner } from './scheduler.runner';
   imports: [QueueModule, NotificationsModule],
   controllers: [PaymentRemindersController, RemindersAdminController],
   providers: [
+    LifecycleService,
     DepartureRemindersService,
     PaymentRemindersService,
     UpcomingPaymentRemindersService,

@@ -4,6 +4,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { ReportsController } from './reports.controller';
 import { ReportsService } from './reports.service';
 import { ExportService } from './export.service';
+import { StandardReportsService } from './standard-reports.service';
 
 const D = Prisma.Decimal;
 
@@ -54,6 +55,7 @@ describe('Reports (Service & Controller)', () => {
             exportAgents: jest.fn(),
           },
         },
+        { provide: StandardReportsService, useValue: { build: jest.fn() } },
         { provide: PrismaService, useValue: mockPrisma },
       ],
     }).compile();
@@ -319,6 +321,7 @@ describe('Reports (Service & Controller)', () => {
         salesCount: 6,
         totalSalesAmount: '240000.00',
         currency: 'ETB',
+        totalsByCurrency: [{ currency: 'ETB', count: 6, total: '240000.00' }],
       });
     });
   });

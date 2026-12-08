@@ -16,6 +16,7 @@ import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
+import { SkipAutoAudit } from '../../common/decorators/skip-audit.decorator';
 import { AuditCtx, AuditContext } from '../../common/decorators/audit-context.decorator';
 import { UserRole } from '@prisma/client';
 
@@ -51,6 +52,7 @@ export class UsersController {
   }
 
   @Patch(':id')
+  @SkipAutoAudit() // the service writes the entry with before/after (SEC-05)
   @RequirePermission('USERS_AUDIT', 'UPDATE')
   @ApiOperation({ summary: 'Edit or deactivate a user (USR-01)' })
   update(
