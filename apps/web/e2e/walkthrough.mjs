@@ -162,9 +162,9 @@ async function main() {
   const login = async (who) => {
     if (who === 'admin' && !users.admin) users.admin = { email: ADMIN.email };
     await ctx.clearCookies();
-    await page.goto(WEB + '/login');
+    await page.goto(WEB + '/login?tab=staff');
     await page.evaluate(() => localStorage.clear());
-    await page.goto(WEB + '/login');
+    await page.goto(WEB + '/login?tab=staff');
     await page.getByLabel(/email/i).fill(users[who].email);
     await page.getByLabel(/^password$/i).fill(who === 'admin' ? ADMIN.password : who === 'fresh' ? 'Fresh#Pass456' : PW);
     await page.getByRole('button', { name: /sign in|log in/i }).click();
@@ -173,7 +173,7 @@ async function main() {
   const day = (n) => { const d = new Date(Date.now() + n * 864e5); return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`; };
 
   // ── Login page
-  await page.goto(WEB + '/login');
+  await page.goto(WEB + '/login?tab=staff');
   await page.getByLabel(/email/i).waitFor();
   await shot('00-login');
 
@@ -200,9 +200,9 @@ async function main() {
 
   // forced password change for a user still on the temporary password
   await ctx.clearCookies();
-  await page.goto(WEB + '/login');
+  await page.goto(WEB + '/login?tab=staff');
   await page.evaluate(() => localStorage.clear());
-  await page.goto(WEB + '/login');
+  await page.goto(WEB + '/login?tab=staff');
   await typeLogin(users.fresh.email, 'Temp#Pass123');
   await page.getByRole('button', { name: /sign in/i }).click();
   await page.waitForURL((u) => u.pathname.startsWith('/change-password'), { timeout: 30000 });
@@ -293,7 +293,7 @@ async function main() {
   await openMenu();
   const nav = page.getByRole('navigation', { name: 'Main' }).last();
   await nav.getByRole('link', { name: 'Inquiries' }).waitFor();
-  for (const n of ['Inquiries', 'Sales', 'Support cases']) ok(`nav shows ${n}`, await nav.getByRole('link', { name: n }).isVisible());
+  for (const n of ['Inquiries', 'Sales', 'Support cases']) ok(`nav shows ${n}`, await nav.getByRole('link', { name: n, exact: true }).isVisible());
   await nav.getByRole('link', { name: 'Inquiries' }).click();
   await page.getByRole('button', { name: 'New inquiry' }).click();
   await selectOpt(item('Customer'), `${TAG} Hanna`, TAG);
@@ -587,9 +587,9 @@ async function main() {
 
     users.newhire = { email: newEmail };
     await ctx.clearCookies();
-    await page.goto(WEB + '/login');
+    await page.goto(WEB + '/login?tab=staff');
     await page.evaluate(() => localStorage.clear());
-    await page.goto(WEB + '/login');
+    await page.goto(WEB + '/login?tab=staff');
     await page.getByLabel(/email/i).fill(newEmail);
     await page.getByLabel(/^password$/i).fill('Start#2026x');
     await page.getByRole('button', { name: /sign in/i }).click();
@@ -605,7 +605,7 @@ async function main() {
     await page.locator('[role="alertdialog"], [role="dialog"]').last().getByRole('button', { name: 'Deactivate' }).click();
     ok('admin deactivates the account', await page.locator('main').getByText('Inactive').filter({ visible: true }).first().waitFor({ timeout: 30000 }).then(() => true, () => false));
     await ctx.clearCookies();
-    await page.goto(WEB + '/login');
+    await page.goto(WEB + '/login?tab=staff');
     await page.getByLabel(/email/i).fill(newEmail);
     await page.getByLabel(/^password$/i).fill('Reset#2026y');
     await page.getByRole('button', { name: /sign in/i }).click();

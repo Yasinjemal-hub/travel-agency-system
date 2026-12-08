@@ -55,7 +55,7 @@ function RequireAuth({ children }: { children: JSX.Element }) {
     );
   }
   if (status === 'anonymous') {
-    return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />;
+    return <Navigate to="/login?tab=staff" replace state={{ from: location.pathname + location.search }} />;
   }
   // A temporary password must be replaced before anything else is usable (SRS USR-02).
   if (user?.mustChangePassword && location.pathname !== '/change-password') {

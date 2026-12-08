@@ -9,9 +9,12 @@ function serializeBigInts(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(serializeBigInts);
   }
-  if (value !== null && typeof value === 'object' && !(value instanceof Date) && !Buffer.isBuffer(value)) {
+  // Only plain objects are rebuilt. Class instances (Prisma Decimal money values, Date, Buffer) keep their prototype
+  // and so their own toJSON: copying a Decimal into a plain object would send its internals ({"s":1,"e":3,"d":[...]}).
+  const proto = value !== null && typeof value === 'object' ? Object.getPrototypeOf(value) : undefined;
+  if (proto === Object.prototype || proto === null) {
     const result: Record<string, unknown> = {};
-    for (const [key, val] of Object.entries(value)) {
+    for (const [key, val] of Object.entries(value as object)) {
       result[key] = serializeBigInts(val);
     }
     return result;
