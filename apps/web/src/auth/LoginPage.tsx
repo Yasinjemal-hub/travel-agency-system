@@ -12,6 +12,7 @@ import { YasinLogo } from '@/components/brand/YasinLogo';
 import { LoginBackdrop } from './LoginBackdrop';
 import { useAuth } from './AuthProvider';
 import { portalFetch, setPortalToken } from '@/portal/portalApi';
+import { usePortalAuthIfPresent } from '@/portal/PortalAuthProvider';
 import { ApiError } from '@/lib/api';
 import { errorText } from '@/lib/errors';
 
@@ -64,6 +65,7 @@ export default function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { user, login: staffLogin } = useAuth();
+  const portal = usePortalAuthIfPresent();
 
   // Determine initial active tab based on path or query param
   const queryParams = new URLSearchParams(location.search);
@@ -130,14 +132,20 @@ export default function LoginPage() {
         const from = (location.state as { from?: string } | null)?.from ?? '/analytics';
         navigate(from, { replace: true });
       } else {
-        const r = await portalFetch<{ accessToken: string; customer: { id: string; fullName: string } }>(
-          '/portal/auth/login',
-          {
-            method: 'POST',
-            body: { email: emailTrimmed, password: v.password },
-          },
-        );
-        setPortalToken(r.accessToken);
+        if (portal) {
+          // On /portal/login the portal session is already mounted as signed out: sign in through it, so its
+          // route guard sees the customer and does not send them back here.
+          await portal.login(emailTrimmed, v.password);
+        } else {
+          const r = await portalFetch<{ accessToken: string; customer: { id: string; fullName: string } }>(
+            '/portal/auth/login',
+            {
+              method: 'POST',
+              body: { email: emailTrimmed, password: v.password },
+            },
+          );
+          setPortalToken(r.accessToken);
+        }
         try {
           if (v.remember) localStorage.setItem(REMEMBER_KEY_CUSTOMER, emailTrimmed);
           else localStorage.removeItem(REMEMBER_KEY_CUSTOMER);

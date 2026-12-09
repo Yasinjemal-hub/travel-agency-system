@@ -180,7 +180,7 @@ export function PortalShell() {
         <aside className="fixed inset-y-0 left-0 z-30 hidden w-[250px] lg:block">{navContent()}</aside>
       )}
 
-      <div className={cn('flex min-w-0 flex-1 flex-col', sidebarOpen && 'lg:pl-[250px]')}>
+      <div className={cn('app-canvas flex min-w-0 flex-1 flex-col', sidebarOpen && 'lg:pl-[250px]')}>
         {/* Top bar */}
         <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-4 border-b border-slate-200/70 bg-white/95 px-4 backdrop-blur sm:px-6 lg:px-8">
           <div className="flex flex-1 items-center gap-3">

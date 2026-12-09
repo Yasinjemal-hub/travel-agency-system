@@ -3,8 +3,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
   Bell,
-  Calendar,
   Check,
+  CheckCircle2,
   ChevronRight,
   Clock,
   CreditCard,
@@ -13,15 +13,18 @@ import {
   MessageSquare,
   MessageSquareText,
   Plane,
-  Wallet,
+  PlaneLanding,
+  PlaneTakeoff,
+  type LucideIcon,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { portalFetch } from './portalApi';
-import { PlanePhoto } from './PlanePhoto';
+import { attentionItems, countdown, tripDate, type AttentionItem } from './portalDashboard';
 import type {
   PortalDashboardData,
+  PortalUpcomingTrip,
   PortalNotification,
   PortalPendingPayment,
   PortalRecentActivity,
@@ -53,7 +56,7 @@ function longDate(iso: string | null | undefined) {
   return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 }
 
-const STEPS = ['Booked', 'Confirmed', 'Ticket Issued', 'Travel'] as const;
+const STEPS = ['Booked', 'Confirmed', 'Ticket issued', 'Travel'] as const;
 
 /** Which step a booking has reached, from its ticket status. */
 function stepIndex(status: string) {
@@ -86,20 +89,6 @@ function initials(name: string) {
     .join('');
 }
 
-/**
- * What the "Pending Payments" card shows. Bookings can be in different currencies, so balances are summed per
- * currency ("ETB 25,000 + $120"), never added together. No balance owed → "Paid up".
- */
-function pendingLabel(pending: PortalPendingPayment[]) {
-  const byCurrency = new Map<string, number>();
-  for (const p of pending) {
-    const b = Number(p.balance);
-    if (Number.isFinite(b) && b > 0) byCurrency.set(p.currency, (byCurrency.get(p.currency) ?? 0) + b);
-  }
-  if (byCurrency.size === 0) return 'Paid up';
-  return [...byCurrency].map(([cur, total]) => money(total, cur)).join(' + ');
-}
-
 /** "2026-11-30T14:00:00Z" → "2h ago" / "3d ago" / "12 Oct 2026". */
 function timeAgo(iso: string) {
   const t = new Date(iso).getTime();
@@ -114,13 +103,6 @@ function timeAgo(iso: string) {
   return new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
-const STAT_TONES = {
-  blue: 'bg-[#1769AA]',
-  teal: 'bg-[#14B8C4]',
-  sky: 'bg-[#38BDF8]',
-  orange: 'bg-[#F59E0B]',
-} as const;
-
 const ACTIVITY_STYLE: Record<PortalRecentActivity['type'], { icon: React.ComponentType<{ className?: string }>; className: string }> = {
   BOOKING: { icon: Plane, className: 'bg-[#E7F1FC] text-[#1769AA]' },
   PAYMENT: { icon: CreditCard, className: 'bg-emerald-50 text-emerald-600' },
@@ -132,9 +114,9 @@ const ACTIVITY_STYLE: Record<PortalRecentActivity['type'], { icon: React.Compone
 
 function Panel({ title, action, children, className }: { title: string; action?: React.ReactNode; children: React.ReactNode; className?: string }) {
   return (
-    <section className={cn('flex flex-col rounded-2xl bg-white p-6 shadow-[0_2px_10px_rgba(16,42,67,0.06)] ring-1 ring-slate-200/60', className)}>
+    <section className={cn('flex flex-col rounded-2xl bg-white p-5 shadow-[0_1px_3px_rgba(16,42,67,0.06)] ring-1 ring-slate-200/70 sm:p-6', className)}>
       <div className="flex items-center justify-between gap-3">
-        <h2 className="text-lg font-bold text-[#102A43]">{title}</h2>
+        <h2 className="text-base font-semibold text-[#102A43]">{title}</h2>
         {action}
       </div>
       {children}
@@ -142,7 +124,7 @@ function Panel({ title, action, children, className }: { title: string; action?:
   );
 }
 
-function ViewAll({ to, label = 'View All' }: { to: string; label?: string }) {
+function ViewAll({ to, label = 'View all' }: { to: string; label?: string }) {
   return (
     <Link
       to={to}
@@ -266,79 +248,149 @@ function PaymentsDue({ items }: { items: PortalPendingPayment[] }) {
   );
 }
 
-function StatCard({
-  icon: Icon,
-  label,
-  value,
-  tone,
-  to,
-}: {
-  icon: React.ComponentType<{ className?: string }>;
-  label: string;
-  value: React.ReactNode;
-  tone: keyof typeof STAT_TONES;
-  to: string;
-}) {
+function StatCard({ icon: Icon, label, value, hint, to }: { icon: LucideIcon; label: string; value: React.ReactNode; hint?: string; to: string }) {
   return (
     <Link
       to={to}
-      className="flex items-center gap-4 rounded-2xl bg-white px-5 py-5 shadow-[0_2px_10px_rgba(16,42,67,0.06)] ring-1 ring-slate-200/60 transition hover:-translate-y-0.5 hover:shadow-[0_8px_22px_rgba(16,42,67,0.10)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1769AA]/40"
+      className="group flex items-start justify-between gap-3 rounded-2xl bg-white p-4 ring-1 ring-slate-200/70 transition-colors hover:ring-[#1769AA]/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1769AA]/50"
     >
-      <span className={cn('grid size-12 shrink-0 place-items-center rounded-full text-white shadow-sm', STAT_TONES[tone])}>
-        <Icon className="size-[22px]" />
-      </span>
       <span className="min-w-0">
-        <span className="block truncate text-[13px] font-medium text-slate-500">{label}</span>
-        <span className="mt-0.5 block text-2xl font-bold leading-tight break-words text-[#102A43]">{value}</span>
+        <span className="block text-[13px] text-slate-500">{label}</span>
+        <span className="mt-1 block text-2xl leading-tight font-semibold tabular-nums text-[#102A43]">{value}</span>
+        {hint && <span className="mt-0.5 block text-xs text-slate-500">{hint}</span>}
+      </span>
+      <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-[#E7F1FC] text-[#1769AA]">
+        <Icon className="size-[18px]" aria-hidden />
       </span>
     </Link>
   );
 }
 
-/** Destination thumbnail: a dusk city skyline over water. */
-function CityThumbnail() {
+const ATTENTION_ICON: Record<AttentionItem['key'], LucideIcon> = { payment: CreditCard, messages: MessageSquareText, support: LifeBuoy, notifications: Bell };
+
+/** One tap per thing that is waiting for the customer; a calm line when nothing is. */
+function NeedsAttention({ items }: { items: AttentionItem[] }) {
+  if (items.length === 0) {
+    return (
+      <p className="flex items-center gap-2 rounded-2xl bg-emerald-50/70 px-4 py-3 text-sm text-emerald-800 ring-1 ring-emerald-100">
+        <CheckCircle2 className="size-4 shrink-0" aria-hidden />
+        You're all set. Nothing needs your attention right now.
+      </p>
+    );
+  }
   return (
-    <svg viewBox="0 0 180 120" className="h-full w-full" aria-hidden preserveAspectRatio="xMidYMid slice">
-      <defs>
-        <linearGradient id="dashSky" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#3B6FB6" />
-          <stop offset="45%" stopColor="#A58BC4" />
-          <stop offset="72%" stopColor="#F2A97A" />
-          <stop offset="100%" stopColor="#F7C98B" />
-        </linearGradient>
-        <linearGradient id="dashWater" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#5A7FB0" />
-          <stop offset="100%" stopColor="#1F3F6B" />
-        </linearGradient>
-        <linearGradient id="dashTower" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#2B3E63" />
-          <stop offset="100%" stopColor="#16243F" />
-        </linearGradient>
-      </defs>
-      <rect width="180" height="120" fill="url(#dashSky)" />
-      <g fill="url(#dashTower)">
-        <rect x="8" y="70" width="12" height="26" />
-        <rect x="22" y="62" width="10" height="34" />
-        <rect x="34" y="74" width="14" height="22" />
-        <rect x="50" y="56" width="9" height="40" />
-        <rect x="61" y="66" width="12" height="30" />
-        {/* Tall spire tower */}
-        <path d="M86 96 L86 44 L89 44 L89 26 L91 26 L91 8 L92 8 L93 26 L95 26 L95 44 L98 44 L98 96 Z" />
-        <rect x="102" y="60" width="11" height="36" />
-        <rect x="115" y="70" width="14" height="26" />
-        <rect x="131" y="54" width="9" height="42" />
-        <rect x="142" y="66" width="13" height="30" />
-        <rect x="157" y="74" width="16" height="22" />
-      </g>
-      <g fill="#FCD9A5" opacity="0.8">
-        {[0, 1, 2, 3, 4, 5, 6].map((i) => (
-          <rect key={i} x={91} y={50 + i * 6} width="2" height="2" />
-        ))}
-      </g>
-      <rect y="96" width="180" height="24" fill="url(#dashWater)" />
-      <rect x="86" y="96" width="12" height="20" fill="#2B3E63" opacity="0.35" />
-      <path d="M0 101 H180 M20 107 H160" stroke="#F7C98B" strokeOpacity="0.35" strokeWidth="1" />
-    </svg>
+    <section aria-labelledby="attention">
+      <h2 id="attention" className="mb-2 text-sm font-semibold text-[#102A43]">
+        Needs your attention
+      </h2>
+      <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {items.map((i) => {
+          const Icon = ATTENTION_ICON[i.key];
+          return (
+            <li key={i.key}>
+              <Link
+                to={i.to}
+                className={cn(
+                  'flex h-full items-center gap-3 rounded-2xl bg-white p-3.5 ring-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1769AA]/50',
+                  i.urgent ? 'ring-rose-200 hover:ring-rose-300' : 'ring-slate-200/70 hover:ring-[#1769AA]/40',
+                )}
+              >
+                <span className={cn('grid size-9 shrink-0 place-items-center rounded-lg', i.urgent ? 'bg-rose-50 text-rose-600' : 'bg-amber-50 text-amber-700')}>
+                  <Icon className="size-[18px]" aria-hidden />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className={cn('block text-sm font-semibold', i.urgent ? 'text-rose-700' : 'text-[#102A43]')}>{i.title}</span>
+                  <span className="block truncate text-[13px] text-slate-500">{i.detail}</span>
+                </span>
+                <ChevronRight className="size-4 shrink-0 text-slate-400" aria-hidden />
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+/** The next trip as a boarding pass: route, times, flight and the countdown on the stub. */
+function BoardingPass({ trip }: { trip: PortalUpcomingTrip }) {
+  const first = trip.firstSegment;
+  const last = trip.lastSegment;
+  const dep = tripDate(first.departAt);
+  const arr = tripDate(last.arriveAt);
+  const when = countdown(first.departAt);
+  const badge = STATUS_BADGE[trip.ticketStatus];
+  const flights = trip.segmentsCount > 1 ? `${trip.segmentsCount} flights` : 'Direct';
+  return (
+    <section aria-labelledby="next-trip" className="overflow-hidden rounded-2xl bg-white shadow-[0_8px_30px_-12px_rgba(11,45,87,0.35)] ring-1 ring-slate-200/70">
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0B2D57] px-5 py-3 text-white sm:px-6">
+        <h2 id="next-trip" className="flex items-center gap-2 text-sm font-semibold">
+          <Plane className="size-4 text-sky-300" aria-hidden />
+          Your next trip
+        </h2>
+        <span className="text-xs text-sky-100/90">
+          {first.airline} {first.flightNo} · {first.travelClass}
+        </span>
+      </div>
+      <div className="flex flex-col md:flex-row">
+        <div className="min-w-0 flex-1 p-5 sm:p-6">
+          <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 sm:gap-5">
+            <div>
+              <p className="text-3xl font-bold tracking-tight text-[#102A43] sm:text-4xl">{first.origin}</p>
+              <p className="mt-1 flex items-center gap-1 text-xs text-slate-500">
+                <PlaneTakeoff className="size-3.5" aria-hidden /> {dep.time}
+              </p>
+            </div>
+            <div className="relative h-10" aria-hidden>
+              <svg viewBox="0 0 200 40" preserveAspectRatio="none" className="absolute inset-0 h-full w-full overflow-visible">
+                <path d="M4 34 Q 100 -6 196 34" fill="none" stroke="#1769AA" strokeOpacity=".45" strokeWidth="1.5" strokeDasharray="2 6" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+              </svg>
+              <span className="absolute top-0 left-1/2 grid size-7 -translate-x-1/2 -translate-y-1/3 place-items-center rounded-full bg-white text-[#1769AA] ring-1 ring-slate-200">
+                <Plane className="size-3.5" />
+              </span>
+              <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 text-[11px] whitespace-nowrap text-slate-500">{flights}</span>
+            </div>
+            <div className="text-right">
+              <p className="text-3xl font-bold tracking-tight text-[#102A43] sm:text-4xl">{last.destination}</p>
+              <p className="mt-1 flex items-center justify-end gap-1 text-xs text-slate-500">
+                <PlaneLanding className="size-3.5" aria-hidden /> {arr.time}
+              </p>
+            </div>
+          </div>
+          <dl className="mt-6 grid grid-cols-2 gap-x-4 gap-y-3 border-t border-dashed border-slate-200 pt-4 text-sm sm:grid-cols-4">
+            <div>
+              <dt className="text-xs text-slate-500">Departs</dt>
+              <dd className="font-semibold text-[#102A43]">{dep.day}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-slate-500">Booking</dt>
+              <dd className="font-semibold text-[#102A43]">{trip.reference}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-slate-500">PNR</dt>
+              <dd className="font-semibold tracking-wide text-[#102A43]">{trip.pnr ?? 'Not yet'}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-slate-500">Passengers</dt>
+              <dd className="font-semibold text-[#102A43]">{trip.passengersCount}</dd>
+            </div>
+          </dl>
+          <div className="mt-6">
+            <TripStepper current={stepIndex(trip.ticketStatus)} />
+          </div>
+        </div>
+        {/* The stub, separated by a dashed tear line */}
+        <div className="relative flex flex-row items-center justify-between gap-4 border-t border-dashed border-slate-300 bg-[#F4F8FD] p-5 md:w-56 md:flex-col md:justify-center md:border-t-0 md:border-l md:text-center">
+          <div>
+            {when && <p className="text-2xl font-bold text-[#0B2D57]">{when}</p>}
+            {badge && <span className={cn('mt-1 inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold', badge.className)}>{badge.label}</span>}
+          </div>
+          <Button asChild className="bg-[#1769AA] text-white hover:bg-[#0B56A4]">
+            <Link to={`/portal/bookings/${trip.id}`}>View booking</Link>
+          </Button>
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -435,146 +487,77 @@ export function PortalDashboardPage() {
 
   const { customer, stats, upcomingTrip, assignedAgent } = data;
   const unreadNotifications = notifications?.filter((n) => !n.isRead).length ?? 0;
-  const badge = upcomingTrip ? STATUS_BADGE[upcomingTrip.ticketStatus] : undefined;
+  const firstName = customer.fullName.split(/\s+/)[0] ?? customer.fullName;
+  const attention = attentionItems(
+    { pending: data.pendingPayments ?? [], unreadMessages: stats.unreadMessages, openSupportCases: stats.openSupportCases, unreadNotifications },
+    (amount, currency) => money(amount, currency),
+  );
 
   return (
     <div className="space-y-6">
-      {/* Welcome banner with the airliner photo */}
-      <section className="relative h-40 overflow-hidden rounded-2xl bg-[linear-gradient(100deg,#EEF5FD_0%,#DCEBFA_38%,#9CC4EE_68%,#4F92DA_100%)] shadow-[0_2px_10px_rgba(16,42,67,0.06)]">
-        <div
-          className="absolute inset-y-0 right-0 hidden md:block"
-          style={{
-            maskImage: 'linear-gradient(to right, transparent 0%, rgba(0,0,0,0.55) 28%, black 55%, black 90%, transparent 100%)',
-            WebkitMaskImage: 'linear-gradient(to right, transparent 0%, rgba(0,0,0,0.55) 28%, black 55%, black 90%, transparent 100%)',
-          }}
-        >
-          <PlanePhoto height={160} className="-mr-2" />
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-[#102A43]">Hello, {firstName}</h1>
+          <p className="mt-1 text-sm text-slate-500">{upcomingTrip ? 'Here is your next trip and anything waiting for you.' : 'Welcome back to your travel portal.'}</p>
         </div>
-        {/* soft clouds */}
-        <div aria-hidden className="absolute -bottom-8 right-24 h-20 w-80 rounded-full bg-white/50 blur-2xl" />
-        <div aria-hidden className="absolute -top-6 left-1/2 h-16 w-72 rounded-full bg-white/40 blur-2xl" />
-
-        <div className="relative z-10 flex h-full flex-col justify-center px-7 sm:px-8">
-          <h1 className="text-2xl font-bold tracking-tight text-[#102A43] sm:text-[1.75rem]">
-            Hello, {customer.fullName}! <span aria-hidden>👋</span>
-          </h1>
-          <p className="mt-1.5 text-[15px] text-slate-600">Welcome back to your travel portal.</p>
-        </div>
-      </section>
-
-      {/* Stat cards */}
-      <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard icon={Plane} label="My Bookings" value={stats.totalBookings} tone="blue" to="/portal/bookings" />
-        <StatCard
-          icon={Wallet}
-          label="Pending Payments"
-          value={pendingLabel(data.pendingPayments ?? [])}
-          tone="teal"
-          to="/portal/payments"
-        />
-        <StatCard
-          icon={MessageSquareText}
-          label="My Inquiries"
-          value={stats.inquiriesCount}
-          tone="sky"
-          to="/portal/inquiries"
-        />
-        <StatCard icon={Bell} label="Notifications" value={unreadNotifications} tone="orange" to="/portal/notifications" />
-      </div>
-
-      {/* Upcoming trip + travel agent */}
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
-        <section className="flex flex-col rounded-2xl bg-white p-6 shadow-[0_2px_10px_rgba(16,42,67,0.06)] ring-1 ring-slate-200/60 xl:col-span-2">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-bold text-[#102A43]">Upcoming Trip</h2>
-            <Link
-              to="/portal/bookings"
-              className="flex items-center gap-1 rounded text-sm font-semibold text-[#1769AA] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1769AA]/40"
-            >
-              View All
-              <ChevronRight className="size-4" />
+        {upcomingTrip && (
+          <Button asChild variant="outline" className="gap-2 bg-white">
+            <Link to="/portal/inquiries">
+              <FileQuestion className="size-4" aria-hidden /> Plan a new trip
             </Link>
-          </div>
+          </Button>
+        )}
+      </header>
 
-          {upcomingTrip ? (
-            <>
-              <Link
-                to={`/portal/bookings/${upcomingTrip.id}`}
-                className="mt-5 flex flex-col gap-5 rounded-xl sm:flex-row sm:items-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1769AA]/40"
-              >
-                <div className="h-28 w-full shrink-0 overflow-hidden rounded-xl shadow-sm sm:w-44">
-                  <CityThumbnail />
-                </div>
-                <div className="flex min-w-0 flex-1 items-start justify-between gap-3 pt-1">
-                  <div className="min-w-0">
-                    <h3 className="text-lg font-bold text-[#102A43]">
-                      {upcomingTrip.firstSegment.origin} → {upcomingTrip.lastSegment.destination}
-                    </h3>
-                    <p className="mt-2 flex items-center gap-2 text-sm text-slate-500">
-                      <Calendar className="size-4 text-slate-400" aria-hidden />
-                      {longDate(upcomingTrip.departAt)}
-                    </p>
-                  </div>
-                  {badge && (
-                    <span className={cn('shrink-0 rounded-full px-3 py-1 text-xs font-semibold', badge.className)}>
-                      {badge.label}
-                    </span>
-                  )}
-                </div>
-              </Link>
-              <div className="mt-8">
-                <TripStepper current={stepIndex(upcomingTrip.ticketStatus)} />
-              </div>
-            </>
-          ) : (
-            <div className="mt-5 flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 px-6 py-10 text-center">
-              <Plane className="size-8 text-slate-300" aria-hidden />
-              <p className="mt-3 font-semibold text-[#102A43]">No upcoming trips</p>
-              <p className="mt-1 text-sm text-slate-500">Send us an inquiry and your agent will plan the next one.</p>
-              <Button asChild className="mt-4 bg-[#1769AA] text-white hover:bg-[#0B56A4]">
-                <Link to="/portal/inquiries">Make an inquiry</Link>
-              </Button>
-            </div>
-          )}
-        </section>
-
-        <section className="flex flex-col rounded-2xl bg-white p-6 shadow-[0_2px_10px_rgba(16,42,67,0.06)] ring-1 ring-slate-200/60">
-          <h2 className="text-lg font-bold text-[#102A43]">Your Travel Agent</h2>
-
-          {assignedAgent ? (
-            <div className="mt-5 flex items-center gap-4">
-              <span className="grid size-20 shrink-0 place-items-center rounded-full bg-gradient-to-br from-[#38BDF8] to-[#1769AA] text-2xl font-bold text-white shadow-md ring-4 ring-sky-50">
-                {initials(assignedAgent.name)}
-              </span>
-              <div className="min-w-0">
-                <p className="truncate text-base font-bold text-[#102A43]">{assignedAgent.name}</p>
-                <p className="text-sm text-slate-500">Available for assistance</p>
-              </div>
-            </div>
-          ) : (
-            <p className="mt-5 text-sm text-slate-500">
-              An agent will be assigned to you soon. Until then, our team answers your messages.
-            </p>
-          )}
-
-          <Button
-            onClick={() => navigate('/portal/messages')}
-            className="mt-auto h-11 w-full gap-2 rounded-lg bg-[#1769AA] font-semibold text-white shadow-sm hover:bg-[#0B56A4] [&:not(:first-child)]:mt-8"
-          >
-            <MessageSquare className="size-4" aria-hidden />
-            {assignedAgent ? 'Contact Agent' : 'Message us'}
+      {upcomingTrip ? (
+        <BoardingPass trip={upcomingTrip} />
+      ) : (
+        <section className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white/70 px-6 py-10 text-center">
+          <span className="grid size-12 place-items-center rounded-full bg-[#E7F1FC] text-[#1769AA]">
+            <Plane className="size-6" aria-hidden />
+          </span>
+          <h2 className="mt-3 font-semibold text-[#102A43]">No upcoming trips</h2>
+          <p className="mt-1 max-w-sm text-sm text-slate-500">Tell us where you want to go and your agent will plan it with you.</p>
+          <Button asChild className="mt-4 bg-[#1769AA] text-white hover:bg-[#0B56A4]">
+            <Link to="/portal/inquiries">Plan a trip</Link>
           </Button>
         </section>
+      )}
+
+      <NeedsAttention items={attention} />
+
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <StatCard icon={Plane} label="Bookings" value={stats.totalBookings} hint="All time" to="/portal/bookings" />
+        <StatCard icon={PlaneTakeoff} label="Active trips" value={stats.activeTrips} hint="Booked, not yet flown" to="/portal/bookings" />
+        <StatCard icon={Check} label="Completed trips" value={stats.completedTrips} hint="Travelled" to="/portal/bookings" />
+        <StatCard icon={MessageSquareText} label="Inquiries" value={stats.inquiriesCount} hint="Trip requests" to="/portal/inquiries" />
       </div>
 
-      {/* Recent activity + payments due */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
-        <Panel title="Recent Activity" className="xl:col-span-2">
-          <RecentActivity items={data.recentActivity ?? []} />
-        </Panel>
-        <Panel title="Payments Due" action={<ViewAll to="/portal/payments" />}>
+        <Panel title="Payments due" action={<ViewAll to="/portal/payments" />}>
           <PaymentsDue items={data.pendingPayments ?? []} />
         </Panel>
+        <Panel title="Recent activity">
+          <RecentActivity items={data.recentActivity ?? []} />
+        </Panel>
+        <section className="flex flex-col rounded-2xl bg-white p-5 shadow-[0_1px_3px_rgba(16,42,67,0.06)] ring-1 ring-slate-200/70 sm:p-6">
+          <h2 className="text-base font-semibold text-[#102A43]">Your travel agent</h2>
+          {assignedAgent ? (
+            <div className="mt-4 flex items-center gap-3">
+              <span className="grid size-12 shrink-0 place-items-center rounded-full bg-[#1769AA] text-base font-semibold text-white">{initials(assignedAgent.name)}</span>
+              <div className="min-w-0">
+                <p className="truncate font-semibold text-[#102A43]">{assignedAgent.name}</p>
+                <p className="text-sm text-slate-500">Your contact for bookings and changes</p>
+              </div>
+            </div>
+          ) : (
+            <p className="mt-4 text-sm text-slate-500">An agent will be assigned to you soon. Until then, our team answers your messages.</p>
+          )}
+          <Button onClick={() => navigate('/portal/messages')} className="mt-6 h-10 w-full gap-2 bg-[#1769AA] text-white hover:bg-[#0B56A4] xl:mt-auto">
+            <MessageSquare className="size-4" aria-hidden />
+            {assignedAgent ? `Message ${assignedAgent.name.split(/\s+/)[0]}` : 'Message us'}
+          </Button>
+        </section>
       </div>
     </div>
   );

@@ -75,3 +75,8 @@ export function usePortalAuth(): PortalAuthState {
   if (!c) throw new Error('usePortalAuth must be used inside <PortalAuthProvider>');
   return c;
 }
+
+/** The portal session when inside <PortalAuthProvider> (the /portal/login route), otherwise null (the shared /login page). */
+export function usePortalAuthIfPresent(): PortalAuthState | null {
+  return useContext(Ctx);
+}
