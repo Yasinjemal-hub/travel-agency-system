@@ -171,15 +171,17 @@ export default function AnalyticsOverviewPage() {
 function Trend({ change: c }: { change: Change }) {
   const Icon = c.direction === 'up' ? ArrowUpRight : c.direction === 'down' ? ArrowDownRight : Minus;
   return (
-    <span
-      className={cn(
-        'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium',
-        c.good === null ? 'bg-slate-100 text-slate-600' : c.good ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700',
-      )}
-    >
-      <Icon className="size-3.5" aria-hidden />
-      {c.text}
-      {c.text !== 'Up from 0' && <span className="font-normal text-slate-500">vs previous period</span>}
+    <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
+      <span
+        className={cn(
+          'inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 font-medium whitespace-nowrap',
+          c.good === null ? 'bg-slate-100 text-slate-600' : c.good ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700',
+        )}
+      >
+        <Icon className="size-3.5" aria-hidden />
+        {c.text}
+      </span>
+      {c.text !== 'Up from 0' && <span className="whitespace-nowrap text-muted-foreground">vs previous period</span>}
     </span>
   );
 }

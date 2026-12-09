@@ -181,13 +181,13 @@
 @utility app-canvas {
   background-color: var(--background);
   background-image:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='560' height='220' viewBox='0 0 560 220'%3E%3Cpath d='M40 190 Q 290 -40 530 120' fill='none' stroke='%231769aa' stroke-opacity='.16' stroke-width='1.5' stroke-dasharray='2 7' stroke-linecap='round'/%3E%3Ccircle cx='40' cy='190' r='4' fill='none' stroke='%231769aa' stroke-opacity='.22' stroke-width='1.5'/%3E%3Ccircle cx='530' cy='120' r='4' fill='%231769aa' fill-opacity='.22'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='560' height='90' viewBox='0 0 560 90'%3E%3Cpath d='M24 78 Q 280 -14 536 50' fill='none' stroke='%231769aa' stroke-opacity='.18' stroke-width='1.5' stroke-dasharray='2 7' stroke-linecap='round'/%3E%3Ccircle cx='24' cy='78' r='4' fill='none' stroke='%231769aa' stroke-opacity='.25' stroke-width='1.5'/%3E%3Ccircle cx='536' cy='50' r='4' fill='%231769aa' fill-opacity='.25'/%3E%3C/svg%3E"),
     linear-gradient(180deg, #e3eef9 0, #edf3f9 140px, var(--background) 360px);
   background-repeat: no-repeat;
   background-position:
-    right 2rem top 4.5rem,
+    right 2rem top 4.1rem,
     0 0;
   background-size:
-    min(560px, 70%) auto,
+    min(380px, 32%) auto,
     100% 100%;
 }
