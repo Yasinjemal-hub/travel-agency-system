@@ -7,6 +7,7 @@ import { TelegramProvider } from './telegram.provider';
 
 export const JOB_INBOUND = 'inbound.telegram';
 const POLL_SECONDS = 25;
+const RETRY_MS = 15_000;
 
 /**
  * How updates reach us, by mode (TELEGRAM_MODE):
@@ -36,17 +37,28 @@ export class TelegramConnectionService implements OnApplicationBootstrap, OnModu
     await this.queue.work(JOB_INBOUND, () => this.queue.pollFor(async () => (await this.inbound.processDue()).claimed, 50, 2));
     await this.queue.schedule(JOB_INBOUND, '* * * * *');
 
-    try {
-      if (t.mode === 'webhook') {
-        await this.provider.api.setWebhook(t.webhookUrl!, t.webhookSecret!);
-        this.log.log('Telegram webhook registered');
-      } else if (t.mode === 'polling') {
-        await this.provider.api.deleteWebhook(); // polling and a webhook are mutually exclusive
-        this.log.log('Telegram long polling started (development mode)');
-        void this.pollLoop();
+    void this.connect(); // in the background: an unreachable Telegram must not hold up the start of the API
+  }
+
+  /** Telegram may be unreachable when the API starts: keep trying until it answers. */
+  async connect(retryMs = RETRY_MS): Promise<void> {
+    const t = this.config.telegram;
+    const api = this.provider.api!;
+    while (!this.stopping) {
+      try {
+        if (t.mode === 'webhook') {
+          await api.setWebhook(t.webhookUrl!, t.webhookSecret!);
+          this.log.log('Telegram webhook registered');
+        } else if (t.mode === 'polling') {
+          await api.deleteWebhook(); // polling and a webhook are mutually exclusive
+          this.log.log('Telegram long polling started (development mode)');
+          await this.pollLoop();
+        }
+        return;
+      } catch (e) {
+        this.log.error(`Telegram could not be started, trying again in ${retryMs / 1000} s: ${safeErrorMessage(e)}`);
+        await sleep(retryMs);
       }
-    } catch (e) {
-      this.log.error(`Telegram could not be started: ${safeErrorMessage(e)}`);
     }
   }
 
