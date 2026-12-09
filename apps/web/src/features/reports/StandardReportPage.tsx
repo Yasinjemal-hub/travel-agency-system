@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { Download, Loader2 } from 'lucide-react';
+import { Download, Loader2, Rows3, Rows4 } from 'lucide-react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { useAuth } from '@/auth/AuthProvider';
@@ -11,10 +11,10 @@ import { EmptyState, ErrorState } from '@/components/app/States';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import Forbidden from '@/layout/Forbidden';
 import { apiBlob, apiFetch, saveBlob } from '@/lib/api';
 import { errorText } from '@/lib/errors';
+import { formatReportValue } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import CustomerPicker from '../customers/CustomerPicker';
 import { STANDARD_REPORTS } from './standardReports';
@@ -133,46 +133,127 @@ function Report({ reportKey }: { reportKey: string }) {
       ) : !r ? (
         <Skeleton aria-busy className="h-72 w-full rounded-xl" />
       ) : (
-        <div aria-busy={report.isFetching || undefined} className={cn('rounded-xl border bg-card shadow-card', report.isFetching && 'opacity-60')}>
-          <dl aria-label="Totals" className="flex flex-wrap gap-x-8 gap-y-3 border-b p-4">
-            {Object.entries(r.totals).map(([k, v]) => (
-              <div key={k}>
-                <dt className="text-xs text-muted-foreground">{k}</dt>
-                <dd className="text-lg font-semibold tabular-nums text-navy">{v}</dd>
-              </div>
-            ))}
-          </dl>
-          <p className="border-b px-4 py-2 text-xs text-muted-foreground">{r.filters.join(' · ')}</p>
-          {r.rows.length === 0 ? (
-            <EmptyState title="Nothing in this period" />
-          ) : (
-            <div className="max-h-[70vh] overflow-auto">
-              <Table aria-label={r.title}>
-                <TableHeader>
-                  <TableRow className="bg-muted/60 hover:bg-muted/60">
-                    {r.columns.map((c) => (
-                      <TableHead key={c.key} className={cn('whitespace-nowrap', c.align === 'right' && 'text-right')}>
-                        {c.header}
-                      </TableHead>
-                    ))}
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {r.rows.map((row, i) => (
-                    <TableRow key={i}>
-                      {r.columns.map((c) => (
-                        <TableCell key={c.key} className={cn(c.align === 'right' && 'text-right tabular-nums')}>
-                          {row[c.key] ?? ''}
-                        </TableCell>
-                      ))}
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-        </div>
+        <ReportResult report={r} busy={report.isFetching} />
       )}
     </>
+  );
+}
+
+type Density = 'comfortable' | 'compact';
+const DENSITY_KEY = 'report-density';
+
+/** Totals as tiles, then the rows. Values are the server's; only their display gets thousands separators. */
+function ReportResult({ report: r, busy }: { report: StandardReport; busy: boolean }) {
+  const [density, setDensity] = useState<Density>(() => (localStorage.getItem(DENSITY_KEY) === 'compact' ? 'compact' : 'comfortable'));
+  const choose = (d: Density) => {
+    setDensity(d);
+    localStorage.setItem(DENSITY_KEY, d);
+  };
+  // A total goes in the footer only under the column it was counted from (same name); mixed-currency amounts never do.
+  const footer = r.columns.map((c) => r.totals[c.header]);
+  const hasFooter = footer.some((v) => v !== undefined);
+  const cell = density === 'compact' ? 'px-3 py-1.5' : 'px-4 py-3';
+
+  return (
+    <div aria-busy={busy || undefined} className={cn('space-y-4 transition-opacity', busy && 'opacity-60')}>
+      <dl aria-label="Totals" className="grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fit,minmax(11rem,1fr))]">
+        {Object.entries(r.totals).map(([k, v]) => (
+          <div key={k} className="@container rounded-xl border bg-card px-4 py-3 shadow-card">
+            <dt className="text-xs text-muted-foreground">{k}</dt>
+            <dd className="mt-1 text-[clamp(0.95rem,10cqi,1.25rem)] leading-tight font-semibold break-normal tabular-nums text-navy">{formatReportValue(v)}</dd>
+          </div>
+        ))}
+      </dl>
+      <div className="overflow-hidden rounded-xl border bg-card shadow-card">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-2.5">
+          <p className="text-xs text-muted-foreground">{r.filters.join(' · ')}</p>
+          <div role="group" aria-label="Row height" className="flex items-center gap-0.5 rounded-lg bg-muted p-0.5">
+            {(
+              [
+                ['comfortable', 'Comfortable', Rows3],
+                ['compact', 'Compact', Rows4],
+              ] as const
+            ).map(([d, label, Icon]) => (
+              <button
+                key={d}
+                type="button"
+                aria-pressed={density === d}
+                onClick={() => choose(d)}
+                className={cn(
+                  'flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-navy',
+                  density === d && 'bg-card text-navy shadow-card',
+                )}
+              >
+                <Icon className="size-3.5" aria-hidden /> {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        {r.rows.length === 0 ? (
+          <EmptyState title="Nothing in this period" description="Try a wider date range." />
+        ) : (
+          <div className="max-h-[70vh] overflow-auto">
+            <table aria-label={r.title} className="w-full border-separate border-spacing-0 text-sm">
+              <thead>
+                <tr>
+                  {r.columns.map((c) => (
+                    <th
+                      key={c.key}
+                      scope="col"
+                      className={cn(
+                        'sticky top-0 z-10 border-b bg-slate-50/95 text-left text-xs font-semibold whitespace-nowrap text-slate-600 backdrop-blur',
+                        cell,
+                        c.align === 'right' && 'text-right',
+                      )}
+                    >
+                      {c.header}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {r.rows.map((row, i) => (
+                  <tr key={i} className="transition-colors even:bg-slate-50/60 hover:bg-primary/[0.06]">
+                    {r.columns.map((c, j) => (
+                      <td
+                        key={c.key}
+                        className={cn(
+                          'border-b border-border/70',
+                          cell,
+                          c.align === 'right' ? 'text-right whitespace-nowrap tabular-nums' : j === 0 ? 'font-medium whitespace-nowrap text-navy' : 'text-foreground',
+                        )}
+                      >
+                        {c.align === 'right' ? formatReportValue(row[c.key]) : (row[c.key] ?? '')}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+              {hasFooter && (
+                <tfoot>
+                  <tr>
+                    {r.columns.map((c, j) => (
+                      <td
+                        key={c.key}
+                        className={cn(
+                          'sticky bottom-0 border-t-2 border-slate-300 bg-slate-100/95 font-semibold text-navy backdrop-blur',
+                          cell,
+                          c.align === 'right' && 'text-right tabular-nums',
+                        )}
+                      >
+                        {j === 0 ? 'Total' : footer[j] !== undefined ? formatReportValue(footer[j]) : ''}
+                      </td>
+                    ))}
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+        )}
+        <p className="border-t px-4 py-2 text-xs text-muted-foreground">
+          {r.rows.length.toLocaleString()} {r.rows.length === 1 ? 'row' : 'rows'}
+        </p>
+      </div>
+    </div>
   );
 }

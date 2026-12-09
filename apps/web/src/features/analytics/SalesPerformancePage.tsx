@@ -166,7 +166,6 @@ export default function SalesPerformancePage() {
       value: a.conversionRatePercent,
       formattedValue: `${a.conversionRatePercent.toFixed(1)}%`,
       subLabel: `${a.inquiriesConverted} of ${a.inquiriesAssigned} converted`,
-      color: '#16A34A',
     }));
   }, [agents]);
 
@@ -352,7 +351,7 @@ export default function SalesPerformancePage() {
           >
             <BarChart
               data={conversionByAgentData}
-              barColor="#16A34A"
+              barColor="#1769AA"
               valueSuffix="%"
             />
           </ChartCard>
@@ -375,7 +374,7 @@ export default function SalesPerformancePage() {
         <div className="overflow-x-auto">
           <Table>
             <TableHeader>
-              <TableRow className="bg-muted/40 hover:bg-muted/40">
+              <TableRow className="bg-slate-50 text-xs hover:bg-slate-50">
                 {!isAgent && <TableHead className="w-16 text-center text-xs font-semibold uppercase">Rank</TableHead>}
                 <TableHead className="text-xs font-semibold uppercase">Agent Name</TableHead>
                 <TableHead className="text-right text-xs font-semibold uppercase">Inquiries Assigned</TableHead>
@@ -385,7 +384,7 @@ export default function SalesPerformancePage() {
                 <TableHead className="text-right text-xs font-semibold uppercase">Total Sales ({currency})</TableHead>
               </TableRow>
             </TableHeader>
-            <TableBody>
+            <TableBody className="[&_tr:nth-child(even)]:bg-slate-50/60">
               {isLoading ? (
                 Array.from({ length: 4 }).map((_, i) => (
                   <TableRow key={i}>
@@ -441,9 +440,9 @@ export default function SalesPerformancePage() {
                               {agent.inquiriesConverted} of {agent.inquiriesAssigned}
                             </span>
                           </div>
-                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted/60">
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
                             <div
-                              className="h-full rounded-full bg-success transition-all duration-300"
+                              className="h-full rounded-full bg-primary transition-all duration-300"
                               style={{ width: `${Math.min(100, Math.max(2, agent.conversionRatePercent))}%` }}
                             />
                           </div>

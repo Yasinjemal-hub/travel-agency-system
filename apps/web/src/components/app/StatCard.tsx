@@ -8,12 +8,15 @@ export function StatCard({
   hint,
   icon,
   tone = 'primary',
+  trend,
 }: {
   label: string;
   value?: ReactNode;
   hint?: ReactNode;
   icon?: ReactNode;
   tone?: 'primary' | 'success' | 'warning' | 'accent' | 'sky';
+  /** A comparison shown under the figure, e.g. a change against the previous period. */
+  trend?: ReactNode;
 }) {
   const tones = {
     primary: 'bg-blue-50 text-primary',
@@ -28,6 +31,7 @@ export function StatCard({
         <div className="text-sm text-muted-foreground">{label}</div>
         <div className="mt-1 text-[clamp(1.05rem,11cqi,1.5rem)] leading-tight font-semibold break-normal tabular-nums text-navy">{value ?? '–'}</div>
         {hint && <div className="mt-0.5 text-xs text-muted-foreground">{hint}</div>}
+        {trend && <div className="mt-2">{trend}</div>}
       </div>
       {icon && <div className={cn('grid size-10 shrink-0 place-items-center rounded-lg', tones[tone])}>{icon}</div>}
     </div>

@@ -123,7 +123,7 @@ export default function AppShell() {
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex min-w-0 flex-1 flex-col lg:pl-[250px]">
+      <div className="app-canvas flex min-w-0 flex-1 flex-col lg:pl-[250px]">
         {/* Sticky Header */}
         <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200 bg-white px-4 shadow-xs sm:px-8">
           {/* Left: Mobile Toggle & Search Bar */}

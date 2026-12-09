@@ -76,3 +76,15 @@ export function isoToEatParts(iso: string): { date: string; time: string } {
   const s = new Date(new Date(iso).getTime() + EAT_OFFSET_MS).toISOString();
   return { date: s.slice(0, 10), time: s.slice(11, 16) };
 }
+
+/**
+ * Display form of a report cell or total the server sent as plain digits ("19788000.00" -> "19,788,000.00").
+ * Keeps the server's decimals, so counts stay whole. Anything else (dates, names, "12.5%") is shown as sent.
+ */
+export function formatReportValue(v: string | number | null | undefined): string {
+  if (v === null || v === undefined) return '';
+  const s = String(v);
+  const m = /^(-?)(\d+)(\.\d+)?$/.exec(s);
+  if (!m) return s;
+  return `${m[1]}${m[2].replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${m[3] ?? ''}`;
+}

@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
+import { niceMax } from './AreaLineChart';
 
 export interface BarChartItem {
   label: string;
@@ -48,7 +49,7 @@ export function BarChart({
     return <div className="flex h-[240px] items-center justify-center text-xs text-muted-foreground">No data points</div>;
   }
 
-  const maxVal = Math.max(...data.map((d) => d.value), 1);
+  const maxVal = horizontal ? Math.max(...data.map((d) => d.value), 1) : niceMax(Math.max(...data.map((d) => d.value), 1));
 
   if (horizontal) {
     return (
@@ -69,13 +70,13 @@ export function BarChart({
                   {item.formattedValue ?? `${valuePrefix}${item.value.toLocaleString()}${valueSuffix}`}
                 </span>
               </div>
-              <div className="h-2.5 w-full overflow-hidden rounded-full bg-muted/40">
+              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
                 <div
                   className="h-full rounded-full transition-all duration-500"
                   style={{
                     width: `${Math.max(2, ratio * 100)}%`,
                     backgroundColor: item.color ?? barColor,
-                    opacity: isHovered ? 1 : 0.85,
+                    opacity: hoverIdx === null || isHovered ? 1 : 0.55,
                   }}
                 />
               </div>
@@ -94,7 +95,7 @@ export function BarChart({
   const barWidth = Math.min(40, Math.max(12, (chartWidth / data.length) * 0.6));
   const gap = chartWidth / data.length;
 
-  const yTicks = [0, maxVal * 0.5, maxVal];
+  const yTicks = [0, maxVal * 0.25, maxVal * 0.5, maxVal * 0.75, maxVal];
 
   return (
     <div ref={containerRef} className="relative w-full min-w-0 overflow-hidden select-none" onMouseLeave={() => setHoverIdx(null)}>
@@ -105,7 +106,7 @@ export function BarChart({
           const y = padding.top + chartHeight - (tick / maxVal) * chartHeight;
           return (
             <g key={i}>
-              <line x1={padding.left} y1={y} x2={padding.left + chartWidth} y2={y} stroke="#E2E8F0" strokeDasharray="3 3" />
+              <line x1={padding.left} y1={y} x2={padding.left + chartWidth} y2={y} stroke={i === 0 ? '#CBD5E1' : '#EEF2F7'} />
               <text x={padding.left - 8} y={y + 3.5} textAnchor="end" className="fill-muted-foreground text-[10px]">
                 {yAxisFormatter ? yAxisFormatter(tick) : `${valuePrefix}${tick.toLocaleString()}${valueSuffix}`}
               </text>
@@ -122,15 +123,12 @@ export function BarChart({
 
           return (
             <g key={i} onMouseEnter={() => setHoverIdx(i)} className="cursor-pointer">
-              <rect
-                x={x}
-                y={y}
-                width={barWidth}
-                height={Math.max(2, barH)}
-                rx="4"
+              <rect x={x - gap * 0.2} y={padding.top} width={barWidth + gap * 0.4} height={chartHeight} fill="transparent" />
+              <path
+                d={topRoundedBar(x, y, barWidth, Math.max(2, barH))}
                 fill={d.color ?? barColor}
-                opacity={isHovered ? 1 : 0.85}
-                className="transition-all duration-150"
+                opacity={hoverIdx === null || isHovered ? 1 : 0.55}
+                className="transition-opacity duration-150"
               />
               <text
                 x={x + barWidth / 2}
@@ -163,4 +161,10 @@ export function BarChart({
       )}
     </div>
   );
+}
+
+/** A bar standing on the baseline: only its data end (the top) is rounded. */
+function topRoundedBar(x: number, y: number, w: number, h: number) {
+  const r = Math.min(4, w / 2, h);
+  return `M${x},${y + h} V${y + r} Q${x},${y} ${x + r},${y} H${x + w - r} Q${x + w},${y} ${x + w},${y + r} V${y + h} Z`;
 }

@@ -359,6 +359,7 @@ export default function FinancialAnalyticsPage() {
           data={monthlyRevenueData}
           height={260}
           color="#1769AA"
+          seriesLabel="Revenue"
           valuePrefix={`${currencyCode} `}
         />
       </ChartCard>
@@ -381,7 +382,7 @@ export default function FinancialAnalyticsPage() {
         <div className="overflow-x-auto">
           <Table>
             <TableHeader>
-              <TableRow className="bg-muted/40 hover:bg-muted/40">
+              <TableRow className="bg-slate-50 text-xs hover:bg-slate-50">
                 <TableHead className="text-xs font-semibold uppercase">Payment Ref</TableHead>
                 <TableHead className="text-xs font-semibold uppercase">Sale</TableHead>
                 <TableHead className="text-xs font-semibold uppercase">Customer</TableHead>
@@ -391,7 +392,7 @@ export default function FinancialAnalyticsPage() {
                 <TableHead className="text-right text-xs font-semibold uppercase">Amount</TableHead>
               </TableRow>
             </TableHeader>
-            <TableBody>
+            <TableBody className="[&_tr:nth-child(even)]:bg-slate-50/60">
               {isPaymentsLoading ? (
                 Array.from({ length: 4 }).map((_, i) => (
                   <TableRow key={i}>

@@ -68,13 +68,13 @@ export function DataTable<T>({ columns, data, total, page, pageSize, sorting, on
   }
 
   return (
-    <div aria-busy={busy || undefined} className="rounded-xl border bg-card shadow-card">
+    <div aria-busy={busy || undefined} className="overflow-hidden rounded-xl border bg-card shadow-card">
       {/* Tablet and desktop */}
       <div className="hidden overflow-x-auto md:block">
         <Table aria-label={label}>
           <TableHeader>
             {table.getHeaderGroups().map((hg) => (
-              <TableRow key={hg.id} className="bg-muted/60 hover:bg-muted/60">
+              <TableRow key={hg.id} className="bg-slate-50 hover:bg-slate-50">
                 {hg.headers.map((h) => {
                   // Sorting is done by the API, so a column is sortable when it says so (it needs no data accessor).
                   const sortable = h.column.columnDef.enableSorting === true || h.column.getCanSort();
@@ -86,10 +86,10 @@ export function DataTable<T>({ columns, data, total, page, pageSize, sorting, on
                     <TableHead
                       key={h.id}
                       aria-sort={dir ? (dir === 'asc' ? 'ascending' : 'descending') : undefined}
-                      className={cn('h-11 text-xs font-semibold tracking-wide text-muted-foreground uppercase', meta?.align === 'right' && 'text-right', meta?.align === 'center' && 'text-center', meta?.className)}
+                      className={cn('h-11 text-xs font-semibold whitespace-nowrap text-slate-600', meta?.align === 'right' && 'text-right', meta?.align === 'center' && 'text-center', meta?.className)}
                     >
                       {h.isPlaceholder ? null : sortable ? (
-                        <button type="button" onClick={toggle} className="-mx-1 inline-flex items-center gap-1 rounded px-1 tracking-wide uppercase hover:text-foreground">
+                        <button type="button" onClick={toggle} className="-mx-1 inline-flex items-center gap-1 rounded px-1 hover:text-navy">
                           {flexRender(h.column.columnDef.header, h.getContext())}
                           {dir === 'asc' ? <ArrowUp className="size-3.5" /> : dir === 'desc' ? <ArrowDown className="size-3.5" /> : <ArrowUpDown className="size-3.5 opacity-40" />}
                         </button>
@@ -116,7 +116,7 @@ export function DataTable<T>({ columns, data, total, page, pageSize, sorting, on
               : rows.map((r) => (
                   <TableRow
                     key={r.id}
-                    className={cn(getRowHref && 'cursor-pointer', busy && 'opacity-60')}
+                    className={cn('even:bg-slate-50/60 hover:bg-primary/[0.06]', getRowHref && 'cursor-pointer', busy && 'opacity-60')}
                     onClick={(e) => {
                       if (!getRowHref || (e.target as HTMLElement).closest('a,button,[role=menuitem]')) return;
                       navigate(getRowHref(r.original));
@@ -125,7 +125,7 @@ export function DataTable<T>({ columns, data, total, page, pageSize, sorting, on
                     {r.getVisibleCells().map((c) => {
                       const meta = c.column.columnDef.meta as { align?: 'right' | 'center'; className?: string } | undefined;
                       return (
-                        <TableCell key={c.id} className={cn('py-3 align-middle', meta?.align === 'right' && 'text-right', meta?.align === 'center' && 'text-center', meta?.className)}>
+                        <TableCell key={c.id} className={cn('py-3 align-middle', meta?.align === 'right' && 'text-right tabular-nums', meta?.align === 'center' && 'text-center', meta?.className)}>
                           {flexRender(c.column.columnDef.cell, c.getContext())}
                         </TableCell>
                       );

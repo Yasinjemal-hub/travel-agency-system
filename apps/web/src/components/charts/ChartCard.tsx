@@ -1,8 +1,8 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
-import { AlertCircle, Inbox } from 'lucide-react';
+import { AlertCircle, ChartNoAxesColumn, Inbox, Table2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
 export interface ChartCardProps {
@@ -15,6 +15,8 @@ export interface ChartCardProps {
   empty?: boolean;
   emptyMessage?: string;
   className?: string;
+  /** The same numbers as a table: a "Table" switch appears beside the title. */
+  table?: ReactNode;
   children: ReactNode;
 }
 
@@ -28,8 +30,11 @@ export function ChartCard({
   empty,
   emptyMessage = 'No data available for the selected period.',
   className,
+  table,
   children,
 }: ChartCardProps) {
+  const [asTable, setAsTable] = useState(false);
+  const showSwitch = !!table && !loading && !error && !empty;
   return (
     <Card className={cn('flex min-w-0 flex-col border bg-card shadow-card', className)}>
       <CardHeader className="flex flex-row items-start justify-between space-y-0 pb-3">
@@ -37,7 +42,23 @@ export function ChartCard({
           <CardTitle className="text-base font-semibold text-navy">{title}</CardTitle>
           {subtitle && <CardDescription className="text-xs text-muted-foreground">{subtitle}</CardDescription>}
         </div>
-        {action && <div className="ml-2 shrink-0">{action}</div>}
+        {(action || showSwitch) && (
+          <div className="ml-2 flex shrink-0 items-center gap-2">
+            {action}
+            {showSwitch && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 gap-1.5 px-2 text-xs text-muted-foreground"
+                aria-pressed={asTable}
+                onClick={() => setAsTable((v) => !v)}
+              >
+                {asTable ? <ChartNoAxesColumn className="size-3.5" aria-hidden /> : <Table2 className="size-3.5" aria-hidden />}
+                {asTable ? 'Chart' : 'Table'}
+              </Button>
+            )}
+          </div>
+        )}
       </CardHeader>
       <CardContent className="flex flex-1 flex-col justify-center pt-1">
         {loading ? (
@@ -65,6 +86,8 @@ export function ChartCard({
             <Inbox className="size-8 stroke-[1.5] text-muted-foreground/60" />
             <p className="text-xs">{emptyMessage}</p>
           </div>
+        ) : asTable && table ? (
+          <div className="max-h-72 overflow-auto">{table}</div>
         ) : (
           children
         )}
