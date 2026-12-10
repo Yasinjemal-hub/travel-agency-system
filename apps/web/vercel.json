@@ -2,7 +2,7 @@
     "rewrites": [
         {
             "source": "/api/(.*)",
-            "destination": "https://travel-agency-system-a1se.onrender.com"
+            "destination": "https://travel-agency-system-a1se.onrender.com/api/$1"
         },
         {
             "source": "/(.*)",
