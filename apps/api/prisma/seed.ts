@@ -11,12 +11,23 @@ async function main() {
   const adminEmail = 'admin@travelagency.et';
   const existingAdmin = await prisma.user.findUnique({ where: { email: adminEmail } });
 
+  // SEC-07: never a password written in the repository. Use SEED_ADMIN_PASSWORD, or a random one shown once.
+  const supplied = process.env.SEED_ADMIN_PASSWORD?.trim();
+  if (supplied && !(supplied.length >= 8 && /[A-Za-z]/.test(supplied) && /\d/.test(supplied))) {
+    throw new Error('SEED_ADMIN_PASSWORD must be at least 8 characters with letters and numbers (SEC-01)');
+  }
+
+  if (existingAdmin && supplied && process.env.SEED_ADMIN_RESET_PASSWORD === 'true') {
+    // Opt-in recovery: reset the existing admin to SEED_ADMIN_PASSWORD. Remove SEED_ADMIN_RESET_PASSWORD
+    // afterwards, or every restart will put this password back.
+    await prisma.user.update({
+      where: { email: adminEmail },
+      data: { passwordHash: await bcrypt.hash(supplied, 12), isActive: true, mustChangePassword: true },
+    });
+    console.log(`  ✓ Admin password reset from SEED_ADMIN_PASSWORD: ${adminEmail}`);
+  }
+
   if (!existingAdmin) {
-    // SEC-07: never a password written in the repository. Use SEED_ADMIN_PASSWORD, or a random one shown once.
-    const supplied = process.env.SEED_ADMIN_PASSWORD?.trim();
-    if (supplied && !(supplied.length >= 8 && /[A-Za-z]/.test(supplied) && /\d/.test(supplied))) {
-      throw new Error('SEED_ADMIN_PASSWORD must be at least 8 characters with letters and numbers (SEC-01)');
-    }
     const initialPassword = supplied || `Tmp-${randomBytes(9).toString('base64url')}1a`;
     const passwordHash = await bcrypt.hash(initialPassword, 12);
     await prisma.user.create({

@@ -58,4 +58,6 @@ EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD wget -qO- http://localhost:3000/api/v1/health || exit 1
 
-CMD ["node", "--max-old-space-size=512", "apps/api/dist/src/main.js"]
+# Apply pending migrations and run the idempotent seed, then start the API
+WORKDIR /app/apps/api
+CMD ["sh", "-c", "/app/node_modules/.bin/prisma migrate deploy && node dist/prisma/seed.js && exec node --max-old-space-size=512 dist/src/main.js"]

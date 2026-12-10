@@ -5,8 +5,10 @@
   "scripts": {
     "dev": "nest start --watch",
     "build": "nest build",
-    "start": "node --max-old-space-size=512 dist/src/main",
-    "start:prod": "node --max-old-space-size=512 dist/src/main",
+    "start": "npm run db:release && node --max-old-space-size=512 dist/src/main",
+    "start:prod": "npm run db:release && node --max-old-space-size=512 dist/src/main",
+    "start:server": "node --max-old-space-size=512 dist/src/main",
+    "db:release": "prisma migrate deploy && node dist/prisma/seed.js",
     "lint": "eslint src --ext .ts",
     "test": "jest",
     "test:cov": "jest --coverage",
