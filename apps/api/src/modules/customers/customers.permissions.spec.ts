@@ -16,7 +16,7 @@ describe('CustomersController permissions', () => {
   const required = (n: string) => Reflect.getMetadata(PERMISSION_CHECK_KEY, proto[n]);
 
   it('every route handler declares a permission', () => {
-    expect(handlers).toHaveLength(12); // 12 handlers; getTimeline serves two paths (/history and /timeline)
+    expect(handlers).toHaveLength(14); // 14 handlers; getTimeline serves two paths (/history and /timeline)
     const missing = handlers.filter((n) => !required(n));
     expect(missing).toEqual([]);
   });
@@ -29,6 +29,7 @@ describe('CustomersController permissions', () => {
     ['findAll', 'READ'], ['findOne', 'READ'], ['getTimeline', 'READ'], ['getTelegramMessages', 'READ'], ['getTravelHistory', 'READ'],
     ['create', 'CREATE'],
     ['update', 'UPDATE'], ['setStatus', 'UPDATE'], ['generateTelegramLinkCode', 'UPDATE'], ['unlinkTelegram', 'UPDATE'], ['merge', 'UPDATE'],
+    ['assignAgent', 'UPDATE'], ['sendEmail', 'UPDATE'],
     ['remove', 'DELETE'],
   ])('%s requires %s', (handler, action) => {
     expect(required(handler).action).toBe(action);
@@ -43,7 +44,7 @@ describe('CustomersController permissions', () => {
   it('route paths are what the API documents', () => {
     const paths = handlers.map((n) => Reflect.getMetadata(PATH_METADATA, proto[n])).flat().sort();
     expect(paths).toEqual(
-      ['/', '/', ':id', ':id', ':id', ':id/history', ':id/status', ':id/telegram-link', ':id/telegram-link-code', ':id/telegram-messages', ':id/timeline', ':id/travel-history', 'merge'].sort(),
+      ['/', '/', ':id', ':id', ':id', ':id/history', ':id/status', ':id/telegram-link', ':id/telegram-link-code', ':id/telegram-messages', ':id/timeline', ':id/travel-history', 'merge', ':id/assign-agent', ':id/email'].sort(),
     );
   });
 });

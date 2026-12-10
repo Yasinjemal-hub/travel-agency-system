@@ -1,0 +1,674 @@
+import 'reflect-metadata';
+import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { NotificationChannel, PrismaClient, UserRole } from '@prisma/client';
+import * as bcrypt from 'bcrypt';
+import { randomBytes, randomUUID } from 'crypto';
+import * as ExcelJS from 'exceljs';
+import { mkdtemp, readdir, rm } from 'fs/promises';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { eatToday } from './common/utils/eat-date';
+import { ProviderError } from './modules/integrations/common/provider-error';
+
+/**
+ * The requirements added for SRS compliance, through the REAL application module with real logins and a disposable
+ * PostgreSQL (opt-in: BENCH_DATABASE_URL, name must contain "bench"/"tmp"). Report figures are checked in a year no other
+ * suite uses, so the expected numbers are exact.
+ */
+const url = process.env.BENCH_DATABASE_URL;
+const d = url ? describe : describe.skip;
+jest.setTimeout(120_000);
+
+const TAG = `srs${Date.now().toString(36)}`;
+const PASSWORD = 'Passw0rd#1234';
+const PDF = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n');
+const plus = (n: number) => new Date(Date.parse(`${eatToday()}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+type Who = 'admin' | 'manager' | 'agent' | 'agent2' | 'support' | 'finance';
+
+d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
+  let app: INestApplication;
+  let prisma: PrismaClient;
+  let base: string;
+  let uploads: string;
+  const ids = {} as Record<Who, string>;
+  const tokens = {} as Record<Who, string>;
+
+  const raw = (method: string, path: string, who: Who | null, body?: unknown) =>
+    fetch(`${base}/api/v1${path}`, {
+      method,
+      headers: { ...(body === undefined || body instanceof FormData ? {} : { 'content-type': 'application/json' }), ...(who ? { authorization: `Bearer ${tokens[who]}` } : {}) },
+      body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
+    });
+  const call = async (method: string, path: string, who: Who | null, body?: unknown) => {
+    const res = await raw(method, path, who, body);
+    const text = await res.text();
+    return { status: res.status, body: (text ? JSON.parse(text) : null) as any };
+  };
+  const phone = () => `+2519${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`;
+  const newCustomer = (name: string) => prisma.customer.create({ data: { fullName: `${TAG} ${name}`, phone: phone() } });
+  let chatSeq = BigInt(Date.now()) * 1000n;
+  const link = (customerId: string, over: Record<string, unknown> = {}) => {
+    const chatId = ++chatSeq;
+    return prisma.telegramChat.create({ data: { customerId, chatId, telegramUserId: chatId, status: 'active', isVerified: true, isActive: true, linkedAt: new Date(), ...over } });
+  };
+  const newSale = async (customerId: string, over: Record<string, unknown> = {}, departAt = new Date(Date.now() + 10 * 864e5), route: [string, string] = ['ADD', 'DXB'], airline = 'Ethiopian Airlines') =>
+    prisma.sale.create({
+      data: {
+        reference: `SRS-${randomUUID().slice(0, 12)}`,
+        customerId,
+        salesAgentId: ids.agent,
+        subtotal: 1000,
+        amountDue: 1000,
+        currency: 'ETB',
+        segments: { create: [{ sequence: 1, airline, flightNo: 'ET600', origin: route[0], destination: route[1], departAt, arriveAt: new Date(departAt.getTime() + 4 * 3_600_000), travelClass: 'Economy' }] },
+        passengers: { create: [{ fullName: 'Abebe Bikila', firstName: 'Abebe', lastName: 'Bikila', passengerType: 'adult' }] },
+        ...over,
+      } as any,
+    });
+
+  beforeAll(async () => {
+    if (!/bench|tmp/i.test(new URL(url!).pathname)) throw new Error('Refusing: database name must contain "bench" or "tmp"');
+    process.env.DATABASE_URL = url;
+    process.env.PASSPORT_ENCRYPTION_KEY = randomBytes(32).toString('base64');
+    process.env.PASSPORT_INDEX_KEY = randomBytes(32).toString('base64');
+    process.env.PASSPORT_ENCRYPTION_KEY_ID = 'k1';
+    delete process.env.PASSPORT_ENCRYPTION_OLD_KEYS;
+    process.env.JWT_SECRET = process.env.JWT_SECRET || randomBytes(32).toString('hex');
+    uploads = await mkdtemp(join(tmpdir(), 'srs-uploads-'));
+    process.env.UPLOAD_DIR = uploads;
+
+    prisma = new PrismaClient({ datasourceUrl: url });
+    const roles: Record<Who, UserRole> = { admin: 'ADMIN', manager: 'MANAGER', agent: 'SALES_AGENT', agent2: 'SALES_AGENT', support: 'SUPPORT_AGENT', finance: 'FINANCE_OFFICER' };
+    const passwordHash = await bcrypt.hash(PASSWORD, 4);
+    const { AppModule } = await import('./app.module');
+    const { HttpExceptionFilter } = await import('./common/filters/http-exception.filter');
+    app = (await Test.createTestingModule({ imports: [AppModule] }).compile()).createNestApplication();
+    app.setGlobalPrefix('api/v1');
+    app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true, transformOptions: { enableImplicitConversion: true } }));
+    app.useGlobalFilters(new HttpExceptionFilter());
+    await app.listen(0);
+    base = (await app.getUrl()).replace('[::1]', 'localhost');
+    for (const who of Object.keys(roles) as Who[]) {
+      const email = `${TAG}-${who}@test.local`;
+      ids[who] = (await prisma.user.create({ data: { name: `${TAG} ${who}`, email, passwordHash, role: roles[who], isActive: true, mustChangePassword: false } })).id;
+      const r = await call('POST', '/auth/login', null, { email, password: PASSWORD });
+      expect([who, r.status]).toEqual([who, 200]);
+      tokens[who] = r.body.accessToken;
+    }
+  }, 120_000);
+
+  afterAll(async () => {
+    await app?.close();
+    // Other suites count upcoming sales and queued messages: leave none of ours behind.
+    if (prisma) {
+      const customers = (await prisma.customer.findMany({ where: { fullName: { startsWith: TAG } }, select: { id: true } })).map((c) => c.id);
+      await prisma.notification.deleteMany({ where: { customerId: { in: customers } } });
+      await prisma.sale.updateMany({ where: { customerId: { in: customers }, ticketStatus: { notIn: ['CANCELLED', 'REFUNDED'] } }, data: { ticketStatus: 'CANCELLED', cancelledAt: new Date() } });
+      await prisma.customer.updateMany({ where: { id: { in: customers } }, data: { isActive: false } });
+      await prisma.user.updateMany({ where: { id: { in: Object.values(ids) } }, data: { isActive: false } });
+      await prisma.$disconnect();
+    }
+    if (uploads) await rm(uploads, { recursive: true, force: true });
+  }, 60_000);
+
+  // ───────────── USR-04 ─────────────
+
+  it('USR-04: the API itself answers 403 for actions a role may not do, and 401 without a session', async () => {
+    const some = randomUUID();
+    const refused: Array<[Who, string, string, unknown?]> = [
+      ['agent', 'GET', '/users'],
+      ['agent', 'GET', '/audit-logs'],
+      ['agent', 'GET', '/messages'],
+      ['finance', 'POST', '/broadcasts/preview', { audience: { everyone: true }, body: 'x' }],
+      ['support', 'POST', '/broadcasts/preview', { audience: { everyone: true }, body: 'x' }],
+      ['support', 'GET', '/reports/sales-by-airline'],
+      ['support', 'GET', '/reports/sales'],
+      ['finance', 'GET', '/reports/support-performance'],
+      ['finance', 'POST', `/support-cases/${some}/escalate`, { escalatedTo: some, reason: 'reason' }],
+      ['manager', 'PATCH', '/settings', { agencyName: 'x' }],
+    ];
+    for (const [who, method, path, body] of refused) expect([who, path, (await call(method, path, who, body)).status]).toEqual([who, path, 403]);
+    for (const path of ['/messages', '/dashboard', '/reports/sales-by-airline', `/files/${some}`]) expect([path, (await call('GET', path, null)).status]).toEqual([path, 401]);
+  });
+
+  // ───────────── SAL-05, SEC-08 ─────────────
+
+  describe('attachments (SAL-05, SAL-03, SUP-01, SEC-08)', () => {
+    let saleId: string;
+    let caseId: string;
+    const upload = (path: string, who: Who, content: Buffer, name = 'ticket.pdf', type = 'application/pdf') => {
+      const form = new FormData();
+      form.append('file', new Blob([new Uint8Array(content)], { type }), name);
+      return call('POST', path, who, form);
+    };
+    beforeAll(async () => {
+      const c = await newCustomer('Files');
+      saleId = (await newSale(c.id)).id;
+      const r = await call('POST', '/support-cases', 'agent', { customerId: c.id, subject: `${TAG} lost bag`, description: 'bag' });
+      expect(r.status).toBe(201);
+      caseId = r.body.id;
+    });
+
+    it('stores, lists, serves and removes a file; the audit trail names it', async () => {
+      const up = await upload(`/sales/${saleId}/attachments`, 'agent', PDF, '../../evil/ticket.pdf');
+      expect(up.status).toBe(201);
+      expect(up.body).toMatchObject({ mimeType: 'application/pdf', sizeBytes: PDF.length, uploadedBy: { id: ids.agent } });
+      expect(up.body.fileName).not.toMatch(/[\\/]/);
+      expect(up.body).not.toHaveProperty('storagePath');
+
+      const res = await raw('GET', `/files/${up.body.id}`, 'agent');
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toContain('application/pdf');
+      expect(res.headers.get('content-disposition')).toMatch(/^(attachment|inline)/);
+      expect(Buffer.from(await res.arrayBuffer()).equals(PDF)).toBe(true);
+      expect((await call('GET', `/sales/${saleId}/attachments`, 'manager')).body.data.map((f: any) => f.id)).toEqual([up.body.id]);
+
+      expect((await call('DELETE', `/files/${up.body.id}`, 'finance')).status).toBe(403); // not the uploader
+      expect((await call('DELETE', `/files/${up.body.id}`, 'agent')).status).toBe(200);
+      expect((await call('GET', `/files/${up.body.id}`, 'agent')).status).toBe(404);
+      const files = (await readdir(uploads, { recursive: true, withFileTypes: true })).filter((f) => f.isFile());
+      expect(files).toHaveLength(0);
+      const actions = (await prisma.auditLog.findMany({ where: { entityId: saleId }, orderBy: { createdAt: 'asc' } })).map((a) => a.action);
+      expect(actions).toEqual(expect.arrayContaining(['ATTACHMENT_ADDED', 'ATTACHMENT_REMOVED']));
+    });
+
+    it('refuses other types whatever the name says, empty files and files over 10 MB', async () => {
+      const path = `/sales/${saleId}/attachments`;
+      const html = await upload(path, 'agent', Buffer.from('<html><script>alert(1)</script></html>'), 'ticket.pdf');
+      expect([html.status, html.body.error.code]).toEqual([400, 'FILE_TYPE_NOT_ALLOWED']);
+      expect((await upload(path, 'agent', Buffer.alloc(0))).status).toBe(400);
+      expect([400, 413]).toContain((await upload(path, 'agent', Buffer.concat([PDF, Buffer.alloc(10 * 1024 * 1024)]))).status);
+      expect((await call('GET', path, 'agent')).body.data).toHaveLength(0);
+    });
+
+    it('a file is as visible as its record: 404 for another agent, 403 for a role without access', async () => {
+      const up = await upload(`/sales/${saleId}/attachments`, 'agent', PDF);
+      expect((await call('GET', `/files/${up.body.id}`, 'agent2')).status).toBe(404);
+      expect((await call('GET', `/sales/${saleId}/attachments`, 'agent2')).status).toBe(404);
+      expect((await upload(`/sales/${saleId}/attachments`, 'agent2', PDF)).status).toBe(404);
+      expect((await upload(`/sales/${saleId}/attachments`, 'support', PDF)).status).toBe(403);
+      expect((await raw('GET', `/files/${up.body.id}`, null)).status).toBe(401);
+    });
+
+    it('a payment receipt is listed on its sale; a support case takes files too', async () => {
+      const pay = await call('POST', `/sales/${saleId}/payments`, 'agent', { amount: 100, method: 'CASH' });
+      expect(pay.status).toBe(201);
+      const receipt = await upload(`/payments/${pay.body.payment.id}/attachments`, 'finance', PDF, 'receipt.pdf');
+      expect(receipt.status).toBe(201);
+      expect((await call('GET', `/sales/${saleId}/attachments`, 'finance')).body.data.map((f: any) => f.id)).toContain(receipt.body.id);
+      const photo = await upload(`/support-cases/${caseId}/attachments`, 'support', PDF, 'tag.pdf');
+      expect(photo.status).toBe(201);
+      expect((await raw('GET', `/files/${photo.body.id}`, 'finance')).status).toBe((await call('GET', `/support-cases/${caseId}`, 'finance')).status);
+    });
+  });
+
+  // ───────────── TG-07, TG-08, TG-10, PER-02 ─────────────
+
+  describe('broadcasts (TG-07, TG-10, PER-02)', () => {
+    const sentTo = new Map<string, number>();
+    let calls = 0;
+    let limitEvery = 0;
+    const provider = {
+      name: 'fake',
+      channel: NotificationChannel.TELEGRAM,
+      isEnabled: () => true,
+      async send(m: any) {
+        calls++;
+        if (limitEvery && calls % limitEvery === 0) throw new ProviderError('RATE_LIMITED', 'Too Many Requests', { code: '429', retryAfterMs: 2000 });
+        const to = String(m.address);
+        sentTo.set(to, (sentTo.get(to) ?? 0) + 1);
+        return { providerMessageId: String(calls) };
+      },
+      async health() {
+        return { ok: true };
+      },
+    };
+    let delivery: any;
+    beforeAll(async () => {
+      const { ProviderRegistry } = await import('./modules/integrations/common/provider-registry');
+      const { CustomerDeliveryService } = await import('./modules/notifications/delivery/customer-delivery.service');
+      app.get(ProviderRegistry).register(provider as any);
+      delivery = app.get(CustomerDeliveryService);
+      // Telegram's real pace (40 ms between messages) would make this test take minutes; the throttle has its own tests.
+      delivery.throttle = { acquire: async () => 0 };
+    });
+    /** Runs the worker with a moving clock until the broadcast has nothing waiting. */
+    const drain = async (id: string) => {
+      let now = Date.now() + 1000;
+      for (let i = 0; i < 2000; i++) {
+        await delivery.processDue(500, new Date(now));
+        now += 3000;
+        if (!(await prisma.notification.count({ where: { broadcastId: id, status: { in: ['QUEUED', 'SENDING'] } } }))) return;
+      }
+      throw new Error('the broadcast did not finish');
+    };
+
+    it('previews the audience, sends once after confirmation, honours /stop, and is audited', async () => {
+      const [a, b, c, e] = await Promise.all(['Reach', 'Reach two', 'NoChat', 'Stopped'].map(newCustomer));
+      const chatA = await link(a.id);
+      const chatB = await link(b.id);
+      await link(e.id, { broadcastOptOut: true });
+      const msg = { audience: { customerIds: [a.id, b.id, c.id, e.id] }, body: 'Dear {customer_name}, our office is closed on Friday.' };
+      const pre = await call('POST', '/broadcasts/preview', 'manager', msg);
+      expect(pre.status).toBe(200);
+      expect(pre.body).toMatchObject({ total: 4, reachable: 2, noChat: 1, optedOut: 1 });
+      expect(pre.body.sampleText).toContain(TAG);
+
+      const id = randomUUID();
+      const wrong = await call('POST', '/broadcasts', 'manager', { ...msg, id, title: 'Closed', confirmedRecipients: 3 });
+      expect([wrong.status, wrong.body.error.code]).toEqual([409, 'AUDIENCE_CHANGED']);
+      const dto = { ...msg, id, title: 'Closed', confirmedRecipients: 2 };
+      const both = await Promise.all([call('POST', '/broadcasts', 'manager', dto), call('POST', '/broadcasts', 'manager', dto)]);
+      expect(both.map((r) => r.status)).toEqual([201, 201]); // a double click
+      expect(await prisma.notification.count({ where: { broadcastId: id } })).toBe(2);
+      await prisma.telegramChat.update({ where: { id: chatB.id }, data: { broadcastOptOut: true } }); // /stop while it waits
+
+      await drain(id);
+      expect(sentTo.get(String(chatA.chatId))).toBe(1);
+      expect(sentTo.has(String(chatB.chatId))).toBe(false);
+      expect((await call('GET', `/broadcasts/${id}`, 'manager')).body.delivery).toEqual({ waiting: 0, sent: 1, failed: 0, skipped: 1 });
+      expect(await prisma.auditLog.count({ where: { entityId: id, action: 'BROADCAST_SENT', userId: ids.manager } })).toBe(1);
+      const log = await call('GET', `/messages?broadcastId=${id}&status=SENT`, 'manager');
+      expect(log.body.data).toHaveLength(1);
+      expect(log.body.data[0]).toMatchObject({ customer: { id: a.id }, status: 'SENT', sentBy: { id: ids.manager } });
+    });
+
+    it('selects by flight: airline, destination and departure days must match the same flight', async () => {
+      const [x, y, z] = await Promise.all(['Flyer', 'Other airline', 'Cancelled'].map(newCustomer));
+      await Promise.all([x, y, z].map((c) => link(c.id)));
+      const airline = `Air ${TAG}`;
+      const at = new Date(`${plus(20)}T21:30:00Z`); // 00:30 the next day in Addis Ababa
+      await newSale(x.id, {}, at, ['ADD', 'NBO'], airline);
+      await newSale(y.id, {}, at, ['ADD', 'NBO']);
+      await newSale(z.id, { ticketStatus: 'CANCELLED', cancelledAt: new Date() }, at, ['ADD', 'NBO'], airline);
+      const count = async (audience: object) => (await call('POST', '/broadcasts/preview', 'manager', { audience, body: 'x' })).body.total;
+      expect(await count({ airline })).toBe(1);
+      expect(await count({ airline, destination: 'NBO', departFrom: plus(21), departTo: plus(21) })).toBe(1);
+      expect(await count({ airline, departTo: plus(20) })).toBe(0);
+      expect(await count({ airline, destination: 'DXB' })).toBe(0);
+      const none = await call('POST', '/broadcasts/preview', 'manager', { audience: {}, body: 'x' });
+      expect([none.status, none.body.error.code]).toEqual([400, 'AUDIENCE_REQUIRED']);
+    });
+
+    it.each([[500, 100], [5000, 1000]])('%i recipients with rate-limit answers: everyone gets it exactly once', async (n, every) => {
+      const airline = `Bulk ${n} ${TAG}`;
+      const made = Array.from({ length: n }, (_, i) => ({ id: randomUUID(), fullName: `${TAG} bulk ${i}`, phone: `+9${String(n).padStart(4, '0')}${String(Date.now()).slice(-5)}${String(i).padStart(4, '0')}` }));
+      await prisma.customer.createMany({ data: made });
+      const chats = made.map((c) => ({ customerId: c.id, chatId: ++chatSeq, telegramUserId: chatSeq, status: 'active', isVerified: true, isActive: true, linkedAt: new Date() }));
+      await prisma.telegramChat.createMany({ data: chats });
+      const sales = made.map((c, i) => ({ id: randomUUID(), reference: `B${TAG.slice(-6)}${n}-${i}`, customerId: c.id, subtotal: 1, amountDue: 1, currency: 'ETB' }));
+      await prisma.sale.createMany({ data: sales });
+      const departAt = new Date(Date.now() + 30 * 864e5);
+      await prisma.saleSegment.createMany({ data: sales.map((s) => ({ saleId: s.id, sequence: 1, airline, flightNo: 'ET1', origin: 'ADD', destination: 'DXB', departAt, arriveAt: new Date(departAt.getTime() + 36e5), travelClass: 'Y' })) });
+
+      const id = randomUUID();
+      const started = Date.now();
+      const r = await call('POST', '/broadcasts', 'admin', { id, title: 'Bulk', audience: { airline }, body: 'Hello {customer_name}', confirmedRecipients: n });
+      expect(r.status).toBe(201);
+      expect(Date.now() - started).toBeLessThan(20_000); // the request only queues
+      expect(r.body.delivery.waiting).toBe(n);
+
+      calls = 0;
+      limitEvery = every;
+      await drain(id);
+      limitEvery = 0;
+      expect(calls).toBeGreaterThan(n); // some were answered 429 and tried again
+      expect((await call('GET', `/broadcasts/${id}`, 'admin')).body.delivery).toEqual({ waiting: 0, sent: n, failed: 0, skipped: 0 });
+      expect(chats.filter((c) => sentTo.get(String(c.chatId)) !== 1)).toHaveLength(0);
+    }, 600_000);
+  });
+
+  // ───────────── RPT-01 to RPT-10 ─────────────
+
+  describe('reports (RPT-02 to RPT-10)', () => {
+    let customerId: string;
+    let year: number;
+    let q: string;
+    beforeAll(async () => {
+      for (year = 1950; await prisma.sale.count({ where: { saleDate: { gte: new Date(`${year}-01-01`), lte: new Date(`${year}-12-31`) } } }); year++);
+      q = `from=${year}-03-01&to=${year}-03-31`;
+      customerId = (await newCustomer('Reports')).id;
+      const sale = (day: string, amount: number, currency: string, dest: string, airline: string, over = {}) =>
+        newSale(customerId, { saleDate: new Date(`${year}-${day}`), subtotal: amount, amountDue: amount, currency, ...over }, new Date(`${year}-04-01T08:00:00Z`), ['ADD', dest], airline);
+      const s1 = await sale('03-01', 1000.1, 'ETB', 'DXB', 'Ethiopian Airlines');
+      await sale('03-01', 2000.2, 'ETB', 'NBO', 'Ethiopian Airlines', { salesAgentId: ids.agent2 });
+      await sale('03-31', 300, 'USD', 'DXB', 'Emirates');
+      await sale('04-01', 9999, 'ETB', 'DXB', 'Ethiopian Airlines'); // outside the period
+      await sale('03-10', 500, 'ETB', 'DXB', 'Ethiopian Airlines', { ticketStatus: 'CANCELLED', cancelledAt: new Date(`${year}-03-31T20:59:00Z`), cancellationReason: 'Visa refused' });
+      await prisma.payment.create({ data: { paymentReference: `P1-${TAG}`, saleId: s1.id, amount: 400.1, currency: 'ETB', method: 'CASH', status: 'CONFIRMED', confirmedAt: new Date(`${year}-03-02T09:00:00Z`), paidAt: new Date(`${year}-03-02T08:00:00Z`) } });
+      await prisma.payment.create({ data: { paymentReference: `P2-${TAG}`, saleId: s1.id, amount: 100, currency: 'ETB', method: 'CASH', status: 'PENDING', paidAt: new Date(`${year}-03-02T08:00:00Z`) } });
+    });
+    const report = async (key: string, who: Who = 'manager', extra = '') => {
+      const r = await call('GET', `/reports/${key}?${q}${extra}`, who);
+      expect([key, r.status]).toEqual([key, 200]);
+      return r.body;
+    };
+
+    it('RPT-04 / RPT-05: grouped sales add up, per currency, without cancelled sales', async () => {
+      const airline = await report('sales-by-airline');
+      expect(airline.rows).toEqual([
+        { period: `01/03/${year}`, airline: 'Ethiopian Airlines', sales: 2, passengers: 2, amount: '3000.30', currency: 'ETB' },
+        { period: `31/03/${year}`, airline: 'Emirates', sales: 1, passengers: 1, amount: '300.00', currency: 'USD' },
+      ]);
+      expect(airline.totals).toEqual({ Sales: 3, Passengers: 3, 'Total (ETB)': '3000.30', 'Total (USD)': '300.00' });
+      expect((await report('sales-by-airline', 'manager', '&interval=month')).rows[0].period).toBe(`03/${year}`);
+      const dest = await report('sales-by-destination');
+      expect(dest.rows.map((r: any) => [r.destination, r.currency, r.amount])).toEqual(expect.arrayContaining([['DXB', 'ETB', '1000.10'], ['DXB', 'USD', '300.00'], ['NBO', 'ETB', '2000.20']]));
+      expect(dest.totals).toEqual(airline.totals);
+    });
+
+    it('a sales agent sees only their own sales', async () => {
+      expect((await report('sales-by-airline', 'agent2')).totals).toEqual({ Sales: 1, Passengers: 1, 'Total (ETB)': '2000.20' });
+    });
+
+    it('RPT-06 / RPT-08: balances count confirmed payments only; cancellations carry their reason', async () => {
+      const pending = await report('pending-payments');
+      expect(pending.rows.map((r: any) => [r.amountDue, r.paid, r.balance, r.currency])).toEqual(expect.arrayContaining([['1000.10', '400.10', '600.00', 'ETB'], ['300.00', '0.00', '300.00', 'USD']]));
+      expect(pending.totals).toMatchObject({ Sales: 3, 'Balance (ETB)': '2600.20', 'Balance (USD)': '300.00' });
+      const cancelled = await report('cancelled-refunded');
+      expect(cancelled.rows).toHaveLength(1);
+      expect(cancelled.rows[0]).toMatchObject({ date: `31/03/${year}`, reason: 'Visa refused', amountDue: '500.00', refunded: '0.00' });
+      const history = await report('customer-history', 'manager', `&customerId=${customerId}`);
+      expect(history.totals).toMatchObject({ Sales: 4, 'Sales total (ETB)': '3000.30', 'Net paid (ETB)': '400.10' });
+      expect((await call('GET', `/reports/customer-history?${q}`, 'manager')).body.error.code).toBe('CUSTOMER_REQUIRED');
+    });
+
+    it('RPT-07: departures list every passenger with the reminder state', async () => {
+      const s = await newSale(customerId, { ticketStatus: 'TICKET_ISSUED', issuedAt: new Date() }, new Date(Date.now() + 2 * 864e5));
+      const rows = (await call('GET', '/reports/upcoming-departures', 'manager')).body.rows.filter((r: any) => r.reference === s.reference);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ passenger: 'Abebe Bikila', route: 'ADD-DXB', reminder: 'Not scheduled' });
+    });
+
+    it('RPT-02 / RPT-09: inquiry conversion and support performance answer for the period', async () => {
+      const inq = (day: string, status: string) =>
+        prisma.inquiry.create({ data: { reference: `IQ-${randomUUID().slice(0, 12)}`, customerId, assignedTo: ids.agent, tripType: 'ONE_WAY', origin: 'ADD', destination: 'DXB', travelDate: new Date(`${year}-06-01`), adults: 1, channel: 'phone', status: status as any, createdAt: new Date(day) } as any });
+      // The database checks at commit that a converted inquiry has its sale, so both are written together.
+      const won = await inq(`${year}-03-31T20:59:00Z`, 'IN_PROGRESS'); // 23:59 in Addis Ababa
+      const sold = await newSale(customerId, { saleDate: new Date(`${year}-09-01`) });
+      await prisma.$transaction([
+        prisma.sale.update({ where: { id: sold.id }, data: { inquiryId: won.id } }),
+        prisma.inquiry.update({ where: { id: won.id }, data: { status: 'CONVERTED_TO_SALE' } }),
+      ]);
+      await inq(`${year}-03-05T08:00:00Z`, 'CLOSED');
+      await inq(`${year}-03-31T21:00:00Z`, 'CLOSED'); // already April there
+      expect((await report('inquiry-summary')).totals).toEqual({ Inquiries: 2, 'Converted to sale': 1, 'Conversion rate': '50.0%' });
+
+      const category = await prisma.supportCategory.findFirstOrThrow();
+      const opened = new Date(`${year}-03-05T08:00:00Z`);
+      await prisma.supportCase.create({
+        data: { reference: `SC-${randomUUID().slice(0, 12)}`, customerId, subject: 'x', description: 'x', channel: 'phone', categoryId: category.id, assignedTo: ids.support, status: 'RESOLVED', createdAt: opened, firstResponseAt: new Date(opened.getTime() + 36e5), resolvedAt: new Date(opened.getTime() + 3 * 36e5) } as any,
+      });
+      expect((await report('support-performance', 'support')).totals).toEqual({ 'Cases opened': 1, Resolved: 1, Escalated: 0, 'Average first response (hours)': '1.0', 'Average resolution (hours)': '3.0' });
+    });
+
+    it('RPT-10: Excel and CSV hold the rows and totals of the screen; PDF is a PDF; each export is audited', async () => {
+      const screen = await report('sales-by-airline');
+      const before = await prisma.auditLog.count({ where: { action: 'REPORT_EXPORTED', userId: ids.manager } });
+      const file = async (format: string) => {
+        const res = await raw('GET', `/reports/sales-by-airline?${q}&format=${format}`, 'manager');
+        expect([format, res.status]).toEqual([format, 200]);
+        return Buffer.from(await res.arrayBuffer());
+      };
+      const book = new ExcelJS.Workbook();
+      await book.xlsx.load((await file('xlsx')) as any);
+      const cells: string[][] = [];
+      book.worksheets[0].eachRow((row) => {
+        const line: string[] = [];
+        row.eachCell((c) => line.push(String(c.value)));
+        cells.push(line);
+      });
+      const same = (cell: string, want: unknown) => cell === String(want) || (cell !== '' && Number(cell.replace(/,/g, '')) === Number(want));
+      for (const r of screen.rows) {
+        const want = screen.columns.map((c: any) => r[c.key]);
+        expect(cells.some((line) => line.length >= want.length && want.every((w: unknown, i: number) => same(line[i], w)))).toBe(true);
+      }
+      const csv = (await file('csv')).toString('utf8');
+      const agency = (await call('GET', '/settings', 'admin')).body.agencyName as string;
+      expect(agency).toBeTruthy();
+      // Addis Ababa is UTC+3 all year; the minute may turn while the files are made.
+      const hours = [0, 60_000].map((ms) => new Date(Date.now() - ms + 3 * 3_600_000).toISOString().slice(11, 13));
+      expect(hours).toContain(/Generated At:.*?(\d\d):\d\d/.exec(csv)?.[1]);
+      for (const text of [agency, ...screen.filters, ...Object.keys(screen.totals)]) {
+        expect(csv).toContain(text);
+        expect(cells.flat().join('\n')).toContain(text);
+      }
+      for (const r of screen.rows) expect(csv).toContain(String(r.amount));
+      expect((await file('pdf')).subarray(0, 5).toString()).toBe('%PDF-');
+      expect(await prisma.auditLog.count({ where: { action: 'REPORT_EXPORTED', userId: ids.manager } })).toBe(before + 3);
+    });
+
+    it('refuses a period that ends before it starts, and unknown reports', async () => {
+      const r = await call('GET', '/reports/sales-by-airline?from=2026-02-01&to=2026-01-01', 'manager');
+      expect([r.status, r.body.error.code]).toEqual([400, 'INVALID_DATE_RANGE']);
+      expect((await call('GET', '/reports/nothing-here', 'manager')).status).toBe(404);
+    });
+
+    it('RPT-01: each dashboard card shows the total of the list it opens', async () => {
+      for (const who of ['manager', 'agent'] as const) {
+        const r = await call('GET', '/dashboard', who);
+        expect(r.status).toBe(200);
+        const { cards, period } = r.body;
+        const total = async (path: string) => (await call('GET', path, who)).body.total;
+        expect(cards.customers).toBe(await total('/customers?pageSize=1'));
+        expect(cards.inquiries).toBe(await total(`/inquiries?pageSize=1&createdFrom=${period.from}&createdTo=${period.to}`));
+        expect(cards.pendingInquiries).toBe(await total('/inquiries?pageSize=1&awaiting=true'));
+        expect(cards.confirmedSales).toBe(await total(`/sales?pageSize=1&confirmed=true&saleDateFrom=${period.from}&saleDateTo=${period.to}`));
+        expect(cards.ticketsIssued).toBe(await total(`/sales?pageSize=1&issuedFrom=${period.from}&issuedTo=${period.to}`));
+        expect(cards.openCases).toBe(await total('/support-cases?pageSize=1&open=true'));
+        expect(cards.pendingPayments).toBe((await call('GET', '/reports/pending-payments', who)).body.rows.length);
+      }
+      const support = (await call('GET', '/dashboard', 'support')).body;
+      expect(support.cards.pendingPayments).toBeNull();
+      expect(support.salesTotals).toEqual([]);
+      expect(support.recentSales.every((s: any) => s.amountDue === null)).toBe(true);
+    });
+  });
+
+  // ───────────── SAL-08, TG-05 ─────────────
+
+  it('SAL-08 / TG-05: changing the flights moves the reminders; the price stays; history keeps the reason', async () => {
+    const c = await newCustomer('Moved');
+    await link(c.id);
+    const s = await newSale(c.id, { ticketStatus: 'TICKET_ISSUED', issuedAt: new Date() });
+    const flight = (days: number) => ({ airline: 'Ethiopian Airlines', flightNo: 'ET 602', origin: 'ADD', destination: 'DXB', departAt: `${plus(days)}T08:00:00.000Z`, arriveAt: `${plus(days)}T12:00:00.000Z`, travelClass: 'Economy' });
+    const move = (version: number, days: number, who: Who = 'agent') => call('POST', `/sales/${s.id}/reschedule`, who, { version, reason: 'Airline changed the time', segments: [flight(days)] });
+    expect((await move(s.version, 12, 'agent2')).status).toBe(404);
+    const first = await move(s.version, 12);
+    expect([200, 201]).toContain(first.status);
+    expect(Number(first.body.amountDue)).toBe(1000);
+    expect((await move(s.version, 13)).status).toBe(409); // based on an old version
+    const second = await move(first.body.version, 15);
+    expect([200, 201]).toContain(second.status);
+    const rows = (await call('GET', `/sales/${s.id}/reminders`, 'agent')).body.data as any[];
+    const waiting = rows.filter((r) => r.status === 'QUEUED');
+    expect(waiting.length).toBeGreaterThan(0);
+    for (const r of waiting) expect(new Date(r.scheduledFor).getTime()).toBeGreaterThan(Date.parse(`${plus(12)}T08:00:00Z`) - 1); // not the times of the old departure
+    expect(rows.some((r) => r.status === 'CANCELLED')).toBe(true);
+    const log = await prisma.auditLog.findFirstOrThrow({ where: { entityId: s.id, action: 'RESCHEDULE' } });
+    expect(log.after).toContain('Airline changed the time');
+  });
+
+  // ───────────── INQ-04, INQ-05 ─────────────
+
+  it('INQ-04 / INQ-05: options are corrected, removed and sent one by one', async () => {
+    const c = await newCustomer('Options');
+    await link(c.id);
+    const inq = (await call('POST', '/inquiries', 'agent', { customerId: c.id, assignedTo: ids.agent, tripType: 'ONE_WAY', origin: 'ADD', destination: 'DXB', travelDate: plus(30), adults: 2, channel: 'phone' })).body;
+    const option = (airline: string, fareAdult: number) => ({ airline, flightNumbers: 'ET 600', departAt: `${plus(30)}T08:00:00.000Z`, arriveAt: `${plus(30)}T12:00:00.000Z`, stops: 0, travelClass: 'Economy', fareAdult, currency: 'ETB' });
+    await call('PATCH', `/inquiries/${inq.id}/status`, 'agent', { status: 'IN_PROGRESS' });
+    const a = (await call('POST', `/inquiries/${inq.id}/options`, 'agent', option('Ethiopian Airlines', 100))).body;
+    const b = (await call('POST', `/inquiries/${inq.id}/options`, 'agent', option('Emirates', 300))).body;
+    const x = (await call('POST', `/inquiries/${inq.id}/options`, 'agent', option('Flydubai', 400))).body;
+    const fixed = await call('PATCH', `/inquiries/${inq.id}/options/${a.id}`, 'agent', option('Ethiopian Airlines', 150));
+    expect([fixed.status, Number(fixed.body.totalPrice)]).toEqual([200, 300]); // 2 adults, calculated by the server
+    expect((await call('PATCH', `/inquiries/${inq.id}/options/${a.id}`, 'agent2', option('X', 1))).status).toBe(404);
+    expect((await call('DELETE', `/inquiries/${inq.id}/options/${x.id}`, 'agent')).status).toBe(200);
+    const sent = await call('POST', `/inquiries/${inq.id}/send-options`, 'agent', { optionIds: [b.id] });
+    expect(sent.status).toBe(200);
+    const [row] = await prisma.notification.findMany({ where: { relatedId: inq.id, type: 'PRICE_RESPONSE' } });
+    expect(row.body).toContain('Emirates');
+    expect(row.body).not.toContain('Ethiopian Airlines');
+  });
+
+  // ───────────── SUP-02, SUP-05 ─────────────
+
+  it('SUP-05: escalation needs a manager and a reason, notifies them and filters the list', async () => {
+    const c = await newCustomer('Escalate');
+    const made = await call('POST', '/support-cases', 'manager', { customerId: c.id, subject: `${TAG} escalation`, description: 'x', assignedTo: ids.support });
+    const go = (escalatedTo: string, reason = 'Customer is at the airport') => call('POST', `/support-cases/${made.body.id}/escalate`, 'support', { escalatedTo, reason });
+    expect((await go(ids.finance)).status).toBe(400);
+    expect((await go(ids.manager, '')).status).toBe(400);
+    const ok = await go(ids.manager);
+    expect([200, 201]).toContain(ok.status);
+    expect(ok.body).toMatchObject({ escalatedTo: ids.manager, escalationReason: 'Customer is at the airport', escalatee: { id: ids.manager } });
+    expect((await call('GET', `/support-cases?escalated=true&q=${TAG}%20escalation`, 'manager')).body.data.map((x: any) => x.id)).toEqual([made.body.id]);
+    const { DomainEventsDispatcher } = await import('./modules/events/domain-events.dispatcher');
+    await app.get(DomainEventsDispatcher).processDue(1000, new Date(Date.now() + 1000));
+    expect(await prisma.userNotification.count({ where: { userId: ids.manager, relatedId: made.body.id } })).toBeGreaterThan(0);
+  });
+
+  it('SUP-02: the administrator adds, renames and switches off a category; others may not', async () => {
+    const name = `Cat ${TAG}`;
+    expect((await call('POST', '/support-cases/categories', 'support', { name })).status).toBe(403);
+    const made = await call('POST', '/support-cases/categories', 'admin', { name });
+    expect(made.status).toBe(201);
+    expect((await call('POST', '/support-cases/categories', 'admin', { name: name.toUpperCase() })).status).toBe(409);
+    expect((await call('PATCH', `/support-cases/categories/${made.body.id}`, 'admin', { name: `${name} 2`, isActive: false })).status).toBe(200);
+    const offered = (await call('GET', '/support-cases/categories', 'support')).body.data.map((x: any) => x.id);
+    expect(offered).not.toContain(made.body.id);
+  });
+
+  // ───────────── CUS-07 ─────────────
+
+  it('CUS-07: a merge moves every record, keeps one Telegram link, and only managers may do it', async () => {
+    const keep = await newCustomer('Keep');
+    const dup = await newCustomer('Duplicate');
+    const chat = await link(dup.id);
+    const sale = await newSale(dup.id);
+    const cs = await call('POST', '/support-cases', 'manager', { customerId: dup.id, subject: 'x case', description: 'x' });
+    const body = { targetId: keep.id, sourceId: dup.id };
+    expect((await call('POST', '/customers/merge', 'agent', body)).status).toBe(403);
+    expect((await call('POST', '/customers/merge', 'manager', { targetId: keep.id, sourceId: keep.id })).status).toBe(400);
+    expect([200, 201]).toContain((await call('POST', '/customers/merge', 'manager', body)).status);
+    expect((await prisma.sale.findUniqueOrThrow({ where: { id: sale.id } })).customerId).toBe(keep.id);
+    expect((await prisma.supportCase.findUniqueOrThrow({ where: { id: cs.body.id } })).customerId).toBe(keep.id);
+    expect((await prisma.telegramChat.findUniqueOrThrow({ where: { id: chat.id } })).customerId).toBe(keep.id);
+    expect((await prisma.customer.findUnique({ where: { id: dup.id } }))?.isActive ?? false).toBe(false);
+    expect(await prisma.auditLog.count({ where: { action: 'CUSTOMER_MERGED', userId: ids.manager, entityId: { in: [keep.id, dup.id] } } })).toBeGreaterThan(0);
+  });
+
+  // ───────────── SEC-05 ─────────────
+
+  it('TPL-01 / TPL-02 / TPL-03: one template per type stays active; unknown placeholders are refused; the preview is the sent text', async () => {
+    const others = (await prisma.messageTemplate.findMany({ where: { type: 'SUPPORT_RESPONSE', isActive: true }, select: { id: true } })).map((t) => t.id);
+    await prisma.messageTemplate.updateMany({ where: { id: { in: others } }, data: { isActive: false } });
+    const own: string[] = [];
+    try {
+      const add = (body: string) => call('POST', '/templates', 'admin', { type: 'SUPPORT_RESPONSE', name: `${TAG} template`, body });
+      expect((await add('Hello {no_such_field}')).status).toBe(400);
+      const first = await add('<b>Hello</b> {customer_name}');
+      expect(first.status).toBe(201);
+      own.push(first.body.id);
+      expect((await call('PATCH', `/templates/${own[0]}`, 'admin', { isActive: false })).status).toBe(400);
+      expect((await call('DELETE', `/templates/${own[0]}`, 'admin')).status).toBe(400);
+      const preview = await call('POST', `/templates/${own[0]}/preview`, 'admin', { sampleData: { customer_name: 'Abebe & Co' } });
+      expect(preview.body.rendered).toBe('<b>Hello</b> Abebe &amp; Co');
+      own.push((await add('Second {customer_name}')).body.id);
+      expect((await call('PATCH', `/templates/${own[0]}`, 'admin', { isActive: false })).status).toBe(200);
+    } finally {
+      await prisma.messageTemplate.deleteMany({ where: { id: { in: own } } });
+      await prisma.messageTemplate.updateMany({ where: { id: { in: others } }, data: { isActive: true } });
+    }
+  });
+
+  it('USR-05: only the administrator opens the settings; a change is audited with both values', async () => {
+    for (const who of ['manager', 'agent', 'support', 'finance'] as Who[]) expect([who, (await call('GET', '/settings', who)).status]).toEqual([who, 403]);
+    const before = (await call('GET', '/settings', 'admin')).body;
+    expect((await call('PATCH', '/settings', 'admin', { inquiryOverdueHours: before.inquiryOverdueHours + 1 })).status).toBe(200);
+    expect((await call('GET', '/settings', 'admin')).body.inquiryOverdueHours).toBe(before.inquiryOverdueHours + 1);
+    const entry = await prisma.auditLog.findFirstOrThrow({ where: { userId: ids.admin, action: 'SETTINGS_UPDATED' }, orderBy: { createdAt: 'desc' } });
+    expect(entry.before).not.toBeNull();
+    expect(entry.after).not.toBeNull();
+    expect((await call('PATCH', '/settings', 'admin', { inquiryOverdueHours: before.inquiryOverdueHours })).status).toBe(200);
+  });
+
+  it('TG-08 / TG-09: the message history filters by customer, status, type and day; a failed message goes back to the queue', async () => {
+    const c = await newCustomer('History');
+    const chat = await link(c.id);
+    const row = (over: Record<string, unknown>) =>
+      prisma.notification.create({ data: { type: 'THANK_YOU', customerId: c.id, chatId: chat.chatId, body: 'x', status: 'SENT', ...over } as any });
+    const sent = await row({});
+    const failed = await row({ type: 'PRE_DEPARTURE_REMINDER', status: 'FAILED', attempts: 3, error: 'timeout' });
+    const old = await row({ createdAt: new Date('2001-02-03T09:00:00Z') });
+    const list = async (q: string) => (await call('GET', `/messages?customerId=${c.id}&${q}`, 'manager')).body.data.map((m: any) => m.id).sort();
+    expect(await list('')).toEqual([sent.id, failed.id, old.id].sort());
+    expect(await list('status=FAILED')).toEqual([failed.id]);
+    expect(await list('type=PRE_DEPARTURE_REMINDER')).toEqual([failed.id]);
+    expect(await list('from=2001-02-03&to=2001-02-03')).toEqual([old.id]);
+    expect((await call('POST', `/integrations/deliveries/customer/${failed.id}/retry`, 'agent')).status).toBe(403);
+    expect((await call('POST', `/integrations/deliveries/customer/${failed.id}/retry`, 'manager')).status).toBeLessThan(300);
+    expect((await prisma.notification.findUniqueOrThrow({ where: { id: failed.id } })).status).toBe('QUEUED');
+  });
+
+  it('SAL-09 / SUP-03 / SUP-05: the jobs complete travel, close resolved cases and escalate overdue ones, and leave the rest alone', async () => {
+    const { LifecycleService } = await import('./modules/scheduler/lifecycle.service');
+    const { SupportSlaService } = await import('./modules/scheduler/support-sla.service');
+    const c = await newCustomer('Jobs');
+    const daysAgo = (n: number) => new Date(Date.now() - n * 864e5);
+    const issued = { ticketStatus: 'TICKET_ISSUED', issuedAt: daysAgo(20), pnr: 'ABC123' };
+    const landed = await newSale(c.id, issued, daysAgo(3));
+    const future = await newSale(c.id, issued);
+    const newCase = async (createdAt: Date, resolvedAt?: Date) => {
+      const made = await call('POST', '/support-cases', 'manager', { customerId: c.id, subject: `${TAG} job`, description: 'x' });
+      expect(made.status).toBe(201);
+      const status = resolvedAt ? 'RESOLVED' : 'OPEN';
+      await prisma.$executeRaw`UPDATE support_cases SET created_at = ${createdAt}, resolved_at = ${resolvedAt ?? null}, updated_at = ${resolvedAt ?? createdAt}, status = ${status}::"CaseStatus" WHERE id = ${made.body.id}::uuid`;
+      return made.body.id as string;
+    };
+    const resolvedLongAgo = await newCase(daysAgo(30), daysAgo(8));
+    const resolvedNow = await newCase(daysAgo(30), daysAgo(1));
+    const overdue = await newCase(new Date('2001-01-01T00:00:00Z'));
+    const fresh = await newCase(new Date());
+    await app.get(LifecycleService, { strict: false }).run();
+    await app.get(SupportSlaService, { strict: false }).autoEscalate();
+    const sale = async (id: string) => (await prisma.sale.findUniqueOrThrow({ where: { id } })).ticketStatus;
+    expect([await sale(landed.id), await sale(future.id)]).toEqual(['TRAVEL_COMPLETED', 'TICKET_ISSUED']);
+    expect(await prisma.auditLog.count({ where: { entityId: landed.id, action: 'STATUS_CHANGE' } })).toBe(1);
+    const cs = (id: string) => prisma.supportCase.findUniqueOrThrow({ where: { id } });
+    expect([(await cs(resolvedLongAgo)).status, (await cs(resolvedNow)).status]).toEqual(['CLOSED', 'RESOLVED']);
+    expect((await cs(overdue)).escalatedTo).not.toBeNull();
+    expect((await cs(fresh)).escalatedTo).toBeNull();
+  });
+
+  it('SEC-05: editing a user and unlinking Telegram leave one entry each, with before and after', async () => {
+    const entries = (entityId: string, actions: string[]) => prisma.auditLog.findMany({ where: { entityId, action: { in: actions } } });
+    expect((await call('PATCH', `/users/${ids.agent2}`, 'admin', { name: `${TAG} renamed` })).status).toBe(200);
+    const c = await newCustomer('Unlink');
+    await link(c.id);
+    expect((await call('DELETE', `/customers/${c.id}/telegram-link`, 'manager')).status).toBe(200);
+    for (const found of [await entries(ids.agent2, ['UPDATE', 'USER_UPDATED']), await entries(c.id, ['DELETE', 'TELEGRAM_UNLINKED'])]) {
+      expect(found).toHaveLength(1);
+      expect(found[0].before).toBeTruthy();
+      expect(found[0].after).toBeTruthy();
+    }
+  });
+
+  it('SEC-05: the database refuses to change or delete audit entries', async () => {
+    const entry = await prisma.auditLog.findFirstOrThrow({ where: { userId: ids.manager } });
+    await expect(
+      prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT set_config('app.allow_audit_maintenance', 'off', true)`;
+        await tx.auditLog.update({ where: { id: entry.id }, data: { action: 'FORGED' } });
+      }),
+    ).rejects.toThrow();
+    await expect(
+      prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT set_config('app.allow_audit_maintenance', 'off', true)`;
+        await tx.auditLog.delete({ where: { id: entry.id } });
+      }),
+    ).rejects.toThrow();
+    expect((await prisma.auditLog.findUniqueOrThrow({ where: { id: entry.id } })).action).toBe(entry.action);
+  });
+});

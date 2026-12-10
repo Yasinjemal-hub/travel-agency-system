@@ -1,53 +1,60 @@
-import { Button, Skeleton, Tag, Timeline, Typography } from 'antd';
-import { formatDateTime } from '../../../lib/format';
+import { Loader2, Lock } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+import { formatDateTime } from '@/lib/format';
+import { cn } from '@/lib/utils';
 import { useTimeline } from '../api';
-import { describeTimelineItem } from '../timeline';
+import { describeTimelineItem, type TimelineView } from '../timeline';
 import ModuleEmpty, { QueryError } from './ModuleEmpty';
 
-/** Chronological activity feed, newest first. Internal change history is only present for roles the API allows. */
+const DOT: Record<TimelineView['color'], string> = {
+  blue: 'bg-primary',
+  green: 'bg-success',
+  red: 'bg-destructive',
+  gray: 'bg-slate-400',
+  orange: 'bg-warning',
+};
+
 export default function TimelineTab({ customerId }: { customerId: string }) {
   const q = useTimeline(customerId);
-  if (q.isPending) return <Skeleton active paragraph={{ rows: 6 }} />;
+  const items = q.data?.pages.flatMap((p) => p.items) ?? [];
+  if (q.isPending)
+    return (
+      <div aria-busy className="space-y-3">
+        {[0, 1, 2].map((i) => (
+          <Skeleton key={i} className="h-10 w-full" />
+        ))}
+      </div>
+    );
   if (q.isError) return <QueryError message={(q.error as Error).message} onRetry={() => q.refetch()} />;
-
-  const items = q.data.pages.flatMap((p) => p.items);
-  if (!items.length) return <ModuleEmpty title="No activity yet" description="Activity for this customer will appear here." />;
-
+  if (!items.length) return <ModuleEmpty title="No activity yet" description="Everything that happens with this customer is listed here, newest first." />;
   return (
-    <>
-      <Timeline
-        style={{ marginTop: 8 }}
-        items={items.map((item, i) => {
+    <div className="space-y-4">
+      <ol className="relative ml-1.5 border-l pl-6">
+        {items.map((item, i) => {
           const v = describeTimelineItem(item);
-          return {
-            key: `${item.type}-${item.data.id ?? i}`,
-            color: v.color,
-            children: (
-              <div>
-                <Typography.Text strong>{v.title}</Typography.Text>
+          return (
+            <li key={`${item.timestamp}-${i}`} className="relative pb-5 last:pb-0">
+              <span className={cn('absolute top-1.5 -left-[31px] size-2.5 rounded-full ring-4 ring-card', DOT[v.color])} aria-hidden />
+              <p className="flex items-center gap-1.5 font-medium">
+                {v.title}
                 {v.internal && (
-                  <Tag style={{ marginLeft: 8 }} bordered={false}>
-                    internal
-                  </Tag>
+                  <span className="inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-[11px] text-amber-800">
+                    <Lock className="size-3" aria-hidden /> Internal
+                  </span>
                 )}
-                {v.detail && (
-                  <div>
-                    <Typography.Text type="secondary">{v.detail}</Typography.Text>
-                  </div>
-                )}
-                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  {formatDateTime(item.timestamp)}
-                </Typography.Text>
-              </div>
-            ),
-          };
+              </p>
+              {v.detail && <p className="text-sm text-muted-foreground">{v.detail}</p>}
+              <p className="text-xs text-muted-foreground">{formatDateTime(item.timestamp)}</p>
+            </li>
+          );
         })}
-      />
+      </ol>
       {q.hasNextPage && (
-        <Button onClick={() => q.fetchNextPage()} loading={q.isFetchingNextPage}>
-          Load older activity
+        <Button variant="outline" onClick={() => q.fetchNextPage()} disabled={q.isFetchingNextPage}>
+          {q.isFetchingNextPage && <Loader2 className="size-4 animate-spin" />} Load older activity
         </Button>
       )}
-    </>
+    </div>
   );
 }

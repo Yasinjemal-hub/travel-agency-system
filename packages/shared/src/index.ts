@@ -58,6 +58,7 @@ export enum NotificationType {
   PRE_DEPARTURE_REMINDER = 'PRE_DEPARTURE_REMINDER',
   SUPPORT_RESPONSE = 'SUPPORT_RESPONSE',
   BROADCAST = 'BROADCAST',
+  PAYMENT_RECEIPT = 'PAYMENT_RECEIPT',
 }
 
 export enum NotificationStatus {

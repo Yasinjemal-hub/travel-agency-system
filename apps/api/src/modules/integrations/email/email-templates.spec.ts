@@ -1,3 +1,4 @@
+import { AGENCY_NAME } from '../telegram/telegram-templates';
 import { EMAIL_TEMPLATE_KEYS, EmailTemplateKey, renderEmail, renderStoredEmail } from './email-templates';
 
 const SAMPLES: { [K in EmailTemplateKey]: Record<string, unknown> } = {
@@ -26,7 +27,7 @@ describe('e-mail templates', () => {
       expect(out.html).toContain('name="viewport"');
       expect(out.html).toContain('@media (max-width:620px)'); // fluid on phones
       expect(out.html).toContain('max-width:100%');
-      expect(out.html).toContain('Sky Link Travel Agency');
+      expect(out.html).toContain(AGENCY_NAME);
       expect(out.html).not.toMatch(/undefined|\[object Object\]|NaN/);
       expect(out.text.length).toBeGreaterThan(40);
       expect(out.text).not.toMatch(/<[a-z][^>]*>|undefined|\[object Object\]/i); // no markup leaks into the text part
@@ -38,7 +39,7 @@ describe('e-mail templates', () => {
     it('is consistent: same brand header and automated-message footer in every template', () => {
       expect(out.html).toContain('background:#0b1f3a');
       expect(out.html).toContain('This is an automated message');
-      expect(out.text).toContain('Sky Link Travel Agency');
+      expect(out.text).toContain(AGENCY_NAME);
     });
   });
 
@@ -113,7 +114,7 @@ describe('e-mail templates', () => {
 
   describe('renderStoredEmail (used by the delivery worker)', () => {
     it('renders the stored template with its data', () => {
-      expect(renderStoredEmail('welcome', SAMPLES.welcome, { body: 'x' }).subject).toBe('Welcome to Sky Link Travel Agency');
+      expect(renderStoredEmail('welcome', SAMPLES.welcome, { body: 'x' }).subject).toBe(`Welcome to ${AGENCY_NAME}`);
     });
     it('falls back to a generic notice built from the stored text when the template is unknown or missing', () => {
       for (const tpl of [null, undefined, 'does_not_exist']) {

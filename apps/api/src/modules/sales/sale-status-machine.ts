@@ -89,6 +89,9 @@ export const ALLOWED_TICKET_TRANSITIONS: Record<TicketStatus, TicketStatus[]> = 
 export const EDITABLE_SALE_STATUSES: readonly TicketStatus[] = [TicketStatus.RESERVED, TicketStatus.PAYMENT_PENDING];
 
 /** No further changes except notes. */
+/** Paid for and not cancelled: the dashboard's "confirmed sales". */
+export const CONFIRMED_SALE_STATUSES: readonly TicketStatus[] = [TicketStatus.PAID, TicketStatus.TICKET_ISSUED, TicketStatus.TRAVEL_COMPLETED];
+
 export const CLOSED_SALE_STATUSES: readonly TicketStatus[] = [TicketStatus.CANCELLED, TicketStatus.REFUNDED];
 
 /**

@@ -42,7 +42,7 @@ services:
     container_name: travel_agency_api
     restart: unless-stopped
     ports:
-      - '3000:3000'
+      - '127.0.0.1:3000:3000' # SEC-04: only the reverse proxy (web) reaches the API from outside
     environment:
       NODE_ENV: production
       PORT: 3000
@@ -82,8 +82,34 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      UPLOAD_DIR: /app/uploads
     volumes:
       - file_uploads:/app/uploads
+
+  # BAK-01: daily pg_dump + attachment archive, kept 30 days (deploy/backup/backup.sh). Copy /backups off the server
+  # with BACKUP_REMOTE_CMD (e.g. rclone) or a host-level job.
+  backup:
+    image: postgres:16-alpine
+    container_name: travel_agency_backup
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:-}
+      PGDATABASE: travel_agency_cms
+      TZ: Africa/Addis_Ababa
+      BACKUP_AT: ${BACKUP_AT:-01:30}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-30}
+      BACKUP_REMOTE_CMD: ${BACKUP_REMOTE_CMD:-}
+      UPLOAD_DIR: /uploads
+    volumes:
+      - ./deploy/backup:/scripts:ro
+      - backups:/backups
+      - file_uploads:/uploads:ro
+    entrypoint: ['/bin/sh', '/scripts/backup.sh']
 
   web:
     build:
@@ -100,4 +126,4 @@ volumes:
   redis_data:
   postgres_data:
   file_uploads:
-
+  backups:

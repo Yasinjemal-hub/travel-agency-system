@@ -35,11 +35,11 @@ describe('decideRetry: one place decides what a failure means', () => {
 
   it('gives up after the maximum attempts: staff 5, customers 8 (a receipt is worth more retries)', () => {
     expect(MAX_ATTEMPTS_STAFF).toBe(5);
-    expect(MAX_ATTEMPTS_CUSTOMER).toBe(8);
+    expect(MAX_ATTEMPTS_CUSTOMER).toBe(3); // TG-09: 3 attempts with backoff
     expect(decideRetry(transient(), 4, MAX_ATTEMPTS_STAFF, NOW).action).toBe('retry');
     expect(decideRetry(transient(), 5, MAX_ATTEMPTS_STAFF, NOW)).toEqual({ action: 'fail', reason: 'MAX_ATTEMPTS' });
-    expect(decideRetry(transient(), 7, MAX_ATTEMPTS_CUSTOMER, NOW).action).toBe('retry');
-    expect(decideRetry(transient(), 8, MAX_ATTEMPTS_CUSTOMER, NOW)).toEqual({ action: 'fail', reason: 'MAX_ATTEMPTS' });
+    expect(decideRetry(transient(), 2, MAX_ATTEMPTS_CUSTOMER, NOW).action).toBe('retry');
+    expect(decideRetry(transient(), 3, MAX_ATTEMPTS_CUSTOMER, NOW)).toEqual({ action: 'fail', reason: 'MAX_ATTEMPTS' });
   });
 });
 

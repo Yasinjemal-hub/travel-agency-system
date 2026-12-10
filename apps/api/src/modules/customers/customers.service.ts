@@ -19,16 +19,25 @@ import {
   CUSTOMER_SORT_PATTERN,
   CustomerSortField,
   HistoryQueryDto,
+  AssignCustomerAgentDto,
+  CUSTOMER_AGENT_ROLES,
 } from './dto/customer.dto';
 import { hasPermission } from '../../common/constants/permissions.matrix';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 import { Prisma, UserRole } from '@prisma/client';
 import { randomBytes, randomUUID } from 'crypto';
+import { hashToken } from '../telegram-chats/telegram-chat-rules';
 import { PassportCryptoService, maskPassport } from '../../common/crypto/passport-crypto.service';
 
 const TELEGRAM_SUMMARY = {
   select: { chatId: true, username: true, status: true, linkedAt: true },
 } as const;
+
+/** The account agent as the API returns it. */
+const AGENT_SUMMARY = { select: { id: true, name: true, email: true, role: true } } as const;
+
+/** Admins and managers assign anyone; agents only claim / release themselves. */
+const isManagerialRole = (role: UserRole) => role === UserRole.ADMIN || role === UserRole.MANAGER;
 
 /** Deep OFFSET pagination gets slow and can overflow int4; cap it. */
 const MAX_OFFSET = 1_000_000;
@@ -275,7 +284,7 @@ export class CustomersService {
    * GIN indexes are used; an OR with a relation subquery would force a seq scan.
    * Rows are then hydrated through Prisma in id order.
    */
-  async findAll(query: PaginationQueryDto & CustomerFilterDto) {
+  async findAll(query: PaginationQueryDto & CustomerFilterDto, actor?: { id: string }) {
     const {
       page = 1,
       pageSize = 25,
@@ -288,6 +297,7 @@ export class CustomersService {
       customerType,
       createdFrom,
       createdTo,
+      assignedAgentId,
     } = query;
     const skip = (page - 1) * pageSize;
     if (skip > MAX_OFFSET) {
@@ -349,6 +359,10 @@ export class CustomersService {
       conds.push(customerType === 'VIP' ? vip : Prisma.sql`NOT ${vip}`);
     }
 
+    if (assignedAgentId === 'unassigned') conds.push(Prisma.sql`c.assigned_agent_id IS NULL`);
+    else if (assignedAgentId === 'me') conds.push(actor ? Prisma.sql`c.assigned_agent_id = ${actor.id}::uuid` : Prisma.sql`FALSE`);
+    else if (assignedAgentId) conds.push(Prisma.sql`c.assigned_agent_id = ${assignedAgentId}::uuid`);
+
     if (from) conds.push(Prisma.sql`c.created_at >= ${from}`);
     if (to) conds.push(toExclusive ? Prisma.sql`c.created_at < ${to}` : Prisma.sql`c.created_at <= ${to}`);
 
@@ -370,6 +384,7 @@ export class CustomersService {
           where: { id: { in: ids } },
           include: {
             telegramChats: TELEGRAM_SUMMARY,
+            assignedAgent: AGENT_SUMMARY,
             _count: { select: { inquiries: true, sales: true, supportCases: true } },
           },
         })
@@ -428,6 +443,7 @@ export class CustomersService {
           take: 10,
           orderBy: { createdAt: 'desc' },
         },
+        assignedAgent: AGENT_SUMMARY,
       },
     });
 
@@ -452,6 +468,74 @@ export class CustomersService {
       notifications: customer.notifications.map(serializeNotification),
       telegramStatus,
     };
+  }
+
+  /**
+   * Assigns, reassigns or releases the customer's account agent.
+   *  - ADMIN / MANAGER: any active sales agent, support agent or manager, or null to unassign.
+   *  - SALES_AGENT / SUPPORT_AGENT: claim an UNASSIGNED customer for themselves (assignedAgentId omitted or their own id),
+   *    or release a customer assigned to them (null). They can never take another agent's customer.
+   *  - Anyone else: refused (FINANCE_OFFICER cannot even reach this: CUSTOMERS:UPDATE).
+   * The claim is a conditional update, so two agents claiming at once cannot both win.
+   */
+  async assignAgent(id: string, dto: AssignCustomerAgentDto, actor: { id: string; role: UserRole }, audit?: AuditContext) {
+    const managerial = isManagerialRole(actor.role);
+    const isAgent = actor.role === UserRole.SALES_AGENT || actor.role === UserRole.SUPPORT_AGENT;
+    if (!managerial && !isAgent) {
+      throw new ForbiddenException({ code: 'ASSIGN_FORBIDDEN', message: 'Your role cannot assign customer agents' });
+    }
+    // undefined = "assign me"; null = unassign
+    const target = dto.assignedAgentId === undefined ? actor.id : dto.assignedAgentId;
+
+    return this.prisma.$transaction(async (tx) => {
+      const before = await tx.customer.findUnique({ where: { id }, select: { id: true, assignedAgentId: true } });
+      if (!before) throw new NotFoundException(`Customer with ID ${id} not found`);
+
+      if (!managerial) {
+        if (target !== null && target !== actor.id) {
+          throw new ForbiddenException({ code: 'ASSIGN_FORBIDDEN', message: 'Agents can only assign customers to themselves; ask a manager to assign someone else' });
+        }
+        if (target === actor.id && before.assignedAgentId && before.assignedAgentId !== actor.id) {
+          throw new ForbiddenException({ code: 'ALREADY_ASSIGNED', message: 'This customer already has an account agent; ask a manager to reassign' });
+        }
+        if (target === null && before.assignedAgentId !== actor.id) {
+          throw new ForbiddenException({ code: 'ASSIGN_FORBIDDEN', message: 'You can only release customers assigned to you' });
+        }
+      }
+
+      if (target) {
+        const agent = await tx.user.findUnique({ where: { id: target }, select: { isActive: true, role: true } });
+        if (!agent || !agent.isActive || !(CUSTOMER_AGENT_ROLES as readonly string[]).includes(agent.role)) {
+          throw new BadRequestException({ code: 'INVALID_AGENT', message: 'The account agent must be an active sales agent, support agent or manager' });
+        }
+      }
+
+      if (before.assignedAgentId === target) {
+        return tx.customer.findUnique({ where: { id }, select: { id: true, assignedAgent: AGENT_SUMMARY } });
+      }
+
+      // Agents: only while the row still holds what we checked (no lost race with another claim).
+      const { count } = await tx.customer.updateMany({
+        where: managerial ? { id } : { id, assignedAgentId: before.assignedAgentId },
+        data: { assignedAgentId: target },
+      });
+      if (count === 0) {
+        throw new ConflictException({ code: 'ALREADY_ASSIGNED', message: "Someone else changed this customer's agent just now; reload and try again" });
+      }
+
+      await tx.auditLog.create({
+        data: {
+          userId: audit?.userId ?? actor.id,
+          action: target === null ? 'UNASSIGN_AGENT' : before.assignedAgentId ? 'REASSIGN_AGENT' : 'ASSIGN_AGENT',
+          entityType: 'customers',
+          entityId: id,
+          before: JSON.stringify({ assignedAgentId: before.assignedAgentId }),
+          after: JSON.stringify({ assignedAgentId: target }),
+          ipAddress: audit?.ipAddress ?? null,
+        },
+      });
+      return tx.customer.findUnique({ where: { id }, select: { id: true, assignedAgent: AGENT_SUMMARY } });
+    });
   }
 
   /**
@@ -581,67 +665,65 @@ export class CustomersService {
   /**
    * CUS-07: Merge two duplicate customer records
    */
-  async merge(dto: MergeCustomersDto) {
+  async merge(dto: MergeCustomersDto, role: UserRole, audit?: AuditContext) {
+    // A merge moves other agents' sales and inquiries, which table 3.8a leaves to managers and administrators.
+    if (role !== UserRole.ADMIN && role !== UserRole.MANAGER) {
+      throw new ForbiddenException({ code: 'MERGE_FORBIDDEN', message: 'Only a manager or administrator can merge customers' });
+    }
     if (dto.targetId === dto.sourceId) {
       throw new BadRequestException('Target and source customers must be different');
     }
 
-    const [target, source] = await Promise.all([
-      this.prisma.customer.findUnique({ where: { id: dto.targetId } }),
-      this.prisma.customer.findUnique({ where: { id: dto.sourceId } }),
-    ]);
+    return this.prisma.$transaction(async (tx) => {
+      // Both rows locked in a fixed order: two opposite merges at once cannot interleave.
+      await tx.$queryRaw`SELECT id FROM customers WHERE id IN (${dto.targetId}::uuid, ${dto.sourceId}::uuid) ORDER BY id FOR UPDATE`;
+      const target = await tx.customer.findUnique({ where: { id: dto.targetId } });
+      const source = await tx.customer.findUnique({ where: { id: dto.sourceId } });
+      if (!target) throw new NotFoundException('Target customer not found');
+      if (!source) throw new NotFoundException('Source customer not found');
+      if (!target.isActive) throw new ConflictException({ code: 'CUSTOMER_INACTIVE', message: 'The customer to keep is deactivated; activate it first' });
 
-    if (!target) throw new NotFoundException('Target customer not found');
-    if (!source) throw new NotFoundException('Source customer not found');
+      const where = { customerId: source.id };
+      const data = { customerId: target.id };
+      const moved = {
+        inquiries: (await tx.inquiry.updateMany({ where, data })).count,
+        sales: (await tx.sale.updateMany({ where, data })).count,
+        supportCases: (await tx.supportCase.updateMany({ where, data })).count,
+        conversations: (await tx.conversation.updateMany({ where, data })).count,
+        incomingMessages: (await tx.incomingMessage.updateMany({ where, data })).count,
+        notifications: (await tx.notification.updateMany({ where, data })).count,
+        passengers: (await tx.passenger.updateMany({ where, data })).count,
+      };
+      await tx.message.updateMany({ where: { senderCustomerId: source.id }, data: { senderCustomerId: target.id } });
+      await tx.userNotification.updateMany({ where, data });
+      await tx.telegramRegistrationToken.updateMany({ where: { consumedByCustomerId: source.id }, data: { consumedByCustomerId: target.id } });
 
-    // Run merge in single transaction
-    await this.prisma.$transaction(async (tx) => {
-      // 1. Move all inquiries to target
-      await tx.inquiry.updateMany({
-        where: { customerId: source.id },
-        data: { customerId: target.id },
-      });
-
-      // 2. Move all sales to target
-      await tx.sale.updateMany({
-        where: { customerId: source.id },
-        data: { customerId: target.id },
-      });
-
-      // 3. Move all support cases to target
-      await tx.supportCase.updateMany({
-        where: { customerId: source.id },
-        data: { customerId: target.id },
-      });
-
-      // 4. Move all notifications to target
-      await tx.notification.updateMany({
-        where: { customerId: source.id },
-        data: { customerId: target.id },
-      });
-
-      // 5. Move telegram chats to target if target has none
-      const targetChats = await tx.telegramChat.count({ where: { customerId: target.id } });
-      if (targetChats === 0) {
-        await tx.telegramChat.updateMany({
-          where: { customerId: source.id },
-          data: { customerId: target.id },
-        });
-      } else {
-        await tx.telegramChat.deleteMany({ where: { customerId: source.id } });
+      // One Telegram account per customer: the kept record's own link wins; unused link codes are dropped.
+      await tx.telegramChat.deleteMany({ where: { ...where, chatId: null } });
+      const targetLinked = await tx.telegramChat.count({ where: { customerId: target.id, chatId: { not: null } } });
+      if (targetLinked) await tx.telegramChat.deleteMany({ where });
+      else {
+        await tx.telegramChat.deleteMany({ where: { customerId: target.id, chatId: null } });
+        await tx.telegramChat.updateMany({ where, data });
       }
 
-      // 6. Deactivate source customer
+      // The duplicate can no longer log in; its portal login moves when the kept record has none.
+      await tx.customerRefreshToken.deleteMany({ where });
+      const note = `[Merged into ${target.fullName} (${target.id}) on ${new Date().toISOString().slice(0, 10)}]`;
       await tx.customer.update({
         where: { id: source.id },
-        data: {
-          isActive: false,
-          notes: `${source.notes || ''}\n[Merged into ${target.id} on ${new Date().toISOString()}]`,
-        },
+        data: { isActive: false, passwordHash: null, emailNormalized: null, notes: source.notes ? `${source.notes}\n${note}` : note },
       });
-    });
+      if (source.passwordHash && !target.passwordHash) {
+        await tx.customer.update({
+          where: { id: target.id },
+          data: { passwordHash: source.passwordHash, emailNormalized: source.emailNormalized, email: target.email ?? source.email, registeredVia: source.registeredVia, registeredAt: source.registeredAt },
+        });
+      }
 
-    return { message: 'Customers successfully merged', targetId: target.id };
+      await this.audit(tx, audit, 'CUSTOMER_MERGED', target.id, { mergedFrom: source.id, fullName: source.fullName, phone: source.phone }, { mergedInto: target.id, moved });
+      return { message: 'Customers successfully merged', targetId: target.id, moved };
+    });
   }
 
   /**
@@ -834,7 +916,7 @@ export class CustomersService {
       await tx.telegramChat.create({
         data: {
           chatId: null, // set when the customer opens the link and presses Start (TG-02)
-          linkCode,
+          linkCode: hashToken(linkCode), // only the hash is stored, like POST /telegram-chats/link
           linkCodeExpiresAt,
           customerId: customer.id,
           status: 'pending',
@@ -860,8 +942,10 @@ export class CustomersService {
   async unlinkTelegram(id: string, audit?: AuditContext) {
     await this.findOne(id);
     const removed = await this.prisma.$transaction(async (tx) => {
+      const chats = await tx.telegramChat.findMany({ where: { customerId: id }, select: { chatId: true, username: true, status: true } });
       const { count } = await tx.telegramChat.deleteMany({ where: { customerId: id } });
-      if (count > 0) await this.audit(tx, audit, 'TELEGRAM_UNLINKED', id, null, null);
+      const before = { telegramChats: chats.map((c) => ({ ...c, chatId: c.chatId?.toString() ?? null })) };
+      if (count > 0) await this.audit(tx, audit, 'TELEGRAM_UNLINKED', id, before, { telegramChats: [] });
       return count;
     });
     return { message: 'Telegram unlinked successfully', removed };

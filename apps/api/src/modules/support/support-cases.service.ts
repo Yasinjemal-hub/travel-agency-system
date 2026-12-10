@@ -12,8 +12,11 @@ import {
   ChangeSupportCaseStatusDto,
   CreateSupportCaseDto,
   CreateSupportCaseNoteDto,
+  CreateSupportCategoryDto,
+  EscalateSupportCaseDto,
   SupportCaseListQueryDto,
   UpdateSupportCaseDto,
+  UpdateSupportCategoryDto,
 } from './dto/support-case.dto';
 import { isClosed, isFinished, minutesBetween, OWNER_REQUIRED_STATUSES, validateCaseTransition } from './support-status-machine';
 
@@ -60,6 +63,7 @@ const LIST_INCLUDE = {
   category: { select: { id: true, name: true } },
   assignee: { select: { id: true, name: true, role: true } },
   sale: { select: { id: true, reference: true } },
+  escalatee: { select: { id: true, name: true, role: true } },
 } satisfies Prisma.SupportCaseInclude;
 
 const SORTABLE: Record<string, string> = {
@@ -70,6 +74,33 @@ const SORTABLE: Record<string, string> = {
   caseNumber: 'reference',
   resolvedAt: 'resolvedAt',
 };
+
+/** Marks the case, writes its history and raises the event; used by people and by the scheduler (by = null). */
+export async function escalateCase(tx: Tx, c: CaseRow, e: { escalatedTo: string; reason: string; by: SupportActor | null }) {
+  const after = await tx.supportCase.update({
+    where: { id: c.id },
+    data: { escalatedTo: e.escalatedTo, escalatedAt: new Date(), escalatedBy: e.by?.id ?? null, escalationReason: e.reason },
+  });
+  await tx.auditLog.create({
+    data: {
+      userId: e.by?.id ?? null,
+      action: 'ESCALATE',
+      entityType: ENTITY,
+      entityId: c.id,
+      before: JSON.stringify({ escalatedTo: c.escalatedTo }),
+      after: JSON.stringify({ escalatedTo: e.escalatedTo, reason: e.reason, automatic: !e.by }),
+      ipAddress: e.by?.ipAddress ?? null,
+      createdAt: auditTime(),
+    },
+  });
+  await recordEvent(tx, {
+    type: EVENT.SUPPORT_CASE_ESCALATED,
+    aggregateType: 'support_cases',
+    aggregateId: c.id,
+    actorId: e.by?.id ?? null,
+    payload: { ...eventPayload(after), escalatedTo: e.escalatedTo, automatic: !e.by },
+  });
+}
 
 @Injectable()
 export class SupportCasesService {
@@ -183,7 +214,7 @@ export class SupportCasesService {
   // ───────────────────────── presentation ─────────────────────────
 
   private present<T extends CaseRow>(row: T) {
-    const { reference, escalatedTo: _escalatedTo, ...rest } = row as T & { escalatedTo?: unknown };
+    const { reference, ...rest } = row;
     return {
       ...rest,
       caseNumber: reference,
@@ -212,6 +243,7 @@ export class SupportCasesService {
     else if (assignedTo === 'unassigned') and.push({ assignedTo: null });
     else if (assignedTo) and.push({ assignedTo });
     if (open === 'true') and.push({ status: { notIn: [CaseStatus.RESOLVED, CaseStatus.CLOSED] } });
+    if (query.escalated === 'true') and.push({ escalatedAt: { not: null } });
     if (open === 'false') and.push({ status: { in: [CaseStatus.RESOLVED, CaseStatus.CLOSED] } });
 
     const q = query.q?.trim();
@@ -313,7 +345,7 @@ export class SupportCasesService {
           subject: dto.subject,
           description: dto.description,
           channel: dto.channel ?? 'other',
-          status: CaseStatus.OPEN,
+          status: dto.assignedTo ? CaseStatus.ASSIGNED : CaseStatus.OPEN,
           assignedTo: dto.assignedTo ?? null,
           createdBy: actor.id,
         },
@@ -379,20 +411,89 @@ export class SupportCasesService {
       await this.assertAssignable(tx, targetId);
       if (before.assignedTo === targetId) return; // already theirs: nothing to log
 
-      const after = await tx.supportCase.update({ where: { id }, data: { assignedTo: targetId } });
+      const after = await tx.supportCase.update({ where: { id }, data: { assignedTo: targetId, ...(before.status === CaseStatus.OPEN ? { status: CaseStatus.ASSIGNED } : {}) } });
       await this.audit(
         tx,
         actor,
         before.assignedTo ? 'REASSIGN' : 'ASSIGN',
         id,
-        { assignedTo: before.assignedTo },
-        { assignedTo: after.assignedTo },
+        { assignedTo: before.assignedTo, ...(after.status !== before.status ? { status: before.status } : {}) },
+        { assignedTo: after.assignedTo, ...(after.status !== before.status ? { status: after.status } : {}) },
       );
       // repeatable (a case can be reassigned many times): every occurrence gets its own key
       await recordEvent(tx, { type: EVENT.SUPPORT_CASE_ASSIGNED, aggregateType: 'support_cases', aggregateId: id, actorId: actor.id, payload: eventPayload(after, before.assignedTo) });
     });
 
     return this.findOne(id, actor);
+  }
+
+  /** SUP-05: hand a case to a manager or administrator; it is flagged and the target is notified in the portal. */
+  async escalate(id: string, dto: EscalateSupportCaseDto, actor: SupportActor) {
+    await this.prisma.$transaction(async (tx) => {
+      const before = await this.lockCase(tx, id);
+      this.assertCanView(before, actor);
+      if (isFinished(before.status)) throw conflict('CASE_FINISHED', 'A resolved or closed case cannot be escalated; reopen it first');
+      const target = await tx.user.findUnique({ where: { id: dto.escalatedTo }, select: { name: true, role: true, isActive: true } });
+      if (!target) throw new NotFoundException('User not found');
+      if (!target.isActive || (target.role !== UserRole.MANAGER && target.role !== UserRole.ADMIN)) {
+        throw bad('ESCALATION_TARGET_INVALID', `${target.name} cannot receive escalations; choose an active manager or administrator`);
+      }
+      await escalateCase(tx, before, { escalatedTo: dto.escalatedTo, reason: dto.reason, by: actor });
+    });
+    return this.findOne(id, actor);
+  }
+
+  /** Who can receive an escalation (staff lists are closed to support agents, so this returns names only). */
+  async escalationTargets() {
+    const data = await this.prisma.user.findMany({
+      where: { isActive: true, role: { in: [UserRole.MANAGER, UserRole.ADMIN] } },
+      orderBy: { name: 'asc' },
+      select: { id: true, name: true, role: true },
+    });
+    return { data };
+  }
+
+  // SUP-02: categories, managed by the administrator
+  async allCategories() {
+    const rows = await this.prisma.supportCategory.findMany({ orderBy: { name: 'asc' }, include: { _count: { select: { cases: true } } } });
+    return { data: rows.map(({ _count, ...c }) => ({ ...c, cases: _count.cases, isDefault: c.name === DEFAULT_CATEGORY })) };
+  }
+
+  async createCategory(dto: CreateSupportCategoryDto, actor: SupportActor) {
+    return this.prisma.$transaction(async (tx) => {
+      await this.assertCategoryNameFree(tx, dto.name);
+      const c = await tx.supportCategory.create({ data: { name: dto.name } });
+      await this.auditCategory(tx, actor, 'CREATE', c.id, null, { name: c.name, isActive: c.isActive });
+      return c;
+    });
+  }
+
+  async updateCategory(id: string, dto: UpdateSupportCategoryDto, actor: SupportActor) {
+    return this.prisma.$transaction(async (tx) => {
+      const before = await tx.supportCategory.findUnique({ where: { id } });
+      if (!before) throw new NotFoundException('Support category not found');
+      const name = dto.name ?? before.name;
+      const isActive = dto.isActive ?? before.isActive;
+      if (before.name === DEFAULT_CATEGORY && (name !== before.name || !isActive)) {
+        throw conflict('DEFAULT_CATEGORY', `"${DEFAULT_CATEGORY}" is used when no category is chosen, so it cannot be renamed or switched off`);
+      }
+      if (name === before.name && isActive === before.isActive) return before;
+      if (name !== before.name) await this.assertCategoryNameFree(tx, name, id);
+      const after = await tx.supportCategory.update({ where: { id }, data: { name, isActive } });
+      await this.auditCategory(tx, actor, 'UPDATE', id, { name: before.name, isActive: before.isActive }, { name, isActive });
+      return after;
+    });
+  }
+
+  private async assertCategoryNameFree(tx: Tx, name: string, exceptId?: string) {
+    const taken = await tx.supportCategory.findFirst({ where: { name: { equals: name, mode: 'insensitive' }, ...(exceptId ? { id: { not: exceptId } } : {}) }, select: { id: true } });
+    if (taken) throw conflict('CATEGORY_EXISTS', `A support category named "${name}" already exists`);
+  }
+
+  private auditCategory(tx: Tx, actor: SupportActor, action: string, entityId: string, before: unknown, after: unknown) {
+    return tx.auditLog.create({
+      data: { userId: actor.id, action, entityType: 'support_categories', entityId, before: before ? JSON.stringify(before) : null, after: JSON.stringify(after), ipAddress: actor.ipAddress ?? null },
+    });
   }
 
   async changeStatus(id: string, dto: ChangeSupportCaseStatusDto, actor: SupportActor) {

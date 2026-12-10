@@ -6,6 +6,14 @@ export interface TelegramChatSummary {
   linkedAt: string | null;
 }
 
+/** The staff member who looks after a customer (account agent). */
+export interface AgentSummary {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+}
+
 export interface Customer {
   id: string;
   fullName: string;
@@ -19,6 +27,10 @@ export interface Customer {
   address: string | null;
   notes: string | null;
   isActive: boolean;
+  /** The customer turned e-mail notifications off (portal preference). */
+  emailOptOut?: boolean;
+  assignedAgentId?: string | null;
+  assignedAgent?: AgentSummary | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -99,6 +111,7 @@ export interface CustomerListParams {
   customerType?: CustomerType;
   createdFrom?: string; // YYYY-MM-DD
   createdTo?: string; // YYYY-MM-DD
+  assignedAgentId?: string; // user id, "me" or "unassigned"
 }
 
 /** Payload for POST /customers. Optional fields are omitted when empty. */

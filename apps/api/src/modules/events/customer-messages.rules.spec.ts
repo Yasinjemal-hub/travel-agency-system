@@ -13,13 +13,23 @@ const overdue = { saleId: 's1', saleReference: 'SAL-2026-00001', customerId: CUS
 const supportCase = { caseId: 'k1', caseNumber: 'SUP-2026-00001', customerId: CUSTOMER, subject: 'INTERNAL-SUBJECT', priority: 'HIGH', createdBy: 'a', assignedTo: 's' };
 
 describe('which events message the customer (the approved set)', () => {
-  it('payment.confirmed -> a thank-you with the amount and references', () => {
+  it('payment.confirmed -> a payment receipt (not the thank-you) with the amount and references', () => {
     const [m] = customerMessagesFor(ev(EVENT.PAYMENT_CONFIRMED, payment));
-    expect(m).toMatchObject({ customerId: CUSTOMER, type: NotificationType.THANK_YOU, relatedType: 'payments', relatedId: 'p1', createdBy: ACTOR });
+    expect(m).toMatchObject({ customerId: CUSTOMER, type: NotificationType.PAYMENT_RECEIPT, relatedType: 'payments', relatedId: 'p1', createdBy: ACTOR });
     expect(m.body).toContain('20000.00 ETB');
     expect(m.body).toContain('SAL-2026-00001');
     expect(m.body).toContain(AGENCY_SIGNATURE);
     expect(m.idempotencyKey).toBe(`customer:${EVENT.PAYMENT_CONFIRMED}:k1`);
+  });
+
+  it('sale.tickets_issued -> the TG-05 thank-you, once per sale, with flight facts for the template', () => {
+    const issued = { saleId: 's1', saleReference: 'SAL-2026-00001', customerId: CUSTOMER, pnr: 'AB12CD', departAt: '2026-12-20T05:00:00.000Z', route: 'ADD-DXB', airline: 'Ethiopian', flightNo: 'ET600', tickets: 2 };
+    const [m] = customerMessagesFor(ev(EVENT.SALE_TICKETS_ISSUED, issued));
+    expect(m).toMatchObject({ type: NotificationType.THANK_YOU, relatedType: 'sales', relatedId: 's1', idempotencyKey: 'thank-you:s1', createdBy: ACTOR });
+    expect(m.body).toContain('tickets for booking SAL-2026-00001');
+    expect(m.body).toContain('PNR: AB12CD');
+    expect(m.body).toContain('20 Dec 2026 at 08:00'); // Addis Ababa time
+    expect(m.templateData).toMatchObject({ pnr: 'AB12CD', route: 'ADD-DXB', flight_no: 'ET600', airline: 'Ethiopian', departure_date: '20 Dec 2026', departure_time: '08:00' });
   });
 
   it('payment.overdue -> a reminder with the balance and the due date, keyed per sale and sequence', () => {

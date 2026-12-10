@@ -164,7 +164,9 @@ export interface RequestOptions {
   signal?: AbortSignal;
 }
 
-export async function apiFetch<T>(path: string, opts: RequestOptions = {}, retried = false): Promise<T> {
+/** One authenticated request, with a single token refresh. FormData bodies are sent as they are (file uploads). */
+async function request(path: string, opts: RequestOptions, retried = false): Promise<Response> {
+  const form = opts.body instanceof FormData ? opts.body : undefined;
   let res: Response;
   try {
     res = await fetch(`${BASE}${path}${buildQuery(opts.query)}`, {
@@ -172,10 +174,10 @@ export async function apiFetch<T>(path: string, opts: RequestOptions = {}, retri
       credentials: 'include',
       signal: opts.signal,
       headers: {
-        ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(opts.body !== undefined && !form ? { 'Content-Type': 'application/json' } : {}),
         ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
       },
-      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      body: form ?? (opts.body !== undefined ? JSON.stringify(opts.body) : undefined),
     });
   } catch (err) {
     if ((err as Error).name === 'AbortError') throw err;
@@ -183,10 +185,32 @@ export async function apiFetch<T>(path: string, opts: RequestOptions = {}, retri
   }
 
   if (res.status === 401 && !retried && !path.startsWith('/auth/')) {
-    if (await refreshSession()) return apiFetch<T>(path, opts, true);
+    if (await refreshSession()) return request(path, opts, true);
     onUnauthorized?.();
   }
   if (!res.ok) throw await parseError(res);
+  return res;
+}
+
+export async function apiFetch<T>(path: string, opts: RequestOptions = {}): Promise<T> {
+  const res = await request(path, opts);
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
+}
+
+/** A file from a permission-checked endpoint, with the name the server gave it. */
+export async function apiBlob(path: string, opts: RequestOptions = {}): Promise<{ blob: Blob; fileName?: string }> {
+  const res = await request(path, opts);
+  return { blob: await res.blob(), fileName: res.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] };
+}
+
+export function saveBlob(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }

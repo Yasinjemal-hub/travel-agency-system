@@ -1,5 +1,6 @@
 import { testCrypto } from '../../common/crypto/testing/test-crypto';
 import 'reflect-metadata';
+import { hashToken } from '../telegram-chats/telegram-chat-rules';
 import { CustomersService } from './customers.service';
 
 /**
@@ -14,7 +15,7 @@ describe('CustomersService Telegram link codes', () => {
 
   const setup = (deleted = 1) => {
     const tx: any = {
-      telegramChat: { create: jest.fn().mockResolvedValue({}), deleteMany: jest.fn().mockResolvedValue({ count: deleted }) },
+      telegramChat: { findMany: jest.fn().mockResolvedValue([]), create: jest.fn().mockResolvedValue({}), deleteMany: jest.fn().mockResolvedValue({ count: deleted }) },
       auditLog: { create: jest.fn().mockResolvedValue({}) },
     };
     const prisma: any = { $transaction: jest.fn((cb: any) => cb(tx)) };
@@ -28,7 +29,7 @@ describe('CustomersService Telegram link codes', () => {
     const before = Date.now();
     const res = await service.generateTelegramLinkCode('cust-1', audit);
     const data = tx.telegramChat.create.mock.calls[0][0].data;
-    expect(data).toMatchObject({ chatId: null, status: 'pending', customerId: 'cust-1', linkCode: res.linkCode });
+    expect(data).toMatchObject({ chatId: null, status: 'pending', customerId: 'cust-1', linkCode: hashToken(res.linkCode) }); // only the hash is stored
     expect(res.deepLink).toContain(`start=${res.linkCode}`);
     const days = (data.linkCodeExpiresAt.getTime() - before) / 864e5;
     expect(days).toBeGreaterThan(6.99);

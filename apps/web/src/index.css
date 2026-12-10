@@ -1,0 +1,193 @@
+/*
+ * Design system entry (Tailwind CSS v4 + shadcn/ui).
+ * Every rule here is layered (theme, base, components, utilities), so utilities always win over the reset.
+ */
+@layer theme, base, components, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+/* Tailwind preflight (the CSS reset) in the lowest-priority layer. */
+@import 'tailwindcss/preflight.css' layer(base);
+@import 'tailwindcss/utilities.css' layer(utilities);
+@import 'tw-animate-css';
+
+@layer base {
+  /* shadcn defaults: hairlines use the border token, focus outlines the ring token. */
+  *,
+  ::before,
+  ::after {
+    border-color: var(--color-border);
+    outline-color: color-mix(in oklab, var(--color-ring) 50%, transparent);
+  }
+
+  /* Page defaults (moved from the old styles.css when antd was removed). */
+  html,
+  body,
+  #root {
+    width: 100%;
+    min-height: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans);
+    background: var(--color-background);
+    color: var(--color-foreground);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Keyboard focus is always visible. */
+  :focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 2px;
+  }
+}
+
+/* Theme: sidebar #102A43, header and cards #FFFFFF, primary and active navigation #1769AA, page #F1F5F9. */
+:root {
+  --radius: 0.625rem; /* 10 px controls; cards use --radius-xl (14 px) */
+
+  --background: #f1f5f9;
+  --foreground: #1b2b41;
+  --card: #ffffff;
+  --card-foreground: #1b2b41;
+  --popover: #ffffff;
+  --popover-foreground: #1b2b41;
+
+  --primary: #1769aa;
+  --primary-foreground: #ffffff;
+  --secondary: #eef2f7;
+  --secondary-foreground: #1b2b41;
+  /* shadcn's "accent" is the subtle hover / selected background; the orange call to action is "cta". */
+  --accent: #eef2f7;
+  --accent-foreground: #1b2b41;
+  --cta: #f97316; /* the one call to action per page */
+  --cta-foreground: #ffffff;
+  --surface-muted: #eef2f7;
+  --muted-foreground: #5b6b80;
+
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+  --success: #16a34a;
+  --success-foreground: #ffffff;
+  --warning: #d97706;
+  --warning-foreground: #ffffff;
+
+  --border: #e2e8f0;
+  --input: #d5dce6;
+  --ring: #1769aa;
+
+  --navy: #0b1f3a;
+  --sky: #38bdf8;
+  /* Top bar */
+  --header: #ffffff;
+  --header-foreground: #0b1f3a;
+  --header-border: #e2e8f0;
+  --sidebar: #102a43;
+  --sidebar-muted: #9fb3c8; /* section labels on the sidebar (6.8:1) */
+  --sidebar-foreground: #e6edf5;
+  --sidebar-primary: #9fd3ff; /* active item edge marker */
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #1769aa; /* active navigation */
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #1f3a57;
+  --sidebar-ring: #7cc4fa;
+}
+
+@theme inline {
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+
+  /* Type scale: 12 / 13 / 14 (body) / 16 / 20 / 24 px */
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1rem;
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base: 0.875rem;
+  --text-base--line-height: 1.375rem;
+  --text-lg: 1rem;
+  --text-lg--line-height: 1.5rem;
+  --text-xl: 1.25rem;
+  --text-xl--line-height: 1.75rem;
+  --text-2xl: 1.5rem;
+  --text-2xl--line-height: 2rem;
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  --shadow-card: 0 1px 2px rgb(16 24 40 / 0.04), 0 1px 3px rgb(16 24 40 / 0.06);
+  --shadow-popover: 0 8px 24px rgb(16 24 40 / 0.12), 0 2px 6px rgb(16 24 40 / 0.06);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-cta: var(--cta);
+  --color-cta-foreground: var(--cta-foreground);
+  --color-muted: var(--surface-muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-navy: var(--navy);
+  --color-sky: var(--sky);
+  --color-header: var(--header);
+  --color-header-foreground: var(--header-foreground);
+  --color-header-border: var(--header-border);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-muted: var(--sidebar-muted);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+}
+
+/* Cards rise a little on hover and settle back down when the pointer leaves. Off for people who ask for less motion. */
+@utility card-lift {
+  transition:
+    transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  will-change: transform;
+  &:hover {
+    transform: translateY(-4px);
+    box-shadow: 0 14px 30px -12px rgb(11 31 58 / 0.28);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+    &:hover {
+      transform: none;
+    }
+  }
+}
+
+/*
+ * The page behind the cards: a pale sky at the top fading into the page colour, with one faint dashed flight path
+ * from origin to destination in the top corner. It stays behind the content and never sits under figures.
+ */
+@utility app-canvas {
+  background-color: var(--background);
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='560' height='90' viewBox='0 0 560 90'%3E%3Cpath d='M24 78 Q 280 -14 536 50' fill='none' stroke='%231769aa' stroke-opacity='.18' stroke-width='1.5' stroke-dasharray='2 7' stroke-linecap='round'/%3E%3Ccircle cx='24' cy='78' r='4' fill='none' stroke='%231769aa' stroke-opacity='.25' stroke-width='1.5'/%3E%3Ccircle cx='536' cy='50' r='4' fill='%231769aa' fill-opacity='.25'/%3E%3C/svg%3E"),
+    linear-gradient(180deg, #e3eef9 0, #edf3f9 140px, var(--background) 360px);
+  background-repeat: no-repeat;
+  background-position:
+    right 2rem top 4.1rem,
+    0 0;
+  background-size:
+    min(380px, 32%) auto,
+    100% 100%;
+}

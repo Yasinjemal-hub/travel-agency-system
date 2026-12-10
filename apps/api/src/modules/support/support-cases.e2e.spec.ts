@@ -71,6 +71,7 @@ d('Customer Support API (real PostgreSQL)', () => {
   };
   const setStatus = (id: string, status: string, extra: Record<string, unknown> = {}, who: U = users.support1) =>
     call('PATCH', `/support-cases/${id}/status`, who, { status, ...extra });
+  const close = (id: string) => setStatus(id, 'CLOSED', {}, users.manager);
   const resolve = (id: string, who: U = users.support1) => setStatus(id, 'RESOLVED', { resolution: 'Bag was found and delivered' }, who);
   const history = async (id: string, who: U = users.manager) => (await call('GET', `/support-cases/${id}/history`, who)).body.data as any[];
   const dbCase = (id: string) => prisma.supportCase.findUniqueOrThrow({ where: { id } });
@@ -156,7 +157,7 @@ d('Customer Support API (real PostgreSQL)', () => {
         `SELECT t.typname, array_agg(e.enumlabel ORDER BY e.enumsortorder) AS labels FROM pg_type t JOIN pg_enum e ON e.enumtypid = t.oid WHERE t.typname IN ('CaseStatus','CasePriority') GROUP BY t.typname`,
       )) as Array<{ typname: string; labels: string[] }>;
       const by = Object.fromEntries(rows.map((r) => [r.typname, r.labels]));
-      expect(by.CaseStatus).toEqual(['OPEN', 'IN_PROGRESS', 'WAITING_FOR_CUSTOMER', 'RESOLVED', 'CLOSED']);
+      expect(by.CaseStatus).toEqual(['OPEN', 'ASSIGNED', 'IN_PROGRESS', 'WAITING_FOR_CUSTOMER', 'RESOLVED', 'CLOSED']);
       expect(by.CasePriority).toEqual(['LOW', 'MEDIUM', 'HIGH', 'URGENT']);
     });
   });
@@ -184,7 +185,7 @@ d('Customer Support API (real PostgreSQL)', () => {
         comments: [],
       });
       expect(r.body).not.toHaveProperty('reference'); // exposed as caseNumber
-      expect(r.body).not.toHaveProperty('escalatedTo');
+      expect(r.body).toMatchObject({ escalatedTo: null, escalatedAt: null, escalatee: null });
       const h = await history(r.body.id);
       expect(h.map((e) => e.action)).toEqual(['CREATE']);
       expect(h[0]).toMatchObject({ user: { id: users.sales.id }, after: { caseNumber: r.body.caseNumber, status: 'OPEN' } });
@@ -201,7 +202,7 @@ d('Customer Support API (real PostgreSQL)', () => {
       const baggage = categories.find((c) => c.name === 'Baggage')!;
       const r = await newCase({ priority: 'URGENT', categoryId: baggage.id, channel: 'phone', saleId, assignedTo: users.support1.id }, users.manager);
       expect(r.status).toBe(201);
-      expect(r.body).toMatchObject({ priority: 'URGENT', category: { name: 'Baggage' }, channel: 'phone', sale: { id: saleId }, assignedTo: users.support1.id, status: 'OPEN' });
+      expect(r.body).toMatchObject({ priority: 'URGENT', category: { name: 'Baggage' }, channel: 'phone', sale: { id: saleId }, assignedTo: users.support1.id, status: 'ASSIGNED' });
     });
 
     it('404: the customer must exist', async () => {
@@ -383,7 +384,7 @@ d('Customer Support API (real PostgreSQL)', () => {
 
     it('409 CASE_CLOSED: a closed case is read-only', async () => {
       const c = await assignedCase();
-      expect((await setStatus(c.id, 'CLOSED')).status).toBe(200);
+      expect((await close(c.id)).status).toBe(200);
       const r = await call('PATCH', `/support-cases/${c.id}`, users.support1, { subject: 'late edit' });
       expect([r.status, r.body.error.code]).toEqual([409, 'CASE_CLOSED']);
     });
@@ -392,11 +393,11 @@ d('Customer Support API (real PostgreSQL)', () => {
   // ───────────────────────── assignment ─────────────────────────
 
   describe('PATCH /support-cases/:id/assign', () => {
-    it('a support agent self-assigns an unassigned case (ASSIGN); the status stays OPEN', async () => {
+    it('a support agent self-assigns an unassigned case (ASSIGN); the status becomes ASSIGNED', async () => {
       const c = (await newCase()).body;
       const r = await call('PATCH', `/support-cases/${c.id}/assign`, users.support1, {});
       expect(r.status).toBe(200);
-      expect(r.body).toMatchObject({ assignedTo: users.support1.id, status: 'OPEN', assignee: { id: users.support1.id, role: 'SUPPORT_AGENT' } });
+      expect(r.body).toMatchObject({ assignedTo: users.support1.id, status: 'ASSIGNED', assignee: { id: users.support1.id, role: 'SUPPORT_AGENT' } });
       const h = await history(c.id);
       expect(h.map((e) => e.action)).toEqual(['CREATE', 'ASSIGN']);
       expect(h[1]).toMatchObject({ before: { assignedTo: null }, after: { assignedTo: users.support1.id }, user: { id: users.support1.id } });
@@ -442,7 +443,7 @@ d('Customer Support API (real PostgreSQL)', () => {
 
     it('409 CASE_CLOSED: cannot assign a closed case', async () => {
       const c = await assignedCase();
-      await setStatus(c.id, 'CLOSED');
+      await close(c.id);
       expect((await call('PATCH', `/support-cases/${c.id}/assign`, users.manager, { assignedTo: users.support2.id })).status).toBe(409);
     });
 
@@ -459,7 +460,7 @@ d('Customer Support API (real PostgreSQL)', () => {
   // ───────────────────────── status transitions ─────────────────────────
 
   describe('PATCH /support-cases/:id/status', () => {
-    it('walks OPEN -> IN_PROGRESS -> WAITING_FOR_CUSTOMER -> IN_PROGRESS -> RESOLVED -> CLOSED and records every transition', async () => {
+    it('walks ASSIGNED -> IN_PROGRESS -> WAITING_FOR_CUSTOMER -> IN_PROGRESS -> RESOLVED -> CLOSED and records every transition', async () => {
       const c = await assignedCase();
       expect((await setStatus(c.id, 'IN_PROGRESS', { reason: 'Started investigating' })).body.status).toBe('IN_PROGRESS');
       expect((await setStatus(c.id, 'WAITING_FOR_CUSTOMER', { reason: 'Asked for baggage tag' })).body.status).toBe('WAITING_FOR_CUSTOMER');
@@ -468,19 +469,21 @@ d('Customer Support API (real PostgreSQL)', () => {
       expect(done.status).toBe(200);
       expect(done.body).toMatchObject({ status: 'RESOLVED', resolution: 'Bag was found and delivered' });
       expect(done.body.resolvedAt).not.toBeNull();
-      const closed = await setStatus(c.id, 'CLOSED');
+      const refused = await setStatus(c.id, 'CLOSED'); // SUP-03: an agent resolves, a manager closes
+      expect([refused.status, refused.body.error.code]).toEqual([403, 'CLOSE_FORBIDDEN']);
+      const closed = await close(c.id);
       expect(closed.body.status).toBe('CLOSED');
       expect(closed.body.resolvedAt).toBe(done.body.resolvedAt); // RESOLVED -> CLOSED keeps the resolution time
 
       const h = (await history(c.id)).filter((e) => e.action === 'STATUS_CHANGE');
       expect(h.map((e) => `${e.before.status}>${e.after.status}`)).toEqual([
-        'OPEN>IN_PROGRESS',
+        'ASSIGNED>IN_PROGRESS',
         'IN_PROGRESS>WAITING_FOR_CUSTOMER',
         'WAITING_FOR_CUSTOMER>IN_PROGRESS',
         'IN_PROGRESS>RESOLVED',
         'RESOLVED>CLOSED',
       ]);
-      expect(h.every((e) => e.user.id === users.support1.id)).toBe(true);
+      expect(h.map((e) => e.user.id)).toEqual([...Array(4).fill(users.support1.id), users.manager.id]);
       expect(h[0].after.reason).toBe('Started investigating');
       expect(h[3].after.resolution).toBe('Bag was found and delivered');
     });
@@ -504,7 +507,7 @@ d('Customer Support API (real PostgreSQL)', () => {
         const r = await setStatus(c.id, 'RESOLVED', extra);
         expect([r.status, r.body.error.code]).toEqual([400, 'RESOLUTION_REQUIRED']);
       }
-      expect((await dbCase(c.id)).status).toBe('OPEN');
+      expect((await dbCase(c.id)).status).toBe('ASSIGNED');
     });
 
     it('400 ASSIGNEE_REQUIRED: IN_PROGRESS / WAITING / RESOLVED need an owner', async () => {
@@ -528,8 +531,9 @@ d('Customer Support API (real PostgreSQL)', () => {
       expect((await dbCase(c.id)).status).toBe('RESOLVED');
     });
 
-    it('400: unknown status values (including the retired NEW / ASSIGNED)', async () => {
+    it('400: unknown status values; ASSIGNED is set by assigning, never by hand', async () => {
       const c = await assignedCase();
+      await setStatus(c.id, 'IN_PROGRESS');
       for (const s of ['NEW', 'ASSIGNED', 'DONE', '']) expect([s, (await setStatus(c.id, s)).status]).toEqual([s, 400]);
     });
 
@@ -552,16 +556,16 @@ d('Customer Support API (real PostgreSQL)', () => {
 
     it('only a manager or admin can reopen a CLOSED case', async () => {
       const c = await assignedCase();
-      await setStatus(c.id, 'CLOSED');
+      await close(c.id);
       const denied = await setStatus(c.id, 'IN_PROGRESS', {}, users.support1);
       expect([denied.status, denied.body.error.code]).toEqual([403, 'REOPEN_FORBIDDEN']);
       const ok = await setStatus(c.id, 'IN_PROGRESS', { reason: 'Reopened on complaint' }, users.manager);
       expect(ok.body).toMatchObject({ status: 'IN_PROGRESS', resolvedAt: null });
     });
 
-    it('closing straight from OPEN records a resolution time', async () => {
+    it('closing straight from ASSIGNED records a resolution time', async () => {
       const c = await assignedCase();
-      const r = await setStatus(c.id, 'CLOSED', { reason: 'Duplicate of another case' });
+      const r = await setStatus(c.id, 'CLOSED', { reason: 'Duplicate of another case' }, users.manager);
       expect(r.body.resolvedAt).not.toBeNull();
       expect(r.body.resolutionTimeMinutes).toBe(0);
     });
@@ -576,12 +580,12 @@ d('Customer Support API (real PostgreSQL)', () => {
     it('concurrent conflicting changes serialise: exactly one wins', async () => {
       const c = await assignedCase();
       const rs = await Promise.all([setStatus(c.id, 'RESOLVED', { resolution: 'fixed' }), setStatus(c.id, 'WAITING_FOR_CUSTOMER')]);
-      // OPEN->RESOLVED then ->WAITING is illegal (400); WAITING first then ->RESOLVED is legal (200, 200).
+      // ASSIGNED->RESOLVED then ->WAITING is illegal (400); WAITING first then ->RESOLVED is legal (200, 200).
       const codes = rs.map((r) => r.status).sort();
       expect([[200, 200], [200, 400]]).toContainEqual(codes);
       const sc = (await history(c.id)).filter((e) => e.action === 'STATUS_CHANGE');
       expect(sc.length).toBe(codes.filter((s) => s === 200).length);
-      expect(sc[0].before.status).toBe('OPEN');
+      expect(sc[0].before.status).toBe('ASSIGNED');
       if (sc.length === 2) expect(sc[1].before.status).toBe(sc[0].after.status); // a clean chain, no lost update
       expect((await dbCase(c.id)).status).toBe(sc.at(-1).after.status);
     });
@@ -658,7 +662,7 @@ d('Customer Support API (real PostgreSQL)', () => {
       const c = await assignedCase();
       await resolve(c.id);
       expect((await call('POST', `/support-cases/${c.id}/notes`, users.support1, { body: 'follow-up' })).status).toBe(201);
-      await setStatus(c.id, 'CLOSED');
+      await close(c.id);
       expect((await call('POST', `/support-cases/${c.id}/notes`, users.support1, { body: 'too late' })).status).toBe(409);
     });
 
@@ -702,7 +706,8 @@ d('Customer Support API (real PostgreSQL)', () => {
 
     it('filters: status, priority, category, customer, assignee (id / me / unassigned), open', async () => {
       expect(ids(await list('status=RESOLVED'))).toEqual([a.id]);
-      expect(ids(await list('status=OPEN')).sort()).toEqual([b.id, c.id].sort());
+      expect(ids(await list('status=OPEN'))).toEqual([b.id]);
+      expect(ids(await list('status=ASSIGNED'))).toEqual([c.id]);
       expect(ids(await list('priority=URGENT'))).toEqual([b.id]);
       expect(ids(await list(`categoryId=${categories.find((x) => x.name === 'Payment issue')!.id}`))).toEqual([b.id]);
       expect(ids(await list(`customerId=${otherCustomerId}`))).toEqual([c.id]);
@@ -711,7 +716,7 @@ d('Customer Support API (real PostgreSQL)', () => {
       expect(ids(await list('assignedTo=unassigned'))).toEqual([b.id]);
       expect(ids(await list('open=true')).sort()).toEqual([b.id, c.id].sort());
       expect(ids(await list('open=false'))).toEqual([a.id]);
-      expect(ids(await list('status=OPEN&priority=HIGH'))).toEqual([c.id]);
+      expect(ids(await list('status=ASSIGNED&priority=HIGH'))).toEqual([c.id]);
       expect(ids(await list('status=CLOSED'))).toEqual([]);
     });
 

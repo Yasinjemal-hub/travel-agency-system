@@ -7,11 +7,11 @@ ticket sales, payments, support cases, and automated notifications.
 
 | Layer      | Technology                                           |
 |------------|------------------------------------------------------|
-| Frontend   | React 18, TypeScript, Vite, Ant Design, TanStack Query |
+| Frontend   | React 18, TypeScript, Vite, Tailwind CSS, shadcn/ui, TanStack Query |
 | Backend    | Node.js 20 LTS, TypeScript, NestJS                  |
 | Database   | PostgreSQL 16, Prisma ORM                            |
-| Job Queue  | pg-boss (PostgreSQL-backed)                          |
-| Telegram   | grammY (webhook mode)                                |
+| Job Queue  | pg-boss (PostgreSQL-backed); optional BullMQ + Redis for staff copies |
+| Telegram   | grammY (webhook or long polling)                                |
 | Exports    | ExcelJS (.xlsx), PDFKit (.pdf)                       |
 | Deployment | Docker Compose, Nginx, Let's Encrypt                 |
 
@@ -44,6 +44,7 @@ npm install
 # 2. Copy environment file
 cp .env.example .env
 # Edit .env with your database URL and bot token
+# Local http only: set COOKIE_INSECURE=true so the browser keeps the session cookie
 
 # 3. Run database migrations
 npm run db:migrate
@@ -55,6 +56,33 @@ npm run db:seed
 npm run dev:api   # Backend on http://localhost:3000
 npm run dev:web   # Frontend on http://localhost:5173
 ```
+
+The seed prints a one-time administrator password unless `SEED_ADMIN_PASSWORD` is set; it must be changed at first login.
+
+## Tests and Checks
+
+```bash
+npm run lint                              # bugs and formatting, API and web
+npm run test --workspace=apps/api         # without a database the end-to-end suites are skipped
+npm run test --workspace=apps/web
+npm run build
+```
+
+The end-to-end suites need a **disposable** PostgreSQL database whose name contains `bench` or `tmp`. They delete data and
+refuse any other name. Never point them at development or production.
+
+```bash
+createdb travel_agency_bench
+# audit_logs is append-only; only the test database may clean it up
+psql -d travel_agency_bench -c "ALTER DATABASE travel_agency_bench SET app.allow_audit_maintenance = 'on'"
+export DATABASE_URL=postgresql://postgres:<DB_PASSWORD>@localhost:5432/travel_agency_bench
+export BENCH_DATABASE_URL=$DATABASE_URL
+npm run db:deploy --workspace=apps/api
+npm run test --workspace=apps/api -- --runInBand
+PERF=1 npm run test --workspace=apps/api -- srs-performance   # 50,000 customers; use a database of its own
+```
+
+Deployment, monitoring, backup and restore: `docs/deployment.md`. Requirement status: `docs/audit/`.
 
 ## User Roles
 

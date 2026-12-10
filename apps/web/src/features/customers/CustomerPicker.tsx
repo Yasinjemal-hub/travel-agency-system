@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Select } from 'antd';
+import { useState } from 'react';
+import { AsyncCombobox } from '@/components/app/AsyncCombobox';
 import { useCustomers } from './api';
 import type { CustomerListParams } from './types';
 
@@ -17,37 +17,31 @@ export default function CustomerPicker({
   onChange,
   placeholder = 'Search by name, phone, email or passport',
   excludeId,
+  id,
+  invalid,
 }: {
   value?: string;
-  onChange?: (customerId: string | undefined) => void;
+  onChange?: (customerId: string | undefined, label?: string) => void;
   placeholder?: string;
   excludeId?: string;
+  id?: string;
+  invalid?: boolean;
 }) {
   const [term, setTerm] = useState('');
-  const [debounced, setDebounced] = useState('');
-  useEffect(() => {
-    const t = setTimeout(() => setDebounced(term), 300);
-    return () => clearTimeout(t);
-  }, [term]);
-
-  const { data, isFetching } = useCustomers(pickerParams(debounced));
-  const options = (data?.data ?? [])
-    .filter((c) => c.id !== excludeId)
-    .map((c) => ({ value: c.id, label: `${c.fullName} · ${c.phone}` }));
+  const { data, isFetching } = useCustomers(pickerParams(term));
+  const options = (data?.data ?? []).filter((c) => c.id !== excludeId).map((c) => ({ value: c.id, label: `${c.fullName} · ${c.phone}` }));
 
   return (
-    <Select
-      showSearch
-      allowClear
-      style={{ width: '100%' }}
-      placeholder={placeholder}
-      filterOption={false}
-      onSearch={setTerm}
-      onChange={(v) => onChange?.(v)}
+    <AsyncCombobox
+      id={id}
       value={value}
+      onChange={(v) => onChange?.(v, options.find((o) => o.value === v)?.label)}
       options={options}
       loading={isFetching}
-      notFoundContent={isFetching ? 'Searching…' : 'No matching active customers'}
+      onSearch={setTerm}
+      placeholder={placeholder}
+      emptyText="No matching active customers"
+      invalid={invalid}
     />
   );
 }

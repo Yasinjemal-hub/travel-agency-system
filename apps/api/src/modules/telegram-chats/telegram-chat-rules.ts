@@ -29,7 +29,7 @@ export function maskId(id: bigint | string | null | undefined): string | null {
 
 export const TTL_MINUTES = () => {
   const n = Number(process.env.TELEGRAM_LINK_TOKEN_TTL_MINUTES);
-  return Number.isFinite(n) && n >= 1 && n <= 60 * 24 * 7 ? n : 60 * 24; // default 24h, max 7 days
+  return Number.isFinite(n) && n >= 1 && n <= 60 * 24 * 7 ? n : 60 * 24 * 7; // TG-02: 7 days
 };
 
 /** Strictly positive integers that fit a Telegram id (up to 2^52 for users; chats may be negative). */

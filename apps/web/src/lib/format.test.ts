@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { eatDayEnd, eatDayStart, formatCalendarDate, formatDate, formatDateTime } from './format';
+import { eatDayEnd, eatDayStart, formatCalendarDate, formatDate, formatDateTime, formatReportValue } from './format';
 
 describe('SRS date/time formatting (DD/MM/YYYY, 24h, EAT)', () => {
   it('converts UTC timestamps to East Africa Time (UTC+3)', () => {
@@ -39,5 +39,35 @@ describe('formatMoney', () => {
     expect(formatMoney(1234.567)).toBe('1,234.57');
     expect(formatMoney(null, 'ETB')).toBe('—');
     expect(formatMoney('abc', 'ETB')).toBe('—');
+  });
+});
+
+describe('EAT date-time conversion (independent of the browser time zone)', () => {
+  it('a time picked in Addis Ababa is sent as the right UTC instant', async () => {
+    const { eatLocalToIso } = await import('./format');
+    expect(eatLocalToIso('2026-12-24', '08:00')).toBe('2026-12-24T05:00:00.000Z');
+    expect(eatLocalToIso('2026-12-25', '00:30')).toBe('2026-12-24T21:30:00.000Z');
+  });
+
+  it('a stored instant is shown as the Addis Ababa day and time', async () => {
+    const { isoToEatParts } = await import('./format');
+    expect(isoToEatParts('2026-12-24T21:30:00.000Z')).toEqual({ date: '2026-12-25', time: '00:30' });
+    expect(isoToEatParts('2026-12-24T05:00:00.000Z')).toEqual({ date: '2026-12-24', time: '08:00' });
+  });
+});
+
+describe('formatReportValue', () => {
+  it('adds thousands separators and keeps the decimals the server sent', () => {
+    expect(formatReportValue('19788000.00')).toBe('19,788,000.00');
+    expect(formatReportValue(21903)).toBe('21,903');
+    expect(formatReportValue('-1250.5')).toBe('-1,250.5');
+    expect(formatReportValue('999')).toBe('999');
+  });
+
+  it('leaves anything that is not a plain number alone', () => {
+    expect(formatReportValue('09/12/2025')).toBe('09/12/2025');
+    expect(formatReportValue('12.5%')).toBe('12.5%');
+    expect(formatReportValue('ET 302')).toBe('ET 302');
+    expect(formatReportValue(null)).toBe('');
   });
 });

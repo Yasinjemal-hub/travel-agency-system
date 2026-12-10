@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api';
 import type { InquiryStatus, TicketStatus } from '../../lib/workflow';
-import type { HistoryEntry } from '../shared/common';
+import type { HistoryEntry } from '../shared/records';
 
 export type TripType = 'ONE_WAY' | 'RETURN' | 'MULTI_CITY';
 export type TravelClass = 'ECONOMY' | 'PREMIUM_ECONOMY' | 'BUSINESS' | 'FIRST';
@@ -79,6 +79,9 @@ export interface InquiryListParams {
   assignedTo?: string; // user id, "me" or "unassigned"
   followUpDue?: 'true';
   overdue?: 'true';
+  awaiting?: 'true';
+  createdFrom?: string;
+  createdTo?: string;
   sort?: string;
   page?: number;
   pageSize?: number;
@@ -162,11 +165,12 @@ export const useInquiryHistory = (id: string | undefined, enabled: boolean) =>
     enabled: !!id && enabled,
   });
 
-export const useOptionsPreview = (id: string, enabled: boolean) =>
+export const useOptionsPreview = (id: string, optionIds: string[]) =>
   useQuery({
-    queryKey: ['inquiries', 'preview', id],
-    queryFn: ({ signal }) => apiFetch<OptionsPreview>(`/inquiries/${id}/preview-options`, { signal }),
-    enabled,
+    queryKey: ['inquiries', 'preview', id, optionIds],
+    queryFn: ({ signal }) => apiFetch<OptionsPreview>(`/inquiries/${id}/preview-options`, { query: { optionIds: optionIds.join(',') }, signal }),
+    enabled: optionIds.length > 0,
+    retry: false,
     staleTime: 0,
   });
 
@@ -195,9 +199,14 @@ export const useInquiryStatus = (id: string) =>
   useInquiryMutation((body: { status: InquiryStatus; reason?: string }) => apiFetch(`/inquiries/${id}/status`, { method: 'PATCH', body }));
 export const useAddOption = (id: string) =>
   useInquiryMutation((body: OptionPayload) => apiFetch(`/inquiries/${id}/options`, { method: 'POST', body }));
+export const useUpdateOption = (id: string, optionId: string) =>
+  useInquiryMutation((body: OptionPayload) => apiFetch(`/inquiries/${id}/options/${optionId}`, { method: 'PATCH', body }));
+export const useRemoveOption = (id: string) =>
+  useInquiryMutation((optionId: string) => apiFetch(`/inquiries/${id}/options/${optionId}`, { method: 'DELETE' }));
 export const useAddInquiryNote = (id: string) =>
   useInquiryMutation((body: string) => apiFetch(`/inquiries/${id}/notes`, { method: 'POST', body: { body } }));
-export const useSendOptions = (id: string) => useInquiryMutation((_: void) => apiFetch(`/inquiries/${id}/send-options`, { method: 'POST' }));
+export const useSendOptions = (id: string) =>
+  useInquiryMutation((optionIds: string[]) => apiFetch(`/inquiries/${id}/send-options`, { method: 'POST', body: { optionIds } }));
 
 export const useConvertInquiry = (id: string) => {
   const qc = useQueryClient();

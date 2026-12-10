@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { ApiError } from '../../lib/api';
 import type { Customer, CreateCustomerPayload, UpdateCustomerPayload } from './types';
 
@@ -14,6 +15,24 @@ export interface CustomerFormValues {
   address?: string | null;
   notes?: string | null;
 }
+
+/** Client-side rules (the API validates the same and more). */
+export const customerFormSchema = z.object({
+  fullName: z.string().trim().min(1, 'Full name is required').max(255),
+  phone: z
+    .string()
+    .trim()
+    .min(1, 'Phone number is required')
+    .refine((v) => v === '' || /^[+\d\s\-()]{7,20}$/.test(v), 'Enter a valid phone number'),
+  email: z.union([z.literal(''), z.string().trim().email('Enter a valid email address').max(255)]).nullish(),
+  gender: z.string().nullish(),
+  dateOfBirth: z.string().nullish(),
+  nationality: z.string().max(100).nullish(),
+  passportNo: z.string().max(50).nullish(),
+  passportExpiry: z.string().nullish(),
+  address: z.string().nullish(),
+  notes: z.string().nullish(),
+});
 
 const OPTIONAL_KEYS = [
   'email',
@@ -44,6 +63,8 @@ export function toCreatePayload(v: CustomerFormValues): CreateCustomerPayload {
 export function toUpdatePayload(v: CustomerFormValues): UpdateCustomerPayload {
   const out: UpdateCustomerPayload = { fullName: clean(v.fullName), phone: clean(v.phone) };
   for (const k of OPTIONAL_KEYS) out[k] = clean(v[k]) || null;
+  // The API fails (500) on passportNo: null, so an empty passport number is left out rather than "cleared".
+  if (!out.passportNo) delete out.passportNo;
   return out;
 }
 

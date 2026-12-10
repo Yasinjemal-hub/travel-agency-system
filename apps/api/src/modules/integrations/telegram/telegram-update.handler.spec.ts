@@ -4,7 +4,7 @@ import { TelegramWebhookGuard } from './telegram-webhook.controller';
 const TOKEN43 = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNO12'; // 43 chars: a customer token
 const STAFF_TOKEN = `staff_${TOKEN43}`;
 
-function setup(over: { chat?: any; verify?: jest.Mock; staffVerify?: jest.Mock; onStart?: jest.Mock; conversations?: any } = {}) {
+function setup(over: { chat?: any; verify?: jest.Mock; staffVerify?: jest.Mock; onStart?: jest.Mock; conversations?: any; selfRegistration?: boolean } = {}) {
   const sent: Array<[string, string]> = [];
   const prisma: any = {
     telegramChat: { findUnique: jest.fn().mockResolvedValue(over.chat ?? null), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
@@ -14,7 +14,7 @@ function setup(over: { chat?: any; verify?: jest.Mock; staffVerify?: jest.Mock; 
   const staffLinks: any = { verify: over.staffVerify ?? jest.fn().mockResolvedValue({ userId: 'u1' }), forgetChat: jest.fn().mockResolvedValue({ count: 1 }) };
   const telegram: any = { api: { sendMessage: jest.fn(async (chat: string, text: string) => sent.push([chat, text])) } };
   const registration: any = { onStart: over.onStart ?? jest.fn().mockResolvedValue({ kind: 'link', url: 'https://x.test/register/telegram/T', expiresAt: new Date(Date.now() + 30 * 60_000) }) };
-  const handler = new TelegramUpdateHandler(prisma, chats, staffLinks, telegram, {} as any, registration, over.conversations);
+  const handler = new TelegramUpdateHandler(prisma, chats, staffLinks, telegram, {} as any, registration, over.conversations, { get: async () => ({ telegramSelfRegistrationEnabled: over.selfRegistration ?? true }) } as any);
   return { handler, prisma, chats, staffLinks, sent, registration };
 }
 
@@ -33,6 +33,13 @@ describe('TelegramUpdateHandler', () => {
       expect(sent[0][1]).toContain('https://x.test/register/telegram/T');
       expect(chats.verify).not.toHaveBeenCalled();
       expect(staffLinks.verify).not.toHaveBeenCalled();
+    });
+
+    it('TG-02: with self-registration off, an unknown chat gets no link and is sent to the agency', async () => {
+      const { handler, sent, registration } = setup({ selfRegistration: false });
+      await handler.handle(msg('/start'));
+      expect(registration.onStart).not.toHaveBeenCalled();
+      expect(sent).toEqual([['555', REPLIES.askAgency]]);
     });
 
     it('without a payload, already registered: welcomes back with the portal link and issues no token', async () => {
@@ -215,5 +222,29 @@ describe('TelegramWebhookGuard (secret verification)', () => {
     ['no secret configured (fails closed, even for an empty header)', { mode: 'webhook' }, { 'x-telegram-bot-api-secret-token': '' }],
   ])('refuses %s', (_n, cfg, headers) => {
     expect(() => guard(cfg).canActivate(ctx(headers as any))).toThrow(/Access denied/);
+  });
+});
+
+describe('bot commands /help and /stop (TG)', () => {
+  it('/help explains the commands', async () => {
+    const { handler, sent } = setup();
+    await handler.handle(msg('/help'));
+    expect(sent[0][1]).toContain('/stop');
+    expect(sent[0][1]).toContain('/start');
+  });
+
+  it('/stop opts the chat out of broadcasts only (TG-07) and confirms', async () => {
+    const { handler, prisma, sent } = setup();
+    await handler.handle(msg('/stop'));
+    expect(prisma.telegramChat.updateMany).toHaveBeenCalledWith({ where: { chatId: 555n, isVerified: true }, data: { broadcastOptOut: true } });
+    expect(sent).toEqual([['555', REPLIES.stopped]]);
+  });
+
+  it('bare /start on an opted-out verified chat switches updates back on (no registration link)', async () => {
+    const { handler, prisma, sent, registration } = setup({ chat: { chatId: 555n, isVerified: true, status: 'active', broadcastOptOut: true } });
+    await handler.handle(msg('/start'));
+    expect(prisma.telegramChat.updateMany).toHaveBeenCalledWith({ where: { chatId: 555n }, data: { broadcastOptOut: false } });
+    expect(registration.onStart).not.toHaveBeenCalled();
+    expect(sent[0][1]).toMatch(/switched on again/);
   });
 });

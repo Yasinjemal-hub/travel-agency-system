@@ -57,14 +57,16 @@ The compose file runs Redis with append-only persistence, bound to localhost and
 ```bash
 export POSTGRES_PASSWORD=... JWT_SECRET=... PASSPORT_ENCRYPTION_KEY=... PASSPORT_INDEX_KEY=... FRONTEND_URL=https://... TRUST_PROXY=2
 docker compose up -d --build          # api applies migrations on start
-docker compose exec api npx prisma db seed   # ONCE: creates admin@travelagency.et with a KNOWN password
+docker compose exec -e SEED_ADMIN_PASSWORD='<choose one>' api npx prisma db seed   # ONCE: creates admin@travelagency.et
 ```
 
 The seed line is **unverified**: the seed runs `prisma/seed.ts` with `ts-node`, and the runtime image does not copy
 `apps/api/tsconfig.json`. If it fails, run the seed once from a development checkout with `DATABASE_URL` pointing at the
 production database.
 
-Immediately log in as `admin@travelagency.et` and change the password. The seed's password is public in the source code.
+The seed never contains a password (SEC-07). It uses `SEED_ADMIN_PASSWORD` (min 8 characters, letters and numbers); if that is
+empty it prints a random temporary password **once** in the seed output. Either way the account is created with
+`mustChangePassword`, so the first login forces a new password (USR-02).
 
 ## 5. Smoke test after every deployment
 
@@ -92,11 +94,17 @@ breakers) and `GET /api/v1/integrations/queues` (waiting / active / failed per j
 
 1. PostgreSQL (everything that matters is here).
 2. The encryption keys `PASSPORT_ENCRYPTION_KEY` / `PASSPORT_INDEX_KEY` (and `PASSPORT_ENCRYPTION_OLD_KEYS` after a rotation). Store them in a password manager or secret store, **not** next to the database dump.
-3. The `file_uploads` volume, once uploads are used.
+3. The `file_uploads` volume (`UPLOAD_DIR`): tickets, receipts and support files. A database without its files is incomplete.
+
+The `backup` service of `docker-compose.yml` does 1 and 3 every night (`deploy/backup/backup.sh`, 30 days kept). Set
+`BACKUP_REMOTE_CMD` so the copies leave the server. `deploy/backup/restore.sh` restores into a separate database.
+
+`audit_logs` is append-only: the database refuses UPDATE and DELETE. Never set `app.allow_audit_maintenance` on a
+production database; it exists for disposable test databases.
 
 Redis does not need a backup (see 3).
 
-**Daily database backup** (keep at least 14 days, copy off the server):
+**Daily database backup** by hand (the `backup` service already does this; keep 30 days, copy off the server):
 
 ```bash
 docker compose exec -T postgres pg_dump -U postgres -Fc travel_agency_cms > backup-$(date +%F).dump
@@ -114,6 +122,10 @@ docker compose start api
 ```
 
 Test a restore at least once a quarter. A backup that has never been restored is not a backup.
+
+| Restore drill | Dump | Result |
+|---|---|---|
+| 2026-12-08, test machine (not production) | `db_2026-12-08_1753.dump`, 19 MB | 50,000 customers, 21,900 sales, 10,950 payments, 200,000 notifications restored; checksums of customers, sales and payments equal; migrations up to date; audit guard active |
 
 **After an outage:** start the stack normally. Committed business events that were not yet processed, and jobs a
 crashed worker left half-done, are picked up automatically (measured in Phase 4.8: about 30 s after start-up).

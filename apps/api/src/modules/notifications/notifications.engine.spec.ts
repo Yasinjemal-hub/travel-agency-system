@@ -105,7 +105,6 @@ describe('preferences API verbs', () => {
   });
 });
 
-
 describe('queue submission (outbox relay)', () => {
   const fakeQueue = () => {
     const jobs = new Map<string, string>();

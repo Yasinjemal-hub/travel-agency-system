@@ -11,6 +11,19 @@ module.exports = {
   env: { node: true, es2022: true, jest: true },
   ignorePatterns: ['dist', 'node_modules', 'coverage', 'prisma/migrations'],
   rules: {
+    // Formatting (MNT-01): checked here and in CI, so no second tool is needed. `eslint --fix` corrects it.
+    semi: ['error', 'always'],
+    quotes: ['error', 'single', { avoidEscape: true, allowTemplateLiterals: true }],
+    'comma-dangle': ['error', 'always-multiline'],
+    'object-curly-spacing': ['error', 'always'],
+    'comma-spacing': 'error',
+    'keyword-spacing': 'error',
+    'space-before-blocks': 'error',
+    'arrow-spacing': 'error',
+    'no-tabs': 'error',
+    'no-trailing-spaces': 'error',
+    'no-multiple-empty-lines': ['error', { max: 1 }],
+    'eol-last': 'error',
     // The codebase deliberately uses `any` at framework boundaries (guards, interceptors, mocks).
     '@typescript-eslint/no-explicit-any': 'off',
     '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrors: 'none' }],

@@ -1,6 +1,6 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { APP_INTERCEPTOR } from '@nestjs/core';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { PrismaModule } from './prisma/prisma.module';
 import { HealthModule } from './modules/health/health.module';
 import { AuthModule } from './modules/auth/auth.module';
@@ -22,8 +22,15 @@ import { EmailModule } from './modules/integrations/email/email.module';
 import { SchedulerModule } from './modules/scheduler/scheduler.module';
 import { CustomerPortalModule } from './modules/customer-portal/customer-portal.module';
 import { ConversationsModule } from './modules/conversations/conversations.module';
+import { ReportsModule } from './modules/reports/reports.module';
+import { AuditModule } from './modules/audit/audit.module';
+import { TemplatesModule } from './modules/templates/templates.module';
+import { SettingsModule } from './modules/settings/settings.controller';
+import { AttachmentsModule } from './modules/attachments/attachments.module';
+import { MessagesModule } from './modules/messages/messages.module';
 import { correlationMiddleware } from './common/correlation/correlation';
 import { AuditInterceptor } from './common/interceptors/audit.interceptor';
+import { RateLimitGuard } from './common/rate-limit/rate-limit.guard';
 
 @Module({
   imports: [
@@ -49,11 +56,22 @@ import { AuditInterceptor } from './common/interceptors/audit.interceptor';
     EventsModule,
     CustomerPortalModule,
     ConversationsModule,
+    ReportsModule,
+    AuditModule,
+    // TPL-01..05 / USR-05: message templates and agency settings
+    TemplatesModule,
+    SettingsModule,
+    AttachmentsModule,
+    MessagesModule,
   ],
   providers: [
     {
       provide: APP_INTERCEPTOR,
       useClass: AuditInterceptor,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: RateLimitGuard,
     },
   ],
 })

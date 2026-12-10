@@ -8,6 +8,8 @@ export const DEFAULT_PAGE_SIZE = 25;
 export const DEFAULT_SORT = { field: 'createdAt' as SortField, order: 'desc' as 'asc' | 'desc' };
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+/** Account-agent filter: "me", "unassigned" or a user id (UUID). */
+const AGENT_RE = /^(me|unassigned|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 const triState = (v: string | null) => (v === 'true' || v === 'false' ? v : undefined);
 
 /** URL → validated list params. Anything invalid is dropped so we never send a request the API would reject. */
@@ -31,6 +33,7 @@ export function parseListParams(sp: URLSearchParams): CustomerListParams {
     customerType: sp.get('customerType') === 'VIP' || sp.get('customerType') === 'REGULAR' ? (sp.get('customerType') as 'VIP' | 'REGULAR') : undefined,
     createdFrom: DATE_RE.test(from) ? from : undefined,
     createdTo: DATE_RE.test(to) ? to : undefined,
+    assignedAgentId: AGENT_RE.test(sp.get('assignedAgentId') ?? '') ? (sp.get('assignedAgentId') as string) : undefined,
   };
 }
 
@@ -44,10 +47,10 @@ export function toSearchParams(p: CustomerListParams): URLSearchParams {
 }
 
 export function hasActiveFilters(p: CustomerListParams): boolean {
-  return !!(p.q || p.hasTelegram || p.hasUpcomingTravel || p.isActive || p.nationality || p.customerType || p.createdFrom || p.createdTo);
+  return !!(p.q || p.hasTelegram || p.hasUpcomingTravel || p.isActive || p.nationality || p.customerType || p.createdFrom || p.createdTo || p.assignedAgentId);
 }
 
-/** `sort` param → antd column sort state; unsorted means the server default (newest first). */
+/** `sort` param → table sort state; unsorted means the server default (newest first). */
 export function currentSort(sort: string | undefined): { field: SortField; order: 'asc' | 'desc' } {
   if (!sort) return DEFAULT_SORT;
   const [field, dir] = sort.split(':');

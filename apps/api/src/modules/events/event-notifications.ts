@@ -162,6 +162,8 @@ const RULES: Record<string, Rule> = {
 
   // Customer-only message (TG-06): staff do not need an inbox entry for every automatic reminder.
   [EVENT.SALE_DEPARTURE_REMINDER]: () => [],
+  // the issuance itself is audited and visible on the sale; only the customer is messaged (TG-05)
+  [EVENT.SALE_TICKETS_ISSUED]: () => [],
 
   // Customer-only: the owner already sees the inquiry as overdue in the list (INQ-08); a failed send is reported via CUSTOMER_MESSAGE_FAILED.
   [EVENT.INQUIRY_CUSTOMER_FOLLOW_UP]: () => [],
@@ -318,6 +320,23 @@ const RULES: Record<string, Rule> = {
         eventKey: e.dedupeKey,
         userIds: ids(p.assignedTo, p.createdBy),
         excludeUserIds: exclude(e),
+        customerId: p.customerId,
+        relatedType: 'support_cases',
+        relatedId: p.caseId,
+      },
+    ];
+  },
+
+  // SUP-05: the target is told in the portal, whoever escalated (or the scheduler)
+  [EVENT.SUPPORT_CASE_ESCALATED]: (e: StoredEvent<'support_case.escalated'>) => {
+    const p = e.payload;
+    return [
+      {
+        type: UserNotificationType.SUPPORT_CASE_UPDATED,
+        title: `Case escalated to you: ${p.caseNumber}`,
+        message: `${p.caseNumber} (${p.priority}) ${p.automatic ? 'was not resolved in time and' : ''} needs your attention`.replace(/\s+/g, ' '),
+        eventKey: e.dedupeKey,
+        userIds: [p.escalatedTo],
         customerId: p.customerId,
         relatedType: 'support_cases',
         relatedId: p.caseId,

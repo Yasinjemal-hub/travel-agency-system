@@ -38,15 +38,15 @@ describe('telegram chat rules', () => {
     expect(isTelegramId('-1001234567890', { allowNegative: true })).toBe(true);
   });
 
-  it('TTL defaults to 24h and ignores nonsense configuration', () => {
+  it('TTL defaults to 7 days (TG-02) and ignores nonsense configuration', () => {
     const old = process.env.TELEGRAM_LINK_TOKEN_TTL_MINUTES;
     delete process.env.TELEGRAM_LINK_TOKEN_TTL_MINUTES;
-    expect(TTL_MINUTES()).toBe(1440);
+    expect(TTL_MINUTES()).toBe(7 * 24 * 60);
     process.env.TELEGRAM_LINK_TOKEN_TTL_MINUTES = '15';
     expect(TTL_MINUTES()).toBe(15);
     for (const bad of ['0', '-3', 'abc', '99999999']) {
       process.env.TELEGRAM_LINK_TOKEN_TTL_MINUTES = bad;
-      expect(TTL_MINUTES()).toBe(1440);
+      expect(TTL_MINUTES()).toBe(7 * 24 * 60);
     }
     if (old === undefined) delete process.env.TELEGRAM_LINK_TOKEN_TTL_MINUTES;
     else process.env.TELEGRAM_LINK_TOKEN_TTL_MINUTES = old;

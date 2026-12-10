@@ -49,11 +49,13 @@ model User {
   refreshTokens           RefreshToken[]
   auditLogs               AuditLog[]
   createdCustomers        Customer[]               @relation("CustomerCreator")
+  assignedCustomers       Customer[]               @relation("CustomerAgent")
   inquiryNotes            InquiryNote[]            @relation("InquiryNoteAuthor")
   notificationPreferences NotificationPreference[]
   telegramLink            StaffTelegramLink?
   assignedConversations   Conversation[]           @relation("ConversationAssignee")
   sentMessages            Message[]
+  broadcasts              Broadcast[]              @relation("BroadcastsCreated")
 
   @@map("users")
 }
@@ -74,23 +76,23 @@ model RefreshToken {
 // ─── CUS: Customer Management (§3.1) ───
 
 model Customer {
-  id             String    @id @default(uuid()) @db.Uuid
-  fullName       String    @map("full_name") @db.VarChar(255)
-  phone          String    @unique @db.VarChar(20) // E.164 format
-  email          String?   @db.VarChar(255)
-  gender         String?   @db.VarChar(10)
-  dateOfBirth    DateTime? @map("date_of_birth") @db.Date
-  nationality    String?   @db.VarChar(100)
+  id                  String    @id @default(uuid()) @db.Uuid
+  fullName            String    @map("full_name") @db.VarChar(255)
+  phone               String    @unique @db.VarChar(20) // E.164 format
+  email               String?   @db.VarChar(255)
+  gender              String?   @db.VarChar(10)
+  dateOfBirth         DateTime? @map("date_of_birth") @db.Date
+  nationality         String?   @db.VarChar(100)
   // Encrypted at rest (AES-256-GCM, bound to this row). Never selected into API output or audit snapshots as-is.
-  passportNoEnc  String?   @map("passport_no_enc") @db.Text
+  passportNoEnc       String?   @map("passport_no_enc") @db.Text
   // Keyed HMAC of the normalised number: exact-match search only; reveals nothing without PASSPORT_INDEX_KEY.
-  passportHash   String?   @map("passport_hash") @db.VarChar(64)
-  passportExpiry DateTime? @map("passport_expiry") @db.Date
-  address        String?   @db.Text
-  notes          String?   @db.Text
-  isActive       Boolean   @default(true) @map("is_active")
+  passportHash        String?   @map("passport_hash") @db.VarChar(64)
+  passportExpiry      DateTime? @map("passport_expiry") @db.Date
+  address             String?   @db.Text
+  notes               String?   @db.Text
+  isActive            Boolean   @default(true) @map("is_active")
   // The customer turned e-mail notifications off (portal preference). Checked when a message is queued AND when it is sent.
-  emailOptOut    Boolean   @default(false) @map("email_opt_out")
+  emailOptOut         Boolean   @default(false) @map("email_opt_out")
   // Portal login (null for profiles an agent created: they have no portal access until self-registered).
   passwordHash        String?   @map("password_hash")
   // Lower-cased, trimmed login e-mail; unique among portal accounts. Agent-created profiles leave it null.
@@ -101,24 +103,27 @@ model Customer {
   failedLoginAttempts Int       @default(0) @map("failed_login_attempts")
   lockedUntil         DateTime? @map("locked_until") @db.Timestamptz
   // created_by matches the rest of the schema. No table stores updated_by.
-  createdBy      String?   @map("created_by") @db.Uuid
-  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  createdBy           String?   @map("created_by") @db.Uuid
+  // The staff member who looks after this customer (account agent). Null = unassigned.
+  assignedAgentId     String?   @map("assigned_agent_id") @db.Uuid
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 
   // Relations
-  creator           User?              @relation("CustomerCreator", fields: [createdBy], references: [id], onDelete: SetNull)
-  telegramChats     TelegramChat[]
-  incomingMessages  IncomingMessage[]
-  passengers        Passenger[]
-  inquiries         Inquiry[]
-  sales             Sale[]
-  supportCases      SupportCase[]
-  notifications     Notification[]
-  userNotifications UserNotification[]
-  refreshTokens     CustomerRefreshToken[]
+  creator            User?                       @relation("CustomerCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+  assignedAgent      User?                       @relation("CustomerAgent", fields: [assignedAgentId], references: [id], onDelete: SetNull)
+  telegramChats      TelegramChat[]
+  incomingMessages   IncomingMessage[]
+  passengers         Passenger[]
+  inquiries          Inquiry[]
+  sales              Sale[]
+  supportCases       SupportCase[]
+  notifications      Notification[]
+  userNotifications  UserNotification[]
+  refreshTokens      CustomerRefreshToken[]
   registrationTokens TelegramRegistrationToken[]
-  conversations     Conversation[]
-  sentMessages      Message[]
+  conversations      Conversation[]
+  sentMessages       Message[]
 
   // phone uniqueness is the @unique field above (customers_phone_key).
   @@index([createdAt], map: "idx_customers_created_at")
@@ -127,6 +132,7 @@ model Customer {
   @@index([email(ops: raw("gin_trgm_ops"))], type: Gin, map: "idx_customers_email_trgm")
   @@index([passportHash], map: "idx_customers_passport_hash")
   @@index([phone(ops: raw("gin_trgm_ops"))], type: Gin, map: "idx_customers_phone_trgm")
+  @@index([assignedAgentId], map: "idx_customers_assigned_agent")
   @@map("customers")
 }
 
@@ -144,6 +150,8 @@ model TelegramChat {
   status            String    @default("active") @db.VarChar(20) // active, pending, blocked, opted_out
   isVerified        Boolean   @default(false) @map("is_verified")
   isActive          Boolean   @default(true) @map("is_active")
+  // /stop: no broadcasts in this chat; trip messages are still sent
+  broadcastOptOut   Boolean   @default(false) @map("broadcast_opt_out")
   // Link tokens are stored as SHA-256 hex (64 chars). Legacy rows may still hold a raw 32-char code.
   linkCode          String?   @unique @map("link_code") @db.VarChar(100)
   linkCodeExpiresAt DateTime? @map("link_code_expires_at") @db.Timestamptz
@@ -261,6 +269,8 @@ model Inquiry {
   @@index([assignedTo, status], map: "idx_inquiries_assigned_status")
   @@index([customerId, createdAt], map: "idx_inquiries_customer_created")
   @@index([nextFollowUpAt], map: "idx_inquiries_next_follow_up")
+  @@index([createdAt], map: "idx_inquiries_created_at")
+  @@index([status, createdAt], map: "idx_inquiries_status_created")
   @@map("inquiries")
 }
 
@@ -365,6 +375,9 @@ model Sale {
   @@index([salesAgentId, createdAt], map: "idx_sales_agent_created")
   @@index([ticketStatus, createdAt], map: "idx_sales_status_created")
   @@index([paymentDueDate], map: "idx_sales_payment_due")
+  @@index([saleDate], map: "idx_sales_sale_date")
+  @@index([salesAgentId, saleDate], map: "idx_sales_agent_sale_date")
+  @@index([ticketStatus, saleDate], map: "idx_sales_status_sale_date")
   @@map("sales")
 }
 
@@ -470,6 +483,8 @@ model Payment {
   @@index([saleId, paidAt], map: "idx_payments_sale_paid")
   @@index([status, paidAt], map: "idx_payments_status_paid")
   @@index([refundOfId], map: "idx_payments_refund_of")
+  @@index([paidAt], map: "idx_payments_paid_at")
+  @@index([currency, status], map: "idx_payments_currency_status")
   @@map("payments")
 }
 
@@ -502,7 +517,8 @@ enum CasePriority {
 }
 
 enum CaseStatus {
-  OPEN
+  OPEN // SRS "New"
+  ASSIGNED
   IN_PROGRESS
   WAITING_FOR_CUSTOMER
   RESOLVED
@@ -521,30 +537,34 @@ model SupportCategory {
 }
 
 model SupportCase {
-  id              String       @id @default(uuid()) @db.Uuid
-  reference       String       @unique @db.VarChar(20) // SUP-YYYY-nnnnn
-  customerId      String       @map("customer_id") @db.Uuid
-  saleId          String?      @map("sale_id") @db.Uuid
-  categoryId      String       @map("category_id") @db.Uuid
-  priority        CasePriority @default(MEDIUM)
-  subject         String       @db.VarChar(500)
-  description     String       @db.Text
-  channel         String       @db.VarChar(50)
-  status          CaseStatus   @default(OPEN)
-  assignedTo      String?      @map("assigned_to") @db.Uuid
-  escalatedTo     String?      @map("escalated_to") @db.Uuid
-  firstResponseAt DateTime?    @map("first_response_at") @db.Timestamptz
-  resolvedAt      DateTime?    @map("resolved_at") @db.Timestamptz
-  resolution      String?      @db.Text
-  createdBy       String?      @map("created_by") @db.Uuid
-  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt       DateTime     @updatedAt @map("updated_at") @db.Timestamptz
+  id               String       @id @default(uuid()) @db.Uuid
+  reference        String       @unique @db.VarChar(20) // SUP-YYYY-nnnnn
+  customerId       String       @map("customer_id") @db.Uuid
+  saleId           String?      @map("sale_id") @db.Uuid
+  categoryId       String       @map("category_id") @db.Uuid
+  priority         CasePriority @default(MEDIUM)
+  subject          String       @db.VarChar(500)
+  description      String       @db.Text
+  channel          String       @db.VarChar(50)
+  status           CaseStatus   @default(OPEN)
+  assignedTo       String?      @map("assigned_to") @db.Uuid
+  escalatedTo      String?      @map("escalated_to") @db.Uuid
+  // SUP-05: set while the case is escalated; escalatedBy null = automatic (unresolved past the per-priority limit)
+  escalatedAt      DateTime?    @map("escalated_at") @db.Timestamptz
+  escalatedBy      String?      @map("escalated_by") @db.Uuid
+  escalationReason String?      @map("escalation_reason") @db.VarChar(1000)
+  firstResponseAt  DateTime?    @map("first_response_at") @db.Timestamptz
+  resolvedAt       DateTime?    @map("resolved_at") @db.Timestamptz
+  resolution       String?      @db.Text
+  createdBy        String?      @map("created_by") @db.Uuid
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime     @updatedAt @map("updated_at") @db.Timestamptz
 
-  customer  Customer        @relation(fields: [customerId], references: [id])
-  category  SupportCategory @relation(fields: [categoryId], references: [id])
-  assignee  User?           @relation("AssignedSupport", fields: [assignedTo], references: [id])
-  escalatee User?           @relation("EscalatedTo", fields: [escalatedTo], references: [id])
-  sale      Sale?           @relation(fields: [saleId], references: [id], onDelete: SetNull)
+  customer      Customer        @relation(fields: [customerId], references: [id])
+  category      SupportCategory @relation(fields: [categoryId], references: [id])
+  assignee      User?           @relation("AssignedSupport", fields: [assignedTo], references: [id])
+  escalatee     User?           @relation("EscalatedTo", fields: [escalatedTo], references: [id])
+  sale          Sale?           @relation(fields: [saleId], references: [id], onDelete: SetNull)
   comments      CaseComment[]
   conversations Conversation[]
 
@@ -588,6 +608,8 @@ enum NotificationType {
   SALE_CONFIRMATION
   SUPPORT_CONFIRMATION
   INQUIRY_FOLLOW_UP
+  STAFF_EMAIL
+  PAYMENT_RECEIPT
 }
 
 model MessageTemplate {
@@ -618,39 +640,45 @@ enum NotificationStatus {
 }
 
 model Notification {
-  id                String             @id @default(uuid()) @db.Uuid
+  id                String              @id @default(uuid()) @db.Uuid
   type              NotificationType
   // The customer outbound queue serves two channels. TELEGRAM rows carry chatId; EMAIL rows are addressed at delivery
   // time from the customer's current e-mail (never stored here), rendered from emailTemplate + emailData.
   channel           NotificationChannel @default(TELEGRAM)
-  subject           String?            @db.VarChar(200)
-  emailTemplate     String?            @map("email_template") @db.VarChar(50)
-  emailData         Json?              @map("email_data") @db.JsonB
-  customerId        String?            @map("customer_id") @db.Uuid
-  chatId            BigInt?            @map("chat_id")
-  templateId        String?            @map("template_id") @db.Uuid
-  body              String             @db.Text
-  status            NotificationStatus @default(QUEUED)
-  scheduledFor      DateTime?          @map("scheduled_for") @db.Timestamptz
-  sentAt            DateTime?          @map("sent_at") @db.Timestamptz
-  attempts          Int                @default(0)
-  error             String?            @db.Text
-  telegramMessageId BigInt?            @map("telegram_message_id")
-  relatedType       String?            @map("related_type") @db.VarChar(50)
-  relatedId         String?            @map("related_id") @db.Uuid
-  broadcastId       String?            @map("broadcast_id") @db.Uuid
-  idempotencyKey    String?            @unique @map("idempotency_key") @db.VarChar(255)
-  correlationId     String?            @map("correlation_id") @db.Uuid
-  nextAttemptAt     DateTime?          @map("next_attempt_at") @db.Timestamptz
-  lockedAt          DateTime?          @map("locked_at") @db.Timestamptz
-  failureKind       String?            @map("failure_kind") @db.VarChar(30)
-  createdBy         String?            @map("created_by") @db.Uuid
-  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt         DateTime           @updatedAt @map("updated_at") @db.Timestamptz
+  subject           String?             @db.VarChar(200)
+  emailTemplate     String?             @map("email_template") @db.VarChar(50)
+  emailData         Json?               @map("email_data") @db.JsonB
+  customerId        String?             @map("customer_id") @db.Uuid
+  chatId            BigInt?             @map("chat_id")
+  templateId        String?             @map("template_id") @db.Uuid
+  body              String              @db.Text
+  // TEXT: plain body; HTML: rendered from a template with every value escaped (sent with Telegram parse_mode HTML).
+  parseMode         String              @default("TEXT") @map("parse_mode") @db.VarChar(10)
+  status            NotificationStatus  @default(QUEUED)
+  scheduledFor      DateTime?           @map("scheduled_for") @db.Timestamptz
+  sentAt            DateTime?           @map("sent_at") @db.Timestamptz
+  attempts          Int                 @default(0)
+  error             String?             @db.Text
+  telegramMessageId BigInt?             @map("telegram_message_id")
+  relatedType       String?             @map("related_type") @db.VarChar(50)
+  relatedId         String?             @map("related_id") @db.Uuid
+  broadcastId       String?             @map("broadcast_id") @db.Uuid
+  idempotencyKey    String?             @unique @map("idempotency_key") @db.VarChar(255)
+  correlationId     String?             @map("correlation_id") @db.Uuid
+  nextAttemptAt     DateTime?           @map("next_attempt_at") @db.Timestamptz
+  lockedAt          DateTime?           @map("locked_at") @db.Timestamptz
+  failureKind       String?             @map("failure_kind") @db.VarChar(30)
+  createdBy         String?             @map("created_by") @db.Uuid
+  createdAt         DateTime            @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime            @updatedAt @map("updated_at") @db.Timestamptz
 
-  customer Customer?        @relation(fields: [customerId], references: [id])
-  template MessageTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  customer  Customer?        @relation(fields: [customerId], references: [id])
+  template  MessageTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  broadcast Broadcast?       @relation(fields: [broadcastId], references: [id], onDelete: SetNull)
 
+  @@index([broadcastId, status], map: "idx_notifications_broadcast")
+  @@index([createdAt], map: "idx_notifications_created")
+  @@index([relatedType, relatedId], map: "idx_notifications_related")
   @@index([status, nextAttemptAt], map: "idx_notifications_delivery")
   @@index([status, scheduledFor])
   @@index([customerId, createdAt], map: "idx_notifications_customer_created")
@@ -704,32 +732,32 @@ enum UserNotificationStatus {
 }
 
 model UserNotification {
-  id            String                 @id @default(uuid()) @db.Uuid
-  userId        String                 @map("user_id") @db.Uuid
-  customerId    String?                @map("customer_id") @db.Uuid // a reference only: no customer data is copied here
-  type          UserNotificationType
-  title         String                 @db.VarChar(200)
-  message       String                 @db.VarChar(1000)
-  channel       NotificationChannel    @default(IN_APP)
-  status        UserNotificationStatus @default(PENDING)
-  readAt        DateTime?              @map("read_at") @db.Timestamptz
-  archivedAt    DateTime?              @map("archived_at") @db.Timestamptz
+  id                String                 @id @default(uuid()) @db.Uuid
+  userId            String                 @map("user_id") @db.Uuid
+  customerId        String?                @map("customer_id") @db.Uuid // a reference only: no customer data is copied here
+  type              UserNotificationType
+  title             String                 @db.VarChar(200)
+  message           String                 @db.VarChar(1000)
+  channel           NotificationChannel    @default(IN_APP)
+  status            UserNotificationStatus @default(PENDING)
+  readAt            DateTime?              @map("read_at") @db.Timestamptz
+  archivedAt        DateTime?              @map("archived_at") @db.Timestamptz
   // Idempotency: the same business event never notifies the same user on the same channel twice.
-  eventKey      String                 @map("event_key") @db.VarChar(200)
-  relatedType   String?                @map("related_type") @db.VarChar(50)
-  relatedId     String?                @map("related_id") @db.VarChar(64)
-  attempts      Int                    @default(0)
-  lastError     String?                @map("last_error") @db.VarChar(500)
-  failureKind   String?                @map("failure_kind") @db.VarChar(30)
-  correlationId String?                @map("correlation_id") @db.Uuid
-  nextAttemptAt DateTime?              @map("next_attempt_at") @db.Timestamptz
-  sentAt        DateTime?              @map("sent_at") @db.Timestamptz
+  eventKey          String                 @map("event_key") @db.VarChar(200)
+  relatedType       String?                @map("related_type") @db.VarChar(50)
+  relatedId         String?                @map("related_id") @db.VarChar(64)
+  attempts          Int                    @default(0)
+  lastError         String?                @map("last_error") @db.VarChar(500)
+  failureKind       String?                @map("failure_kind") @db.VarChar(30)
+  correlationId     String?                @map("correlation_id") @db.Uuid
+  nextAttemptAt     DateTime?              @map("next_attempt_at") @db.Timestamptz
+  sentAt            DateTime?              @map("sent_at") @db.Timestamptz
   // The provider's own message id, set when the provider ACCEPTED the message. Accepted is not the same as delivered.
-  providerMessageId String?            @map("provider_message_id") @db.VarChar(255)
+  providerMessageId String?                @map("provider_message_id") @db.VarChar(255)
   // Set only from provider evidence (a delivery receipt), never when the provider merely accepted the message.
-  deliveredAt   DateTime?              @map("delivered_at") @db.Timestamptz
-  createdAt     DateTime               @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt     DateTime               @updatedAt @map("updated_at") @db.Timestamptz
+  deliveredAt       DateTime?              @map("delivered_at") @db.Timestamptz
+  createdAt         DateTime               @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime               @updatedAt @map("updated_at") @db.Timestamptz
 
   user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   customer Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
@@ -754,6 +782,27 @@ model Setting {
 
 // ─── SEC: Audit Log (§SEC-05) ───
 
+// TG-07: one announcement to many customers. The recipients are `notifications` rows (broadcastId), sent by the delivery worker.
+model Broadcast {
+  id             String   @id @db.Uuid // chosen by the sender's screen, so a double click cannot send twice
+  title          String   @db.VarChar(150)
+  body           String   @db.Text
+  parseMode      String   @default("HTML") @map("parse_mode") @db.VarChar(10)
+  audience       Json     @db.JsonB
+  recipientCount Int      @map("recipient_count")
+  queuedCount    Int      @map("queued_count")
+  noChatCount    Int      @map("no_chat_count")
+  optedOutCount  Int      @map("opted_out_count")
+  createdBy      String?  @map("created_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  creator       User?          @relation("BroadcastsCreated", fields: [createdBy], references: [id])
+  notifications Notification[]
+
+  @@index([createdAt], map: "idx_broadcasts_created")
+  @@map("broadcasts")
+}
+
 model AuditLog {
   id         String   @id @default(uuid()) @db.Uuid
   userId     String?  @map("user_id") @db.Uuid
@@ -770,6 +819,7 @@ model AuditLog {
   @@index([entityType, entityId])
   @@index([userId])
   @@index([createdAt])
+  @@index([action, createdAt], map: "idx_audit_logs_action_created")
   @@map("audit_logs")
 }
 
@@ -1008,14 +1058,14 @@ model Conversation {
   createdAt           DateTime           @default(now()) @map("created_at") @db.Timestamptz
   updatedAt           DateTime           @updatedAt @map("updated_at") @db.Timestamptz
 
-  customer            Customer           @relation(fields: [customerId], references: [id], onDelete: Cascade)
-  assignee            User?              @relation("ConversationAssignee", fields: [assignedTo], references: [id], onDelete: SetNull)
-  sale                Sale?              @relation(fields: [saleId], references: [id], onDelete: SetNull)
-  inquiry             Inquiry?           @relation(fields: [inquiryId], references: [id], onDelete: SetNull)
-  supportCase         SupportCase?       @relation(fields: [supportCaseId], references: [id], onDelete: SetNull)
+  customer    Customer     @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  assignee    User?        @relation("ConversationAssignee", fields: [assignedTo], references: [id], onDelete: SetNull)
+  sale        Sale?        @relation(fields: [saleId], references: [id], onDelete: SetNull)
+  inquiry     Inquiry?     @relation(fields: [inquiryId], references: [id], onDelete: SetNull)
+  supportCase SupportCase? @relation(fields: [supportCaseId], references: [id], onDelete: SetNull)
 
-  messages            Message[]
-  assignments         ConversationAssignment[]
+  messages    Message[]
+  assignments ConversationAssignment[]
 
   @@index([customerId, lastMessageAt(sort: Desc)], map: "idx_conversations_customer_last_message")
   @@index([assignedTo, status], map: "idx_conversations_assigned_status")
@@ -1037,9 +1087,9 @@ model Message {
   readAt                 DateTime?              @map("read_at") @db.Timestamptz
   createdAt              DateTime               @default(now()) @map("created_at") @db.Timestamptz
 
-  conversation           Conversation           @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  customer               Customer?              @relation(fields: [senderCustomerId], references: [id], onDelete: SetNull)
-  user                   User?                  @relation(fields: [senderUserId], references: [id], onDelete: SetNull)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  customer     Customer?    @relation(fields: [senderCustomerId], references: [id], onDelete: SetNull)
+  user         User?        @relation(fields: [senderUserId], references: [id], onDelete: SetNull)
 
   @@index([conversationId, createdAt(sort: Asc)], map: "idx_messages_conversation_created")
   @@index([clientTempId], map: "idx_messages_client_temp_id")
@@ -1047,14 +1097,14 @@ model Message {
 }
 
 model ConversationAssignment {
-  id             String       @id @default(uuid()) @db.Uuid
-  conversationId String       @map("conversation_id") @db.Uuid
-  assignedBy     String?      @map("assigned_by") @db.Uuid
-  assignedTo     String?      @map("assigned_to") @db.Uuid
-  note           String?      @db.VarChar(255)
-  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  id             String   @id @default(uuid()) @db.Uuid
+  conversationId String   @map("conversation_id") @db.Uuid
+  assignedBy     String?  @map("assigned_by") @db.Uuid
+  assignedTo     String?  @map("assigned_to") @db.Uuid
+  note           String?  @db.VarChar(255)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
 
-  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
   @@index([conversationId, createdAt], map: "idx_conv_assignments_conv_created")
   @@map("conversation_assignments")

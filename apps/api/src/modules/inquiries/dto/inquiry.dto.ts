@@ -338,6 +338,15 @@ export class CreateInquiryOptionDto {
   expiresAt?: string;
 }
 
+/** Which options go into the message; omitted = every option whose price is still valid. */
+export class ChooseOptionsDto {
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.split(',').filter(Boolean) : value))
+  @IsUUID('all', { each: true })
+  optionIds?: string[];
+}
+
 export class CreateInquiryNoteDto {
   @ApiProperty({ example: 'Customer prefers morning flights; call after 5pm.' })
   @Transform(trim)
@@ -400,6 +409,21 @@ export class InquiryListQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsIn(['true', 'false'])
   overdue?: 'true' | 'false';
+
+  @ApiPropertyOptional({ enum: ['true'], description: 'Only inquiries still waiting for a response to the customer' })
+  @IsOptional()
+  @IsIn(['true'])
+  awaiting?: 'true';
+
+  @ApiPropertyOptional({ description: 'Created on or after this day (Addis Ababa)' })
+  @IsOptional()
+  @IsCalendarDate()
+  createdFrom?: string;
+
+  @ApiPropertyOptional({ description: 'Created on or before this day (Addis Ababa)' })
+  @IsOptional()
+  @IsCalendarDate()
+  createdTo?: string;
 
   /** Kept for existing callers: same as assignedTo=me. */
   @ApiPropertyOptional({ enum: ['true', 'false'], deprecated: true })

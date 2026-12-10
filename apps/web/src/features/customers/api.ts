@@ -4,6 +4,7 @@ import { toApiParams } from './listParams';
 import dayjs from 'dayjs';
 import { eatDayStart } from '../../lib/format';
 import type {
+  AgentSummary,
   CreateCustomerPayload,
   Customer,
   CustomerDetail,
@@ -91,6 +92,35 @@ export const useSetCustomerActive = (id: string) => {
   return useMutation({
     mutationFn: (isActive: boolean) =>
       apiFetch<Customer>(`/customers/${id}/status`, { method: 'PATCH', body: { isActive } }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: customerKeys.all }),
+  });
+};
+
+/**
+ * Assign / reassign / release the account agent. `undefined` = assign me, `null` = unassign.
+ * Admin/Manager: anyone; Sales/Support agent: claim an unassigned customer or release their own (the API enforces it).
+ */
+export const useAssignCustomerAgent = (id: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (assignedAgentId: string | null | undefined) =>
+      apiFetch<{ id: string; assignedAgent: AgentSummary | null }>(`/customers/${id}/assign-agent`, {
+        method: 'PATCH',
+        body: assignedAgentId === undefined ? {} : { assignedAgentId },
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: customerKeys.all }),
+  });
+};
+
+/** E-mail the customer (queued; appears in the timeline). Admin/Manager: anyone; agents: their own customers. */
+export const useSendCustomerEmail = (id: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { subject: string; message: string }) =>
+      apiFetch<{ status: 'QUEUED' | 'SKIPPED' | 'DUPLICATE'; notification: { id: string; status: string } | null }>(`/customers/${id}/email`, {
+        method: 'POST',
+        body,
+      }),
     onSuccess: () => qc.invalidateQueries({ queryKey: customerKeys.all }),
   });
 };

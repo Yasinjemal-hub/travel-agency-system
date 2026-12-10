@@ -170,7 +170,7 @@ from the design (not measured): up to about 60 s after a restart.
 - A new sale notifies only its agent (and nobody when the agent created it).
 - No real Telegram message was sent in this phase.
 - Web bundle is one 1.41 MB chunk (441 kB gzipped), loaded on first visit.
-- `UPLOAD_DIR` is not read anywhere in the API yet (the uploads volume is unused).
+- `UPLOAD_DIR` was unused at the time of this report; since 2026-12-08 it holds attachments.
 
 ## 10. Deployment instructions
 

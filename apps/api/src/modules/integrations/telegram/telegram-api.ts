@@ -24,6 +24,8 @@ export function classifyTelegramError(method: string, status: number, body: Tele
   const tag = `telegram ${method} failed (${code})`;
   if (code === 429) return new ProviderError('RATE_LIMITED', tag, { code: '429', retryAfterMs: (body?.parameters?.retry_after ?? 1) * 1000 });
   if (code === 403 || (code === 400 && UNREACHABLE.test(description))) return new ProviderError('RECIPIENT_UNREACHABLE', tag, { code: String(code) });
+  // TPL-05: our HTML did not parse. Not retried as-is; the delivery layer resends once as plain text.
+  if (code === 400 && /can't parse entities/i.test(description)) return new ProviderError('PERMANENT', tag, { code: 'PARSE_ENTITIES' });
   if (code === 401 || code === 404) return new ProviderError('PERMANENT', tag, { code: String(code) }); // bad / revoked token
   if (code === 409) return new ProviderError('PERMANENT', tag, { code: '409' }); // webhook/polling conflict: an operator decision
   if (code >= 500) return new ProviderError('TRANSIENT', tag, { code: String(code) });

@@ -1,3 +1,4 @@
+import { AGENCY_NAME } from '../integrations/telegram/telegram-templates';
 import { NotificationType } from '@prisma/client';
 import {
   DepartureReminderPayload,
@@ -8,6 +9,7 @@ import {
   SupportCasePayload,
   SupportCaseResponsePayload,
   SupportCaseStatusChangedPayload,
+  TicketsIssuedPayload,
 } from './event-types';
 
 /**
@@ -18,7 +20,7 @@ import {
  * Options sent to the customer are queued by the inquiry itself (see InquiriesService.sendOptions); the delivery
  * layer treats them like every other customer message.
  */
-export const AGENCY_SIGNATURE = 'Sky Link Travel Agency';
+export const AGENCY_SIGNATURE = AGENCY_NAME;
 
 export interface CustomerMessageDraft {
   customerId: string;
@@ -29,9 +31,24 @@ export interface CustomerMessageDraft {
   relatedType: string;
   relatedId: string;
   createdBy: string | null;
+  /**
+   * TPL-01..05: values for the active template of this type. When given, and an active template exists, the message is
+   * rendered from it (customer_name, agency_name and agency_phone are added at queue time); otherwise `body` (plain text)
+   * is sent as it is.
+   */
+  templateData?: Record<string, string>;
 }
 
+const TZ = 'Africa/Addis_Ababa';
+const dateOf = (iso: string | null | undefined) =>
+  iso ? new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: TZ }).format(new Date(iso)) : '';
+const timeOf = (iso: string | null | undefined) =>
+  iso ? new Intl.DateTimeFormat('en-GB', { timeStyle: 'short', timeZone: TZ }).format(new Date(iso)) : '';
+
 const fmt = (amount: string, currency: string) => `${amount} ${currency}`;
+
+/** SUPPORT_RESPONSE templates use {message}; {options} is the older name of the same text. */
+const supportText = (caseNumber: string, message: string) => ({ case_number: caseNumber, message, options: message });
 
 /** The notification key of reminder #n for a sale; the scheduler, the history and the delivery guard all derive it here. */
 export const reminderKey = (saleId: string, sequence: number) => `payment-reminder:${saleId}:${sequence}`;
@@ -48,12 +65,43 @@ export function customerMessagesFor(event: StoredEvent): CustomerMessageDraft[] 
       return [
         {
           customerId: p.customerId,
-          type: NotificationType.THANK_YOU,
+          // A receipt, not the thank-you: TG-05's thank-you is sent when the tickets are issued.
+          type: NotificationType.PAYMENT_RECEIPT,
           body: `Payment received: ${fmt(p.amount, p.currency)} for booking ${p.saleReference} (payment ${p.paymentReference}). Thank you!\n\n${AGENCY_SIGNATURE}`,
           idempotencyKey: `customer:${event.dedupeKey}`,
           relatedType: 'payments',
           relatedId: p.paymentId,
           createdBy: event.actorId,
+          templateData: { reference: p.saleReference, payment_reference: p.paymentReference, amount: fmt(p.amount, p.currency) },
+        },
+      ];
+    }
+    case EVENT.SALE_TICKETS_ISSUED: {
+      const p = event.payload as TicketsIssuedPayload;
+      const flight = [p.airline, p.flightNo].filter(Boolean).join(' ');
+      const when = p.departAt ? ` on ${dateOf(p.departAt)} at ${timeOf(p.departAt)} (Addis Ababa time)` : '';
+      return [
+        {
+          customerId: p.customerId,
+          type: NotificationType.THANK_YOU,
+          body:
+            `Thank you for booking with us! Your ticket${p.tickets > 1 ? 's' : ''} for booking ${p.saleReference}` +
+            `${p.route ? ` (${p.route}${flight ? `, ${flight}` : ''})` : ''}${when} ${p.tickets > 1 ? 'have' : 'has'} been issued.` +
+            `${p.pnr ? `\nPNR: ${p.pnr}` : ''}\n\nWe wish you a pleasant journey.\n\n${AGENCY_SIGNATURE}`,
+          // once per sale (SAL-07 / TG-05)
+          idempotencyKey: `thank-you:${p.saleId}`,
+          relatedType: 'sales',
+          relatedId: p.saleId,
+          createdBy: event.actorId,
+          templateData: {
+            reference: p.saleReference,
+            pnr: p.pnr ?? '',
+            route: p.route,
+            airline: p.airline,
+            flight_no: p.flightNo,
+            departure_date: dateOf(p.departAt),
+            departure_time: timeOf(p.departAt),
+          },
         },
       ];
     }
@@ -67,6 +115,7 @@ export function customerMessagesFor(event: StoredEvent): CustomerMessageDraft[] 
             `Upcoming payment reminder: a balance of ${fmt(p.outstanding, p.currency)} for booking ${p.saleReference} ` +
             `is due on ${p.dueDate}. Please arrange your payment before the due date.\n\n${AGENCY_SIGNATURE}`,
           idempotencyKey: upcomingReminderKey(p.saleId, p.dueDate),
+          templateData: { reference: p.saleReference, amount: fmt(p.outstanding, p.currency), due_date: p.dueDate },
           relatedType: 'sales',
           relatedId: p.saleId,
           createdBy: null,
@@ -83,6 +132,7 @@ export function customerMessagesFor(event: StoredEvent): CustomerMessageDraft[] 
             `Reminder: a balance of ${fmt(p.outstanding, p.currency)} for booking ${p.saleReference} was due on ${p.dueDate}. ` +
             `Please complete your payment, or contact us if you have already paid.\n\n${AGENCY_SIGNATURE}`,
           idempotencyKey: reminderKey(p.saleId, p.sequence),
+          templateData: { reference: p.saleReference, amount: fmt(p.outstanding, p.currency), due_date: p.dueDate },
           relatedType: 'sales',
           relatedId: p.saleId,
           createdBy: null,
@@ -101,6 +151,15 @@ export function customerMessagesFor(event: StoredEvent): CustomerMessageDraft[] 
           relatedType: 'sales',
           relatedId: p.saleId,
           createdBy: null,
+          templateData: {
+            reference: p.saleReference,
+            route: p.route,
+            airline: p.airline ?? '',
+            flight_no: p.flightNo ?? '',
+            pnr: p.pnr ?? '',
+            departure_date: dateOf(p.departAt),
+            departure_time: timeOf(p.departAt),
+          },
         },
       ];
     }
@@ -116,6 +175,7 @@ export function customerMessagesFor(event: StoredEvent): CustomerMessageDraft[] 
           relatedType: 'support_cases',
           relatedId: p.caseId,
           createdBy: p.createdBy,
+          templateData: { case_number: p.caseNumber },
         },
       ];
     }
@@ -131,6 +191,7 @@ export function customerMessagesFor(event: StoredEvent): CustomerMessageDraft[] 
           relatedType: 'support_cases',
           relatedId: p.caseId,
           createdBy: p.authorId,
+          templateData: supportText(p.caseNumber, p.response),
         },
       ];
     }
@@ -142,6 +203,7 @@ export function customerMessagesFor(event: StoredEvent): CustomerMessageDraft[] 
             customerId: p.customerId,
             type: NotificationType.SUPPORT_RESPONSE,
             body: `Your support request ${p.caseNumber} is waiting for your input. ${p.reason ? `Details: ${p.reason}` : 'Please reply to this chat.'}\n\n${AGENCY_SIGNATURE}`,
+            templateData: supportText(p.caseNumber, `Your support request ${p.caseNumber} is waiting for your input. ${p.reason ? `Details: ${p.reason}` : 'Please reply to this chat.'}`),
             idempotencyKey: `tg:support_status:${p.caseId}:${p.newStatus}`,
             relatedType: 'support_cases',
             relatedId: p.caseId,
@@ -158,6 +220,7 @@ export function customerMessagesFor(event: StoredEvent): CustomerMessageDraft[] 
           customerId: p.customerId,
           type: NotificationType.SUPPORT_RESPONSE,
           body: `Your support request ${p.caseNumber} has been resolved. If the problem continues, reply to this chat and we will reopen it.\n\n${AGENCY_SIGNATURE}`,
+          templateData: supportText(p.caseNumber, `Your support request ${p.caseNumber} has been resolved. If the problem continues, reply to this chat and we will reopen it.`),
           idempotencyKey: `customer:${event.dedupeKey}`,
           relatedType: 'support_cases',
           relatedId: p.caseId,

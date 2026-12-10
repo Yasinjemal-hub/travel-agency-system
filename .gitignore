@@ -5,4 +5,10 @@ dist/
 uploads/
 .turbo/
 coverage/
-
+.env.staging
+.env.production
+.env.development
+# Local development TLS keys and backups never go into git (SEC-07)
+certs/*-key.pem
+certs/*.key
+backups/

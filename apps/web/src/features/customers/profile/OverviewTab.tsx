@@ -1,243 +1,111 @@
-import {
-  Card,
-  Col,
-  Descriptions,
-  Row,
-  Space,
-  Tag,
-  Typography,
-} from 'antd';
-import {
-  EnvironmentOutlined,
-  FileProtectOutlined,
-  InfoCircleOutlined,
-  RocketOutlined,
-  SendOutlined,
-  UserOutlined,
-} from '@ant-design/icons';
-import dayjs from 'dayjs';
-import { formatCalendarDate, formatDateTime } from '../../../lib/format';
+import type { ReactNode } from 'react';
+import { FileText, IdCard, Plane, Send, StickyNote, UserRound } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { formatCalendarDate, formatDateTime } from '@/lib/format';
+import { cn } from '@/lib/utils';
 import { useTravelHistory } from '../api';
 import type { CustomerDetail } from '../types';
+
+function Panel({ title, icon, children }: { title: string; icon: ReactNode; children: ReactNode }) {
+  return (
+    <section className="rounded-xl border bg-card p-5">
+      <h3 className="mb-4 flex items-center gap-2 font-semibold text-navy">
+        <span className="text-primary [&_svg]:size-4">{icon}</span>
+        {title}
+      </h3>
+      {children}
+    </section>
+  );
+}
+
+function Field({ label, children, wide }: { label: string; children: ReactNode; wide?: boolean }) {
+  return (
+    <div className={cn('min-w-0', wide && 'sm:col-span-2')}>
+      <dt className="text-sm text-muted-foreground">{label}</dt>
+      <dd className="mt-0.5 font-medium [overflow-wrap:anywhere]">{children}</dd>
+    </div>
+  );
+}
+const Missing = ({ text = '—' }: { text?: string }) => <span className="font-normal text-muted-foreground">{text}</span>;
 
 export default function OverviewTab({ c }: { c: CustomerDetail }) {
   const travel = useTravelHistory(c.id);
   const next = travel.data?.upcoming[0];
   const tg = c.telegramStatus;
-
-  // Passport expiration status
-  const isPassportExpired = c.passportExpiry ? dayjs(c.passportExpiry).isBefore(dayjs()) : false;
-  const isPassportExpiringSoon = c.passportExpiry
-    ? !isPassportExpired && dayjs(c.passportExpiry).isBefore(dayjs().add(6, 'month'))
-    : false;
+  const today = new Date().toISOString().slice(0, 10);
+  const sixMonths = new Date(Date.now() + 182 * 864e5).toISOString().slice(0, 10);
+  const expiry = c.passportExpiry?.slice(0, 10);
+  const passportState = !expiry ? null : expiry < today ? 'expired' : expiry < sixMonths ? 'soon' : 'valid';
 
   return (
-    <Space direction="vertical" size="middle" style={{ width: '100%', marginTop: 8 }}>
-      {/* Upcoming Trip Alert Card */}
+    <div className="space-y-4">
       {next && (
-        <Card
-          size="small"
-          style={{
-            background: 'linear-gradient(135deg, #eff6ff 0%, #e0f2fe 100%)',
-            border: '1px solid #bfdbfe',
-            borderRadius: 12,
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 16,
-              flexWrap: 'wrap',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-              <div
-                style={{
-                  width: 44,
-                  height: 44,
-                  borderRadius: 10,
-                  backgroundColor: '#2563eb',
-                  color: '#ffffff',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontSize: 20,
-                  boxShadow: '0 2px 6px rgba(37,99,235,0.3)',
-                }}
-              >
-                <RocketOutlined />
-              </div>
-              <div>
-                <div style={{ fontWeight: 700, fontSize: 16, color: '#1e3a8a' }}>
-                  Next Upcoming Flight: {next.origin} → {next.destination}
-                </div>
-                <div style={{ color: '#3b82f6', fontSize: 13, marginTop: 2 }}>
-                  <b>{next.airline}</b> ({next.flightNo}) · Scheduled for{' '}
-                  <b>{formatDateTime(next.departAt)}</b>
-                </div>
-              </div>
+        <div className="flex flex-col gap-3 rounded-xl border border-blue-200 bg-blue-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-3">
+            <span className="grid size-10 place-items-center rounded-lg bg-primary text-primary-foreground">
+              <Plane className="size-5" aria-hidden />
+            </span>
+            <div>
+              <p className="font-semibold text-navy">
+                Next flight: {next.origin} → {next.destination}
+              </p>
+              <p className="text-sm text-blue-900">
+                {next.airline} {next.flightNo} · {formatDateTime(next.departAt)}
+              </p>
             </div>
-            <Tag color="blue" style={{ fontSize: 13, padding: '4px 12px', borderRadius: 16 }}>
-              Booking Ref: {next.sale.reference}
-            </Tag>
           </div>
-        </Card>
+          <Link to={`/sales/${next.sale.id}`} className="text-sm font-semibold text-primary hover:underline">
+            Booking {next.sale.reference}
+          </Link>
+        </div>
       )}
 
-      {/* Grid of Profile Detail Cards */}
-      <Row gutter={[16, 16]}>
-        {/* Personal & Contact Details */}
-        <Col xs={24} lg={12}>
-          <Card
-            title={
-              <Space>
-                <UserOutlined style={{ color: '#2563eb' }} />
-                <span>Personal & Contact Information</span>
-              </Space>
-            }
-            className="modern-card"
-            size="small"
-          >
-            <Descriptions column={{ xs: 1, sm: 2 }} size="middle">
-              <Descriptions.Item label="Full Legal Name">
-                <span style={{ fontWeight: 600 }}>{c.fullName}</span>
-              </Descriptions.Item>
-              <Descriptions.Item label="Primary Phone">
-                <span style={{ fontWeight: 600, color: '#2563eb' }}>{c.phone}</span>
-              </Descriptions.Item>
-              <Descriptions.Item label="Email Address">
-                {c.email ? (
-                  <span style={{ color: '#475569' }}>{c.email}</span>
-                ) : (
-                  <span style={{ color: '#94a3b8' }}>Not provided</span>
-                )}
-              </Descriptions.Item>
-              <Descriptions.Item label="Nationality">
-                {c.nationality ? (
-                  <Tag color="geekblue">{c.nationality}</Tag>
-                ) : (
-                  <span style={{ color: '#94a3b8' }}>—</span>
-                )}
-              </Descriptions.Item>
-              <Descriptions.Item label="Date of Birth">
-                {formatCalendarDate(c.dateOfBirth)}
-              </Descriptions.Item>
-              <Descriptions.Item label="Gender">
-                {c.gender ? <Tag>{c.gender}</Tag> : <span style={{ color: '#94a3b8' }}>—</span>}
-              </Descriptions.Item>
-            </Descriptions>
-          </Card>
-        </Col>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Panel title="Personal and contact" icon={<UserRound />}>
+          <dl className="grid gap-4 sm:grid-cols-2">
+            <Field label="Full name">{c.fullName}</Field>
+            <Field label="Phone">{c.phone}</Field>
+            <Field label="Email">{c.email ?? <Missing text="Not provided" />}</Field>
+            <Field label="Nationality">{c.nationality ?? <Missing />}</Field>
+            <Field label="Date of birth">{c.dateOfBirth ? formatCalendarDate(c.dateOfBirth) : <Missing />}</Field>
+            <Field label="Gender">{c.gender ?? <Missing />}</Field>
+          </dl>
+        </Panel>
 
-        {/* Passport & Travel Documents */}
-        <Col xs={24} lg={12}>
-          <Card
-            title={
-              <Space>
-                <FileProtectOutlined style={{ color: '#0d9488' }} />
-                <span>Travel Documents & Passport</span>
-              </Space>
-            }
-            className="modern-card"
-            size="small"
-          >
-            <Descriptions column={{ xs: 1, sm: 2 }} size="middle">
-              <Descriptions.Item label="Passport Number">
-                {c.passportNo ? (
-                  <span
-                    style={{
-                      fontFamily: 'monospace',
-                      fontWeight: 700,
-                      backgroundColor: '#f1f5f9',
-                      padding: '2px 8px',
-                      borderRadius: 4,
-                      letterSpacing: '0.05em',
-                    }}
-                  >
-                    {c.passportNo}
-                  </span>
-                ) : (
-                  <span style={{ color: '#94a3b8' }}>No passport registered</span>
-                )}
-              </Descriptions.Item>
+        <Panel title="Travel documents" icon={<IdCard />}>
+          <dl className="grid gap-4 sm:grid-cols-2">
+            <Field label="Passport number">{c.passportNo ? <span className="rounded bg-muted px-2 py-0.5 font-mono tracking-wider">{c.passportNo}</span> : <Missing text="No passport registered" />}</Field>
+            <Field label="Passport expiry">
+              {expiry ? (
+                <span className="inline-flex flex-wrap items-center gap-2">
+                  {formatCalendarDate(expiry)}
+                  {passportState === 'expired' && <span className="rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700 ring-1 ring-red-600/20 ring-inset">Expired</span>}
+                  {passportState === 'soon' && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800 ring-1 ring-amber-600/25 ring-inset">Expires within 6 months</span>}
+                  {passportState === 'valid' && <span className="rounded-full bg-green-50 px-2 py-0.5 text-xs font-medium text-green-700 ring-1 ring-green-600/20 ring-inset">Valid</span>}
+                </span>
+              ) : (
+                <Missing />
+              )}
+            </Field>
+            <Field label="Address" wide>
+              {c.address ?? <Missing />}
+            </Field>
+            <Field label="Telegram" wide>
+              {tg.isLinked ? (
+                <span className="inline-flex items-center gap-1.5 text-sky-800">
+                  <Send className="size-3.5" aria-hidden /> {tg.username ? `Connected (@${tg.username})` : 'Connected'}
+                </span>
+              ) : (
+                <Missing text="Not connected" />
+              )}
+            </Field>
+          </dl>
+        </Panel>
+      </div>
 
-              <Descriptions.Item label="Passport Expiry">
-                {c.passportExpiry ? (
-                  <Space size={6}>
-                    <span>{formatCalendarDate(c.passportExpiry)}</span>
-                    {isPassportExpired ? (
-                      <Tag color="error">Expired</Tag>
-                    ) : isPassportExpiringSoon ? (
-                      <Tag color="warning">Expiring &lt; 6 mos</Tag>
-                    ) : (
-                      <Tag color="success">Valid</Tag>
-                    )}
-                  </Space>
-                ) : (
-                  <span style={{ color: '#94a3b8' }}>—</span>
-                )}
-              </Descriptions.Item>
-
-              <Descriptions.Item label="Physical Address" span={2}>
-                {c.address ? (
-                  <Space align="start" size={6}>
-                    <EnvironmentOutlined style={{ color: '#94a3b8', marginTop: 3 }} />
-                    <span>{c.address}</span>
-                  </Space>
-                ) : (
-                  <span style={{ color: '#94a3b8' }}>No physical address recorded</span>
-                )}
-              </Descriptions.Item>
-
-              <Descriptions.Item label="Telegram Channel" span={2}>
-                {tg.isLinked ? (
-                  <Tag color="cyan" icon={<SendOutlined />}>
-                    {tg.username ? `Connected (@${tg.username})` : 'Connected'}
-                  </Tag>
-                ) : (
-                  <Tag style={{ color: '#94a3b8' }}>Not connected</Tag>
-                )}
-              </Descriptions.Item>
-            </Descriptions>
-          </Card>
-        </Col>
-
-        {/* Internal Agency Notes */}
-        <Col xs={24}>
-          <Card
-            title={
-              <Space>
-                <InfoCircleOutlined style={{ color: '#6366f1' }} />
-                <span>Internal Staff Notes & Preferences</span>
-              </Space>
-            }
-            className="modern-card"
-            size="small"
-          >
-            {c.notes ? (
-              <div
-                style={{
-                  background: '#f8fafc',
-                  borderLeft: '4px solid #2563eb',
-                  padding: '12px 16px',
-                  borderRadius: '0 8px 8px 0',
-                  color: '#334155',
-                  lineHeight: 1.6,
-                  whiteSpace: 'pre-wrap',
-                }}
-              >
-                {c.notes}
-              </div>
-            ) : (
-              <Typography.Text type="secondary">
-                No internal notes entered for this client.
-              </Typography.Text>
-            )}
-          </Card>
-        </Col>
-      </Row>
-    </Space>
+      <Panel title="Staff notes" icon={c.notes ? <StickyNote /> : <FileText />}>
+        {c.notes ? <p className="whitespace-pre-wrap">{c.notes}</p> : <p className="text-muted-foreground">No notes yet. Internal only: customers never see these.</p>}
+      </Panel>
+    </div>
   );
 }

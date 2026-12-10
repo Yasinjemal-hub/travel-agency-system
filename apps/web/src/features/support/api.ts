@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api';
 import type { CasePriority, CaseStatus } from '../../lib/workflow';
-import type { HistoryEntry } from '../shared/common';
+import type { HistoryEntry } from '../shared/records';
 
 export interface CaseListItem {
   id: string;
@@ -24,6 +24,9 @@ export interface CaseListItem {
   customer: { id: string; fullName: string; phone: string };
   category: { id: string; name: string } | null;
   assignee: { id: string; name: string; role: string } | null;
+  escalatedAt: string | null;
+  escalationReason: string | null;
+  escalatee: { id: string; name: string } | null;
   sale: { id: string; reference: string } | null;
   resolutionTimeMinutes: number | null;
   firstResponseMinutes: number | null;
@@ -49,6 +52,7 @@ export interface CaseListParams {
   categoryId?: string;
   assignedTo?: string; // user id, "me" or "unassigned"
   open?: 'true' | 'false';
+  escalated?: 'true';
   sort?: string;
   page?: number;
   pageSize?: number;
@@ -127,6 +131,14 @@ export const useAssignCase = (id: string) =>
   useCaseMutation((assignedTo: string | undefined) => apiFetch(`/support-cases/${id}/assign`, { method: 'PATCH', body: assignedTo ? { assignedTo } : {} }));
 export const useCaseStatus = (id: string) =>
   useCaseMutation((body: { status: CaseStatus; reason?: string; resolution?: string }) => apiFetch(`/support-cases/${id}/status`, { method: 'PATCH', body }));
+/** SUP-05 */
+export const useEscalationTargets = () =>
+  useQuery({
+    queryKey: ['support', 'escalation-targets'],
+    queryFn: ({ signal }) => apiFetch<{ data: { id: string; name: string; role: string }[] }>('/support-cases/escalation-targets', { signal }),
+  });
+export const useEscalateCase = (id: string) =>
+  useCaseMutation((body: { escalatedTo: string; reason: string }) => apiFetch(`/support-cases/${id}/escalate`, { method: 'POST', body }));
 export const useAddCaseNote = (id: string) =>
   useCaseMutation((body: { body: string; isInternal: boolean }) => apiFetch(`/support-cases/${id}/notes`, { method: 'POST', body }));
 

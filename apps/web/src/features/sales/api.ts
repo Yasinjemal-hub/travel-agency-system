@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api';
 import type { PaymentMethod, PaymentStatus, TicketStatus } from '../../lib/workflow';
-import type { HistoryEntry } from '../shared/common';
+import type { HistoryEntry } from '../shared/records';
 
 interface Person {
   id: string;
@@ -116,6 +116,9 @@ export interface SaleListParams {
   salesAgentId?: string; // user id or "me"
   saleDateFrom?: string;
   saleDateTo?: string;
+  issuedFrom?: string;
+  issuedTo?: string;
+  confirmed?: 'true';
   sort?: string;
   page?: number;
   pageSize?: number;
@@ -229,6 +232,13 @@ export const useCreateSale = () => useSaleMutation((body: CreateSalePayload) => 
 export const useUpdateSale = (id: string) => useSaleMutation((body: UpdateSalePayload) => apiFetch<SaleDetail>(`/sales/${id}`, { method: 'PATCH', body }));
 export const useSaleStatus = (id: string) =>
   useSaleMutation((body: { status: TicketStatus; version: number; reason?: string }) => apiFetch(`/sales/${id}/status`, { method: 'PATCH', body }));
+export const useRescheduleSale = (id: string) =>
+  useSaleMutation((body: { version: number; reason: string; segments: SegmentInput[] }) => apiFetch<SaleDetail>(`/sales/${id}/reschedule`, { method: 'POST', body }));
+/** SAL-07: a Paid sale becomes Ticket issued with a 13-digit ticket number for every passenger. */
+export const useIssueTickets = (id: string) =>
+  useSaleMutation((body: { version: number; tickets: { passengerId: string; ticketNumber: string }[]; issuedAt?: string }) =>
+    apiFetch<SaleDetail>(`/sales/${id}/issue-tickets`, { method: 'POST', body }),
+  );
 export const useAddPassenger = (saleId: string) =>
   useSaleMutation((body: PassengerInput) => apiFetch<Passenger>(`/sales/${saleId}/passengers`, { method: 'POST', body }));
 export const useUpdatePassenger = () =>

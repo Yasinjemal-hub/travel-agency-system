@@ -1,50 +1,40 @@
-import { useState, useEffect, useRef } from 'react';
-import {
-  Alert,
-  Avatar,
-  Badge,
-  Button,
-  Card,
-  Col,
-  Empty,
-  Form,
-  Input,
-  Modal,
-  Row,
-  Select,
-  Skeleton,
-  Space,
-  Tag,
-  Tooltip,
-  Typography,
-} from 'antd';
-import {
-  CheckOutlined,
-  CustomerServiceOutlined,
-  MessageOutlined,
-  PlusOutlined,
-  SendOutlined,
-} from '@ant-design/icons';
+import { useEffect, useRef, useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { z } from 'zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowLeft, Check, CheckCheck, Headset, Loader2, MessageSquare, Plus, Send } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { toast } from 'sonner';
+import { EmptyState, ErrorState } from '@/components/app/States';
+import { toneClass } from '@/components/app/StatusBadge';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
+import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Textarea } from '@/components/ui/textarea';
+import { formatCalendarDate, formatDateTime, isoToEatParts } from '@/lib/format';
+import { cn } from '@/lib/utils';
 import { portalFetch, streamPortalEvents } from './portalApi';
 
-const TOPIC_LABELS: Record<string, { label: string; color: string }> = {
-  GENERAL_INQUIRY: { label: 'General Inquiry', color: 'blue' },
-  BOOKING: { label: 'Booking', color: 'cyan' },
-  PAYMENT: { label: 'Payment', color: 'green' },
-  VISA: { label: 'Visa', color: 'purple' },
-  FLIGHT: { label: 'Flight', color: 'geekblue' },
-  HOTEL: { label: 'Hotel', color: 'orange' },
-  SUPPORT: { label: 'Support', color: 'magenta' },
+const TOPICS: Record<string, { label: string; long: string; color: string }> = {
+  GENERAL_INQUIRY: { label: 'General inquiry', long: 'General inquiry', color: 'blue' },
+  BOOKING: { label: 'Booking', long: 'Booking assistance', color: 'cyan' },
+  PAYMENT: { label: 'Payment', long: 'Payment & billing', color: 'green' },
+  VISA: { label: 'Visa', long: 'Visa documents', color: 'purple' },
+  FLIGHT: { label: 'Flight', long: 'Flight schedules / changes', color: 'geekblue' },
+  HOTEL: { label: 'Hotel', long: 'Hotel accommodation', color: 'orange' },
+  SUPPORT: { label: 'Support', long: 'Customer support', color: 'magenta' },
 };
-
-const STATUS_TAGS: Record<string, { label: string; color: string }> = {
-  OPEN: { label: 'Open', color: 'processing' },
-  PENDING: { label: 'Waiting for Agent', color: 'warning' },
-  RESOLVED: { label: 'Resolved', color: 'success' },
+const STATUSES: Record<string, { label: string; color: string }> = {
+  OPEN: { label: 'Open', color: 'blue' },
+  PENDING: { label: 'Waiting for agent', color: 'gold' },
+  RESOLVED: { label: 'Resolved', color: 'green' },
   CLOSED: { label: 'Closed', color: 'default' },
 };
+const NONE = '__none';
 
 interface ConversationItem {
   id: string;
@@ -82,167 +72,92 @@ interface TripOption {
   pnr: string | null;
 }
 
+function Pill({ meta }: { meta: { label: string; color: string } }) {
+  return <span className={cn('inline-flex rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset', toneClass(meta.color))}>{meta.label}</span>;
+}
+const topicOf = (t: string) => TOPICS[t] ?? { label: t, long: t, color: 'blue' };
+const statusOf = (s: string) => STATUSES[s] ?? { label: s, color: 'default' };
+const timeOf = (iso: string) => isoToEatParts(iso).time;
+
 export default function PortalMessagesPage() {
   const { id: paramId } = useParams<{ id?: string }>();
   const navigate = useNavigate();
   const qc = useQueryClient();
-
   const [selectedId, setSelectedId] = useState<string | null>(paramId ?? null);
-  const [modalOpen, setModalOpen] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [messageText, setMessageText] = useState('');
-  const [newForm] = Form.useForm();
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const endRef = useRef<HTMLDivElement>(null);
 
-  // Sync param
   useEffect(() => {
-    if (paramId) {
-      setSelectedId(paramId);
-    }
+    if (paramId) setSelectedId(paramId);
   }, [paramId]);
 
-  // List conversations
-  const {
-    data: conversations,
-    isLoading: listLoading,
-    refetch: refetchList,
-  } = useQuery({
-    queryKey: ['portal', 'conversations'],
-    queryFn: () => portalFetch<ConversationItem[]>('/portal/conversations'),
-  });
+  const list = useQuery({ queryKey: ['portal', 'conversations'], queryFn: () => portalFetch<ConversationItem[]>('/portal/conversations') });
+  const conversations = list.data;
 
-  // Select first conversation if none selected and data available
+  // On wide screens open the newest conversation; on phones the list stays until one is chosen.
   useEffect(() => {
-    if (!selectedId && conversations && conversations.length > 0) {
-      setSelectedId(conversations[0].id);
-    }
+    if (!selectedId && conversations?.length && window.matchMedia('(min-width: 768px)').matches) setSelectedId(conversations[0].id);
   }, [conversations, selectedId]);
 
-  // Active conversation details
-  const {
-    data: activeConv,
-    isLoading: detailLoading,
-    refetch: refetchDetail,
-  } = useQuery({
+  const detail = useQuery({
     queryKey: ['portal', 'conversations', selectedId],
-    queryFn: () =>
-      selectedId
-        ? portalFetch<ConversationDetail>(`/portal/conversations/${selectedId}`)
-        : null,
+    queryFn: () => portalFetch<ConversationDetail>(`/portal/conversations/${selectedId}`),
     enabled: Boolean(selectedId),
   });
+  const active = detail.data;
+  const trips = useQuery({ queryKey: ['portal', 'trips'], queryFn: () => portalFetch<TripOption[]>('/portal/trips') });
 
-  // Triplist for linking to bookings
-  const { data: trips } = useQuery({
-    queryKey: ['portal', 'trips'],
-    queryFn: () => portalFetch<TripOption[]>('/portal/trips'),
-  });
-
-  // Scroll to bottom when messages update
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [activeConv?.messages]);
+    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [active?.messages]);
 
-  // Real-time streamed updates for customer
+  const { refetch: refetchList } = list;
+  const { refetch: refetchDetail } = detail;
+
+  // Live updates for the open conversation.
   useEffect(() => {
     if (!selectedId) return;
-
-    const unsubscribe = streamPortalEvents(
-      `/portal/conversations/${selectedId}/stream`,
-      (event) => {
-        if (event.type === 'message.created') {
-          qc.setQueryData(
-            ['portal', 'conversations', selectedId],
-            (old: ConversationDetail | null | undefined) => {
-              if (!old) return old;
-              // Avoid duplicate if already present
-              const exists = old.messages.some(
-                (m) =>
-                  m.id === event.data?.message?.id ||
-                  (m.clientTempId &&
-                    m.clientTempId === event.data?.message?.clientTempId),
-              );
-              if (exists) return old;
-              return {
-                ...old,
-                messages: [...old.messages, event.data.message],
-              };
-            },
-          );
-          refetchList();
-        } else if (event.type === 'conversation.updated' || event.type === 'message.read') {
-          refetchDetail();
-          refetchList();
-        }
-      },
-    );
-
-    return () => unsubscribe();
+    return streamPortalEvents(`/portal/conversations/${selectedId}/stream`, (event) => {
+      if (event.type === 'message.created') {
+        qc.setQueryData(['portal', 'conversations', selectedId], (old: ConversationDetail | null | undefined) => {
+          if (!old) return old;
+          const exists = old.messages.some((m) => m.id === event.data?.message?.id || (m.clientTempId && m.clientTempId === event.data?.message?.clientTempId));
+          return exists ? old : { ...old, messages: [...old.messages, event.data.message] };
+        });
+        refetchList();
+      } else if (event.type === 'conversation.updated' || event.type === 'message.read') {
+        refetchDetail();
+        refetchList();
+      }
+    });
   }, [selectedId, qc, refetchDetail, refetchList]);
 
-  // Global stream for new conversations or inbox updates
-  useEffect(() => {
-    const unsubscribe = streamPortalEvents(
-      '/portal/conversations/stream',
-      () => {
-        refetchList();
-      },
-    );
-    return () => unsubscribe();
-  }, [refetchList]);
+  // New conversations or list changes.
+  useEffect(() => streamPortalEvents('/portal/conversations/stream', () => refetchList()), [refetchList]);
 
-  // Mutation: Start New Conversation
-  const createMutation = useMutation({
-    mutationFn: (values: any) =>
-      portalFetch<ConversationDetail>('/portal/conversations', {
-        method: 'POST',
-        body: {
-          topic: values.topic,
-          subject: values.subject || undefined,
-          message: values.message,
-          saleId: values.saleId || undefined,
-          clientTempId: `c_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-        },
-      }),
-    onSuccess: (newConv) => {
-      setModalOpen(false);
-      newForm.resetFields();
-      qc.invalidateQueries({ queryKey: ['portal', 'conversations'] });
-      setSelectedId(newConv.id);
-      navigate(`/portal/messages/${newConv.id}`);
-    },
-  });
+  const open = (id: string) => {
+    setSelectedId(id);
+    navigate(`/portal/messages/${id}`, { replace: true });
+  };
 
-  // Mutation: Send Message
-  const sendMutation = useMutation({
+  const send = useMutation({
     mutationFn: (text: string) =>
       portalFetch<MessageItem>(`/portal/conversations/${selectedId}/messages`, {
         method: 'POST',
-        body: {
-          body: text,
-          clientTempId: `m_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-        },
+        body: { body: text, clientTempId: `m_${Date.now()}_${Math.random().toString(36).substring(2, 7)}` },
       }),
-    onMutate: async (newText) => {
+    onMutate: (text) => {
       setMessageText('');
-      // Optimistic update
-      const tempMsg: MessageItem = {
-        id: `temp_${Date.now()}`,
-        senderType: 'CUSTOMER',
-        channel: 'PORTAL',
-        body: newText,
-        readAt: null,
-        createdAt: new Date().toISOString(),
-      };
-      qc.setQueryData(
-        ['portal', 'conversations', selectedId],
-        (old: ConversationDetail | null | undefined) => {
-          if (!old) return old;
-          return {
-            ...old,
-            messages: [...old.messages, tempMsg],
-          };
-        },
-      );
+      const temp: MessageItem = { id: `temp_${Date.now()}`, senderType: 'CUSTOMER', channel: 'PORTAL', body: text, readAt: null, createdAt: new Date().toISOString() };
+      qc.setQueryData(['portal', 'conversations', selectedId], (old: ConversationDetail | null | undefined) => (old ? { ...old, messages: [...old.messages, temp] } : old));
+      return { temp, text };
+    },
+    onError: (_e, _text, ctx) => {
+      // Take the optimistic bubble back out and give the text back, so nothing is silently lost.
+      qc.setQueryData(['portal', 'conversations', selectedId], (old: ConversationDetail | null | undefined) => (old && ctx ? { ...old, messages: old.messages.filter((m) => m.id !== ctx.temp.id) } : old));
+      if (ctx) setMessageText((cur) => cur || ctx.text);
+      toast.error('Your message was not sent. Please try again.');
     },
     onSuccess: () => {
       refetchDetail();
@@ -250,442 +165,321 @@ export default function PortalMessagesPage() {
     },
   });
 
-  const handleSendMessage = () => {
+  const sendNow = () => {
     const text = messageText.trim();
-    if (!text || !selectedId || sendMutation.isPending) return;
-    sendMutation.mutate(text);
+    if (!text || !selectedId || send.isPending) return;
+    send.mutate(text);
   };
 
-  const activeTopic = activeConv
-    ? TOPIC_LABELS[activeConv.topic] ?? { label: activeConv.topic, color: 'blue' }
-    : null;
-  const activeStatus = activeConv
-    ? STATUS_TAGS[activeConv.status] ?? { label: activeConv.status, color: 'default' }
-    : null;
+  const showThreadOnPhone = !!paramId;
 
   return (
-    <div style={{ maxWidth: 1100, margin: '0 auto', width: '100%' }}>
-      {/* Header bar */}
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          marginBottom: 16,
-          flexWrap: 'wrap',
-          gap: 12,
-        }}
-      >
+    <>
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <Typography.Title level={3} style={{ margin: 0 }}>
-            Customer Messages
-          </Typography.Title>
-          <Typography.Text type="secondary">
-            Chat directly with your Sky Link travel agents and receive trip assistance
-          </Typography.Text>
+          <h1 className="text-xl font-semibold text-navy">Messages</h1>
+          <p className="text-sm text-muted-foreground">Chat with your travel agents and get help with your trips.</p>
         </div>
-        <Button
-          type="primary"
-          icon={<PlusOutlined />}
-          size="large"
-          onClick={() => setModalOpen(true)}
-          style={{ borderRadius: 8, fontWeight: 500 }}
-        >
-          New Conversation
+        <Button onClick={() => setStarting(true)}>
+          <Plus className="size-4" /> New conversation
         </Button>
       </div>
 
-      <Row gutter={[16, 16]}>
-        {/* Left Column: Conversations List */}
-        <Col xs={24} md={8}>
-          <Card
-            bodyStyle={{ padding: 0 }}
-            style={{
-              borderRadius: 12,
-              height: 'calc(100vh - 220px)',
-              minHeight: 520,
-              display: 'flex',
-              flexDirection: 'column',
-              overflow: 'hidden',
-              boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
-            }}
-          >
-            <div
-              style={{
-                padding: '12px 16px',
-                borderBottom: '1px solid #f1f5f9',
-                backgroundColor: '#fafafa',
-                fontWeight: 600,
-                color: '#334155',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-              }}
-            >
-              <span>Recent Conversations</span>
-              <Badge count={conversations?.length ?? 0} style={{ backgroundColor: '#e2e8f0', color: '#475569' }} />
-            </div>
-
-            <div style={{ overflowY: 'auto', flex: 1, padding: 8 }}>
-              {listLoading && <Skeleton active paragraph={{ rows: 6 }} style={{ padding: 12 }} />}
-
-              {!listLoading && (!conversations || conversations.length === 0) && (
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description="No conversations yet"
-                  style={{ marginTop: 60 }}
-                >
-                  <Button type="primary" size="small" onClick={() => setModalOpen(true)}>
+      <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+        {/* Conversations */}
+        <section aria-label="Conversations" className={cn('flex min-h-[28rem] flex-col overflow-hidden rounded-xl border bg-card shadow-card md:h-[calc(100svh-15rem)]', showThreadOnPhone && 'hidden md:flex')}>
+          <div className="flex items-center justify-between border-b bg-surface-muted px-4 py-3 text-sm font-semibold">
+            Recent conversations
+            <span className="rounded-full bg-slate-200 px-2 py-0.5 text-xs text-slate-700 tabular-nums">{conversations?.length ?? 0}</span>
+          </div>
+          <div className="flex-1 overflow-y-auto p-2">
+            {list.isLoading ? (
+              <div aria-busy className="space-y-2 p-2">
+                {[0, 1, 2].map((i) => (
+                  <Skeleton key={i} className="h-16 w-full" />
+                ))}
+              </div>
+            ) : list.isError ? (
+              <ErrorState title="Could not load your conversations" error={list.error} onRetry={() => list.refetch()} />
+            ) : !conversations?.length ? (
+              <EmptyState
+                icon={<MessageSquare className="size-6" />}
+                title="No conversations yet"
+                action={
+                  <Button size="sm" onClick={() => setStarting(true)}>
                     Start your first chat
                   </Button>
-                </Empty>
-              )}
+                }
+              />
+            ) : (
+              <ul className="space-y-1.5">
+                {conversations.map((c) => {
+                  const selected = c.id === selectedId;
+                  return (
+                    <li key={c.id}>
+                      <button
+                        type="button"
+                        onClick={() => open(c.id)}
+                        aria-current={selected || undefined}
+                        className={cn('w-full rounded-lg border p-3 text-left transition-colors hover:bg-accent', selected ? 'border-blue-200 bg-blue-50' : 'border-transparent')}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={cn('text-sm font-semibold', selected && 'text-primary')}>{c.reference}</span>
+                          <span className="text-xs text-muted-foreground">{formatCalendarDate(c.lastMessageAt)}</span>
+                        </div>
+                        <div className="mt-1 flex flex-wrap gap-1.5">
+                          <Pill meta={topicOf(c.topic)} />
+                          <Pill meta={statusOf(c.status)} />
+                        </div>
+                        <div className="mt-1.5 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                          <span className="truncate">{c.lastMessagePreview || c.subject || 'No messages'}</span>
+                          {c.customerUnreadCount > 0 && (
+                            <span className="shrink-0 rounded-full bg-primary px-1.5 text-xs font-semibold text-primary-foreground tabular-nums" aria-label={`${c.customerUnreadCount} unread`}>
+                              {c.customerUnreadCount}
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </section>
 
-              {conversations?.map((item) => {
-                const isSelected = item.id === selectedId;
-                const topicInfo = TOPIC_LABELS[item.topic] ?? { label: item.topic, color: 'blue' };
-                const statusInfo = STATUS_TAGS[item.status] ?? { label: item.status, color: 'default' };
-
-                return (
-                  <div
-                    key={item.id}
-                    onClick={() => {
-                      setSelectedId(item.id);
-                      navigate(`/portal/messages/${item.id}`, { replace: true });
-                    }}
-                    style={{
-                      padding: '12px 14px',
-                      borderRadius: 8,
-                      marginBottom: 6,
-                      cursor: 'pointer',
-                      backgroundColor: isSelected ? '#eff6ff' : '#ffffff',
-                      border: isSelected ? '1px solid #bfdbfe' : '1px solid #f1f5f9',
-                      transition: 'all 0.2s',
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                      <span style={{ fontWeight: 600, fontSize: 13, color: isSelected ? '#1d4ed8' : '#1e293b' }}>
-                        {item.reference}
-                      </span>
-                      <span style={{ fontSize: 11, color: '#94a3b8' }}>
-                        {new Date(item.lastMessageAt).toLocaleDateString([], { month: 'short', day: 'numeric' })}
-                      </span>
-                    </div>
-
-                    <div style={{ display: 'flex', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
-                      <Tag color={topicInfo.color} style={{ fontSize: 11, lineHeight: '18px', margin: 0, borderRadius: 4 }}>
-                        {topicInfo.label}
-                      </Tag>
-                      <Tag color={statusInfo.color} style={{ fontSize: 11, lineHeight: '18px', margin: 0, borderRadius: 4 }}>
-                        {statusInfo.label}
-                      </Tag>
-                    </div>
-
-                    <div
-                      style={{
-                        fontSize: 12,
-                        color: '#64748b',
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                      }}
-                    >
-                      <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {item.lastMessagePreview || item.subject || 'No messages'}
-                      </span>
-                      {item.customerUnreadCount > 0 && (
-                        <Badge count={item.customerUnreadCount} style={{ backgroundColor: '#2563eb', marginLeft: 6 }} />
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </Card>
-        </Col>
-
-        {/* Right Column: Active Conversation Messages */}
-        <Col xs={24} md={16}>
-          <Card
-            bodyStyle={{ padding: 0 }}
-            style={{
-              borderRadius: 12,
-              height: 'calc(100vh - 220px)',
-              minHeight: 520,
-              display: 'flex',
-              flexDirection: 'column',
-              overflow: 'hidden',
-              boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
-            }}
-          >
-            {/* Conversation Header */}
-            {activeConv ? (
-              <div
-                style={{
-                  padding: '14px 20px',
-                  borderBottom: '1px solid #e2e8f0',
-                  backgroundColor: '#ffffff',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  flexWrap: 'wrap',
-                  gap: 8,
-                }}
-              >
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <Typography.Text strong style={{ fontSize: 16 }}>
-                      {activeConv.reference}
-                    </Typography.Text>
-                    {activeTopic && <Tag color={activeTopic.color}>{activeTopic.label}</Tag>}
-                    {activeStatus && <Tag color={activeStatus.color}>{activeStatus.label}</Tag>}
-                  </div>
-                  {activeConv.subject && (
-                    <div style={{ fontSize: 13, color: '#475569', marginTop: 2 }}>{activeConv.subject}</div>
-                  )}
-                  {activeConv.sale && (
-                    <div style={{ fontSize: 12, color: '#0369a1', marginTop: 2 }}>
-                      Linked Booking: <strong>{activeConv.sale.reference}</strong>
-                    </div>
-                  )}
+        {/* Thread */}
+        <section aria-label="Conversation" className={cn('flex min-h-[28rem] flex-col overflow-hidden rounded-xl border bg-card shadow-card md:h-[calc(100svh-15rem)]', !showThreadOnPhone && 'hidden md:flex')}>
+          <div className="flex flex-wrap items-start justify-between gap-2 border-b px-4 py-3">
+            {active ? (
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button variant="ghost" size="icon" className="-ml-2 md:hidden" aria-label="Back to conversations" onClick={() => navigate('/portal/messages', { replace: true })}>
+                    <ArrowLeft className="size-4" />
+                  </Button>
+                  <span className="font-semibold">{active.reference}</span>
+                  <Pill meta={topicOf(active.topic)} />
+                  <Pill meta={statusOf(active.status)} />
                 </div>
-
-                <div style={{ fontSize: 12, color: '#94a3b8', textAlign: 'right' }}>
-                  Started {new Date(activeConv.createdAt).toLocaleDateString()}
-                </div>
+                {active.subject && <p className="mt-0.5 text-sm text-muted-foreground">{active.subject}</p>}
+                {active.sale && <p className="mt-0.5 text-xs text-primary">Linked booking: {active.sale.reference}</p>}
               </div>
             ) : (
-              <div style={{ padding: 16, borderBottom: '1px solid #f1f5f9' }}>
-                <Typography.Text type="secondary">Select a conversation</Typography.Text>
-              </div>
+              <span className="text-sm text-muted-foreground">{detail.isLoading ? 'Loading…' : 'Select a conversation'}</span>
             )}
-
-            {/* Messages Thread Container */}
-            <div
-              style={{
-                flex: 1,
-                overflowY: 'auto',
-                padding: '20px',
-                backgroundColor: '#f8fafc',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 12,
-              }}
-            >
-              {detailLoading && <Skeleton active paragraph={{ rows: 8 }} />}
-
-              {!detailLoading && (!activeConv || activeConv.messages.length === 0) && (
-                <Empty description="No messages in this conversation" style={{ margin: 'auto' }} />
-              )}
-
-              {activeConv?.messages.map((msg) => {
-                const isCustomer = msg.senderType === 'CUSTOMER';
-                const isAgent = msg.senderType === 'AGENT';
-
-                return (
-                  <div
-                    key={msg.id}
-                    style={{
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: isCustomer ? 'flex-end' : 'flex-start',
-                      maxWidth: '100%',
-                    }}
-                  >
-                    {/* Sender label for agents */}
-                    {isAgent && (
-                      <div
-                        style={{
-                          fontSize: 11,
-                          fontWeight: 600,
-                          color: '#475569',
-                          marginBottom: 4,
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 6,
-                        }}
-                      >
-                        <Avatar size={18} icon={<CustomerServiceOutlined />} style={{ backgroundColor: '#2563eb' }} />
-                        <span>{msg.user?.name ?? 'Travel Agent'}</span>
-                        <Tag style={{ fontSize: 10, lineHeight: '14px', padding: '0 4px', margin: 0 }}>
-                          Agent
-                        </Tag>
-                      </div>
-                    )}
-
-                    {/* Bubble */}
-                    <div
-                      style={{
-                        padding: '10px 14px',
-                        borderRadius: isCustomer ? '14px 14px 2px 14px' : '14px 14px 14px 2px',
-                        backgroundColor: isCustomer ? '#2563eb' : '#ffffff',
-                        color: isCustomer ? '#ffffff' : '#1e293b',
-                        maxWidth: '78%',
-                        boxShadow: '0 1px 2px rgba(0,0,0,0.06)',
-                        border: isCustomer ? 'none' : '1px solid #e2e8f0',
-                        wordBreak: 'break-word',
-                        whiteSpace: 'pre-wrap',
-                        fontSize: 13,
-                        lineHeight: '1.5',
-                      }}
-                    >
-                      {msg.body}
-                    </div>
-
-                    {/* Timestamp & channel indicator */}
-                    <div
-                      style={{
-                        fontSize: 11,
-                        color: '#94a3b8',
-                        marginTop: 4,
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 4,
-                      }}
-                    >
-                      <span>{new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                      {msg.channel === 'TELEGRAM' && (
-                        <Tooltip title="Sent via Telegram">
-                          <Tag color="cyan" style={{ fontSize: 9, lineHeight: '12px', padding: '0 2px', margin: 0 }}>
-                            TG
-                          </Tag>
-                        </Tooltip>
-                      )}
-                      {isCustomer && (
-                        <Tooltip title={msg.readAt ? `Read ${new Date(msg.readAt).toLocaleTimeString()}` : 'Delivered'}>
-                          <CheckOutlined style={{ color: msg.readAt ? '#2563eb' : '#94a3b8', fontSize: 10 }} />
-                        </Tooltip>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-              <div ref={messagesEndRef} />
-            </div>
-
-            {/* Input area */}
-            {activeConv && (
-              <div
-                style={{
-                  padding: '12px 16px',
-                  backgroundColor: '#ffffff',
-                  borderTop: '1px solid #e2e8f0',
-                }}
-              >
-                <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end' }}>
-                  <Input.TextArea
-                    value={messageText}
-                    onChange={(e) => setMessageText(e.target.value)}
-                    placeholder="Type your message here… (Press Ctrl+Enter to send)"
-                    autoSize={{ minRows: 1, maxRows: 4 }}
-                    onKeyDown={(e) => {
-                      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                        e.preventDefault();
-                        handleSendMessage();
-                      }
-                    }}
-                    style={{ borderRadius: 8 }}
-                  />
-                  <Button
-                    type="primary"
-                    icon={<SendOutlined />}
-                    onClick={handleSendMessage}
-                    loading={sendMutation.isPending}
-                    disabled={!messageText.trim()}
-                    style={{ borderRadius: 8, height: 38 }}
-                  >
-                    Send
-                  </Button>
-                </div>
-              </div>
-            )}
-          </Card>
-        </Col>
-      </Row>
-
-      {/* New Conversation Modal */}
-      <Modal
-        title={
-          <Space>
-            <MessageOutlined style={{ color: '#2563eb' }} />
-            <span>Start a New Conversation</span>
-          </Space>
-        }
-        open={modalOpen}
-        onCancel={() => setModalOpen(false)}
-        footer={null}
-        destroyOnClose
-      >
-        <Form
-          form={newForm}
-          layout="vertical"
-          onFinish={(values) => createMutation.mutate(values)}
-          initialValues={{ topic: 'GENERAL_INQUIRY' }}
-          style={{ marginTop: 16 }}
-        >
-          <Form.Item
-            name="topic"
-            label="Topic"
-            rules={[{ required: true, message: 'Please select a topic' }]}
-          >
-            <Select>
-              <Select.Option value="GENERAL_INQUIRY">General Inquiry</Select.Option>
-              <Select.Option value="BOOKING">Booking Assistance</Select.Option>
-              <Select.Option value="PAYMENT">Payment & Billing</Select.Option>
-              <Select.Option value="VISA">Visa Documents</Select.Option>
-              <Select.Option value="FLIGHT">Flight Schedules / Changes</Select.Option>
-              <Select.Option value="HOTEL">Hotel Accommodation</Select.Option>
-              <Select.Option value="SUPPORT">Customer Support</Select.Option>
-            </Select>
-          </Form.Item>
-
-          <Form.Item name="saleId" label="Link to Booking (Optional)">
-            <Select placeholder="Select a booking" allowClear>
-              {trips?.map((t) => (
-                <Select.Option key={t.id} value={t.id}>
-                  {t.reference} {t.pnr ? `(PNR ${t.pnr})` : ''}
-                </Select.Option>
-              ))}
-            </Select>
-          </Form.Item>
-
-          <Form.Item name="subject" label="Subject (Optional)">
-            <Input placeholder="e.g. Question about flight baggage allowance" maxLength={150} />
-          </Form.Item>
-
-          <Form.Item
-            name="message"
-            label="Message"
-            rules={[{ required: true, message: 'Please enter your message' }]}
-          >
-            <Input.TextArea
-              rows={4}
-              placeholder="Describe your inquiry or request in detail…"
-              maxLength={3000}
-              showCount
-            />
-          </Form.Item>
-
-          {createMutation.isError && (
-            <Alert
-              type="error"
-              showIcon
-              message="Failed to start conversation. Please try again."
-              style={{ marginBottom: 16 }}
-            />
-          )}
-
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-            <Button onClick={() => setModalOpen(false)}>Cancel</Button>
-            <Button type="primary" htmlType="submit" loading={createMutation.isPending} icon={<SendOutlined />}>
-              Start Conversation
-            </Button>
+            {active && <span className="text-xs text-muted-foreground">Started {formatCalendarDate(active.createdAt)}</span>}
           </div>
+
+          <div className="flex flex-1 flex-col gap-3 overflow-y-auto bg-surface-muted p-4">
+            {detail.isLoading && (
+              <div aria-busy className="space-y-3">
+                <Skeleton className="h-12 w-2/3" />
+                <Skeleton className="ml-auto h-12 w-1/2" />
+              </div>
+            )}
+            {detail.isError && <ErrorState title="Could not load this conversation" error={detail.error} onRetry={() => detail.refetch()} />}
+            {!detail.isLoading && active && active.messages.length === 0 && <p className="m-auto text-sm text-muted-foreground">No messages in this conversation</p>}
+            {active?.messages.map((m) => {
+              const mine = m.senderType === 'CUSTOMER';
+              return (
+                <div key={m.id} className={cn('flex max-w-full flex-col', mine ? 'items-end' : 'items-start')}>
+                  {m.senderType === 'AGENT' && (
+                    <span className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+                      <span className="grid size-5 place-items-center rounded-full bg-primary text-primary-foreground">
+                        <Headset className="size-3" aria-hidden />
+                      </span>
+                      {m.user?.name ?? 'Travel agent'}
+                    </span>
+                  )}
+                  <div
+                    className={cn(
+                      'max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm break-words whitespace-pre-wrap shadow-sm sm:max-w-[78%]',
+                      mine ? 'rounded-br-sm bg-primary text-primary-foreground' : m.senderType === 'SYSTEM' ? 'self-center bg-slate-100 text-slate-700' : 'rounded-bl-sm border bg-card',
+                    )}
+                  >
+                    {m.body}
+                  </div>
+                  <span className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <time dateTime={m.createdAt} title={formatDateTime(m.createdAt)}>
+                      {timeOf(m.createdAt)}
+                    </time>
+                    {m.channel === 'TELEGRAM' && <span className="rounded bg-cyan-50 px-1 text-cyan-800">via Telegram</span>}
+                    {mine &&
+                      (m.readAt ? (
+                        <CheckCheck className="size-3.5 text-primary" aria-label={`Read ${formatDateTime(m.readAt)}`} />
+                      ) : (
+                        <Check className="size-3.5" aria-label="Delivered" />
+                      ))}
+                  </span>
+                </div>
+              );
+            })}
+            <div ref={endRef} />
+          </div>
+
+          {active && (
+            <div className="border-t bg-card p-3">
+              <div className="flex items-end gap-2">
+                <Textarea
+                  aria-label="Your message"
+                  rows={1}
+                  value={messageText}
+                  onChange={(e) => setMessageText(e.target.value)}
+                  placeholder="Type your message (Ctrl+Enter to send)"
+                  className="max-h-32 min-h-10 resize-none"
+                  onKeyDown={(e) => {
+                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                      e.preventDefault();
+                      sendNow();
+                    }
+                  }}
+                />
+                <Button onClick={sendNow} disabled={!messageText.trim() || send.isPending}>
+                  {send.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Send className="size-4" />} Send
+                </Button>
+              </div>
+            </div>
+          )}
+        </section>
+      </div>
+      <p className="mt-3 text-xs text-muted-foreground">Times are Addis Ababa time (EAT).</p>
+
+      {starting && <NewConversationDialog trips={trips.data ?? []} onClose={() => setStarting(false)} onCreated={(id) => open(id)} />}
+    </>
+  );
+}
+
+const newSchema = z.object({
+  topic: z.string().min(1, 'Please select a topic'),
+  saleId: z.string().optional(),
+  subject: z.string().max(150),
+  message: z.string().trim().min(1, 'Please enter your message').max(3000),
+});
+type NewValues = z.infer<typeof newSchema>;
+
+function NewConversationDialog({ trips, onClose, onCreated }: { trips: TripOption[]; onClose: () => void; onCreated: (id: string) => void }) {
+  const qc = useQueryClient();
+  const form = useForm<NewValues>({ resolver: zodResolver(newSchema), defaultValues: { topic: 'GENERAL_INQUIRY', subject: '', message: '' } });
+  const create = useMutation({
+    mutationFn: (v: NewValues) =>
+      portalFetch<ConversationDetail>('/portal/conversations', {
+        method: 'POST',
+        body: {
+          topic: v.topic,
+          subject: v.subject.trim() || undefined,
+          message: v.message.trim(),
+          saleId: v.saleId || undefined,
+          clientTempId: `c_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+        },
+      }),
+    onSuccess: (c) => {
+      qc.invalidateQueries({ queryKey: ['portal', 'conversations'] });
+      onClose();
+      onCreated(c.id);
+    },
+  });
+  const message = form.watch('message');
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Start a new conversation</DialogTitle>
+          <DialogDescription>A travel agent will reply here, and on Telegram if you linked it.</DialogDescription>
+        </DialogHeader>
+        <Form {...form}>
+          <form id="new-conversation" onSubmit={form.handleSubmit((v) => !create.isPending && create.mutate(v))} noValidate className="space-y-4">
+            <FormField
+              control={form.control}
+              name="topic"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Topic</FormLabel>
+                  <Select value={field.value} onValueChange={field.onChange}>
+                    <FormControl>
+                      <SelectTrigger className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                      {Object.entries(TOPICS).map(([k, t]) => (
+                        <SelectItem key={k} value={k}>
+                          {t.long}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="saleId"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Link to a booking (optional)</FormLabel>
+                  <Select value={field.value ?? NONE} onValueChange={(v) => field.onChange(v === NONE ? undefined : v)}>
+                    <FormControl>
+                      <SelectTrigger className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                    </FormControl>
+                    <SelectContent>
+                      <SelectItem value={NONE}>No booking</SelectItem>
+                      {trips.map((t) => (
+                        <SelectItem key={t.id} value={t.id}>
+                          {t.reference}
+                          {t.pnr ? ` (PNR ${t.pnr})` : ''}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="subject"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Subject (optional)</FormLabel>
+                  <FormControl>
+                    <Input maxLength={150} placeholder="e.g. Question about baggage allowance" {...field} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="message"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Message</FormLabel>
+                  <FormControl>
+                    <Textarea rows={4} maxLength={3000} placeholder="Describe your question or request" {...field} />
+                  </FormControl>
+                  <p className="text-xs text-muted-foreground">{message.length} / 3,000</p>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            {create.isError && (
+              <p role="alert" className="text-sm text-destructive">
+                Could not start the conversation. Please try again.
+              </p>
+            )}
+          </form>
         </Form>
-      </Modal>
-    </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" form="new-conversation" disabled={create.isPending}>
+            {create.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Send className="size-4" />} Start conversation
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -1,171 +1,227 @@
-import { Alert, Button, Card, Col, DatePicker, Divider, Form, Input, InputNumber, Row, message } from 'antd';
-import dayjs, { type Dayjs } from 'dayjs';
-import { Plus, Trash2 } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
-import PageHeader from '../../layout/PageHeader';
-import { DATE_PICKER_FORMAT, formatMoney } from '../../lib/format';
-import { SALES_ROLES } from '../../lib/permissions';
+import { useMemo, useRef, useState } from 'react';
+import { useFieldArray, useForm, useWatch, type Resolver } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { AlertCircle, Info, Plus, Trash2 } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { toast } from 'sonner';
+import { DatePicker, DateTimePicker } from '@/components/app/DatePickers';
+import { FormActions, FormSection, SubmitButton } from '@/components/app/FormSection';
+import { PageHeader } from '@/components/app/PageHeader';
+import { Button } from '@/components/ui/button';
+import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+import { applyApiErrors, errorText } from '@/lib/errors';
+import { formatMoney, isoToEatParts } from '@/lib/format';
+import { SALES_ROLES } from '@/lib/permissions';
 import CustomerPicker from '../customers/CustomerPicker';
-import { StaffPicker, errorText, useStaff } from '../shared/common';
-import { useCreateSale, type CreateSalePayload } from './api';
+import { StaffCombobox, useStaff } from '../shared/records';
+import { useCreateSale } from './api';
+import { EMPTY_SALE, EMPTY_SEGMENT, salePreview, saleSchema, toCreateSalePayload, type SaleFormValues } from './saleForm';
 
-interface SegmentForm {
-  airline: string;
-  flightNo: string;
-  origin: string;
-  destination: string;
-  depart: Dayjs;
-  arrive: Dayjs;
-  travelClass: string;
-}
-interface SaleForm {
-  customerId: string;
-  salesAgentId?: string;
-  saleDate?: Dayjs;
-  paymentDueDate?: Dayjs;
-  pnr?: string;
-  currency: string;
-  subtotal: number;
-  serviceFee?: number;
-  discount?: number;
-  discountReason?: string;
-  taxRate?: number;
-  notes?: string;
-  segments: SegmentForm[];
-}
-
-const IATA = { pattern: /^[A-Za-z]{3}$/, message: '3 letters' };
-const upper = (v: string) => v?.toUpperCase();
+const Req = () => <span className="text-destructive">*</span>;
+const todayEat = () => isoToEatParts(new Date().toISOString()).date;
+const MAX_FLIGHTS = 16;
 
 export default function SaleFormPage() {
   const navigate = useNavigate();
-  const [form] = Form.useForm<SaleForm>();
   const create = useCreateSale();
   const { allowed: canPickStaff } = useStaff([]);
-  const v = Form.useWatch([], form);
-  const gross = (v?.subtotal ?? 0) + (v?.serviceFee ?? 0) - (v?.discount ?? 0);
-  const preview = gross + (gross * (v?.taxRate ?? 0)) / 100;
+  const [generalError, setGeneralError] = useState<string>();
+  const inFlight = useRef(false);
+  const schema = useMemo(() => saleSchema({ today: todayEat() }), []);
+  const form = useForm<SaleFormValues>({ resolver: zodResolver(schema) as unknown as Resolver<SaleFormValues>, defaultValues: { ...EMPTY_SALE, saleDate: todayEat() } });
+  const segments = useFieldArray({ control: form.control, name: 'segments' });
+  const [subtotal, serviceFee, discount, taxRate, currency] = useWatch({ control: form.control, name: ['subtotal', 'serviceFee', 'discount', 'taxRate', 'currency'] });
+  const preview = salePreview({ subtotal, serviceFee, discount, taxRate });
 
-  const submit = async (f: SaleForm) => {
-    const body: CreateSalePayload = {
-      customerId: f.customerId,
-      salesAgentId: f.salesAgentId,
-      saleDate: f.saleDate?.format('YYYY-MM-DD'),
-      paymentDueDate: f.paymentDueDate?.format('YYYY-MM-DD'),
-      pnr: f.pnr?.trim().toUpperCase() || undefined,
-      currency: f.currency.toUpperCase(),
-      subtotal: f.subtotal,
-      serviceFee: f.serviceFee ?? undefined,
-      discount: f.discount || undefined,
-      discountReason: f.discount ? f.discountReason?.trim() : undefined,
-      taxRate: f.taxRate ?? undefined,
-      notes: f.notes?.trim() || undefined,
-      segments: f.segments.map((s) => ({
-        airline: s.airline.trim(),
-        flightNo: s.flightNo.trim().toUpperCase(),
-        origin: s.origin.toUpperCase(),
-        destination: s.destination.toUpperCase(),
-        departAt: s.depart.toISOString(),
-        arriveAt: s.arrive.toISOString(),
-        travelClass: s.travelClass.trim(),
-      })),
-    };
+  const submit = async (v: SaleFormValues) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setGeneralError(undefined);
     try {
-      const sale = await create.mutateAsync(body);
-      message.success(`Sale ${sale.reference} created`);
+      const sale = await create.mutateAsync(toCreateSalePayload(v));
+      toast.success(`Sale ${sale.reference} created`);
       navigate(`/sales/${sale.id}`);
     } catch (e) {
-      message.error(errorText(e, 'Could not create the sale.'));
+      if (!applyApiErrors(form, e)) setGeneralError(errorText(e, 'Could not create the sale.'));
+    } finally {
+      inFlight.current = false;
     }
   };
+
+  const text = (name: Parameters<typeof form.register>[0], label: React.ReactNode, props: React.ComponentProps<typeof Input> = {}, opts: { upper?: boolean; className?: string; hint?: string } = {}) => (
+    <FormField
+      control={form.control}
+      name={name}
+      render={({ field }) => (
+        <FormItem className={opts.className}>
+          <FormLabel>{label}</FormLabel>
+          <FormControl>
+            <Input {...props} {...field} value={(field.value as string) ?? ''} onChange={(e) => field.onChange(opts.upper ? e.target.value.toUpperCase() : e.target.value)} />
+          </FormControl>
+          {opts.hint && <FormDescription>{opts.hint}</FormDescription>}
+          <FormMessage />
+        </FormItem>
+      )}
+    />
+  );
+  const money = { type: 'number', inputMode: 'decimal', min: 0, step: '0.01' } as const;
+  const segmentsError = form.formState.errors.segments?.root?.message ?? form.formState.errors.segments?.message;
 
   return (
     <>
       <PageHeader title="New sale" subtitle="A booking that did not start as an inquiry." crumbs={[{ label: 'Home', to: '/' }, { label: 'Sales', to: '/sales' }, { label: 'New' }]} />
-      <Alert type="info" showIcon style={{ marginBottom: 16, maxWidth: 960 }} message="Most sales are created from an inquiry with “Convert to sale”, which copies the flights and price for you." />
-      <Card className="modern-card" style={{ maxWidth: 960 }}>
-        <Form<SaleForm>
-          form={form}
-          layout="vertical"
-          requiredMark="optional"
-          onFinish={submit}
-          initialValues={{ currency: 'ETB', saleDate: dayjs(), segments: [{ travelClass: 'Economy' }] as unknown as SegmentForm[] }}
-        >
-          <Row gutter={16}>
-            <Col xs={24} md={canPickStaff ? 12 : 24}>
-              <Form.Item name="customerId" label="Customer" rules={[{ required: true, message: 'Choose the customer' }]}><CustomerPicker /></Form.Item>
-            </Col>
-            {canPickStaff && (
-              <Col xs={24} md={12}>
-                <Form.Item name="salesAgentId" label="Sales agent" extra="Leave empty to own it yourself.">
-                  <StaffPicker roles={SALES_ROLES} placeholder="Me" />
-                </Form.Item>
-              </Col>
-            )}
-          </Row>
+      <div role="note" className="mb-4 flex gap-2 rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900">
+        <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
+        Most sales are created from an inquiry with “Convert to sale”, which copies the flights and price for you.
+      </div>
 
-          <Divider orientation="left" plain>Flights</Divider>
-          <Form.List name="segments" rules={[{ validator: (_, s) => (s?.length ? Promise.resolve() : Promise.reject(new Error('Add at least one flight'))) }]}>
-            {(fields, { add, remove }, { errors }) => (
-              <>
-                {fields.map((f, i) => (
-                  <Card key={f.key} size="small" style={{ marginBottom: 12, background: '#f8fafc' }} title={`Flight ${i + 1}`} extra={fields.length > 1 && <Button type="text" danger icon={<Trash2 size={14} />} aria-label={`Remove flight ${i + 1}`} onClick={() => remove(f.name)} />}>
-                    <Row gutter={12}>
-                      <Col xs={24} md={8}><Form.Item name={[f.name, 'airline']} label="Airline" rules={[{ required: true, whitespace: true }]}><Input maxLength={100} /></Form.Item></Col>
-                      <Col xs={12} md={4}><Form.Item name={[f.name, 'flightNo']} label="Flight no." normalize={upper} rules={[{ required: true }, { pattern: /^[A-Za-z0-9]{2}\s?\d{1,4}[A-Za-z]?$/, message: 'e.g. ET 600' }]}><Input maxLength={8} placeholder="ET 600" /></Form.Item></Col>
-                      <Col xs={6} md={3}><Form.Item name={[f.name, 'origin']} label="From" normalize={upper} rules={[{ required: true, message: 'Required' }, IATA]}><Input maxLength={3} /></Form.Item></Col>
-                      <Col xs={6} md={3}><Form.Item name={[f.name, 'destination']} label="To" normalize={upper} rules={[{ required: true, message: 'Required' }, IATA]}><Input maxLength={3} /></Form.Item></Col>
-                      <Col xs={24} md={6}><Form.Item name={[f.name, 'travelClass']} label="Class" rules={[{ required: true, whitespace: true }]}><Input maxLength={50} /></Form.Item></Col>
-                    </Row>
-                    <Row gutter={12}>
-                      <Col xs={24} md={12}><Form.Item name={[f.name, 'depart']} label="Departs (EAT)" rules={[{ required: true }]}><DatePicker showTime={{ format: 'HH:mm' }} format={`${DATE_PICKER_FORMAT} HH:mm`} style={{ width: '100%' }} /></Form.Item></Col>
-                      <Col xs={24} md={12}>
-                        <Form.Item
-                          name={[f.name, 'arrive']}
-                          label="Arrives (EAT)"
-                          dependencies={[['segments', f.name, 'depart']]}
-                          rules={[{ required: true }, ({ getFieldValue }) => ({ validator: (_, a: Dayjs) => { const d = getFieldValue(['segments', f.name, 'depart']); return a && d && !a.isAfter(d) ? Promise.reject(new Error('Must be after departure')) : Promise.resolve(); } })]}
-                        >
-                          <DatePicker showTime={{ format: 'HH:mm' }} format={`${DATE_PICKER_FORMAT} HH:mm`} style={{ width: '100%' }} />
-                        </Form.Item>
-                      </Col>
-                    </Row>
-                  </Card>
-                ))}
-                <Button icon={<Plus size={16} />} onClick={() => add({ travelClass: 'Economy' })} disabled={fields.length >= 16}>Add flight</Button>
-                <Form.ErrorList errors={errors} />
-              </>
-            )}
-          </Form.List>
-
-          <Divider orientation="left" plain>Price and dates</Divider>
-          <Row gutter={16}>
-            <Col xs={12} md={6}><Form.Item name="subtotal" label="Fares total" rules={[{ required: true, message: 'Required' }]}><InputNumber min={0} precision={2} style={{ width: '100%' }} /></Form.Item></Col>
-            <Col xs={12} md={6}><Form.Item name="serviceFee" label="Service fee"><InputNumber min={0} precision={2} style={{ width: '100%' }} /></Form.Item></Col>
-            <Col xs={12} md={4}><Form.Item name="currency" label="Currency" normalize={upper} rules={[{ required: true }, IATA]}><Input maxLength={3} /></Form.Item></Col>
-            <Col xs={12} md={4}><Form.Item name="taxRate" label="Tax %"><InputNumber min={0} max={100} precision={2} style={{ width: '100%' }} /></Form.Item></Col>
-            <Col xs={24} md={4}><Form.Item name="discount" label="Discount"><InputNumber min={0} precision={2} style={{ width: '100%' }} /></Form.Item></Col>
-          </Row>
-          {!!v?.discount && (
-            <Form.Item name="discountReason" label="Discount reason" rules={[{ required: true, whitespace: true, message: 'Say why the discount was given' }]}><Input maxLength={500} /></Form.Item>
+      <Form {...form}>
+        <form onSubmit={form.handleSubmit(submit)} noValidate className="rounded-xl border bg-card p-4 shadow-card sm:p-6 lg:p-8">
+          {generalError && (
+            <div role="alert" className="mb-6 flex gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+              <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden /> {generalError}
+            </div>
           )}
-          <Row gutter={16}>
-            <Col xs={24} md={6}><Form.Item name="saleDate" label="Sale date"><DatePicker format={DATE_PICKER_FORMAT} style={{ width: '100%' }} disabledDate={(d) => d.isAfter(dayjs())} /></Form.Item></Col>
-            <Col xs={24} md={6}><Form.Item name="paymentDueDate" label="Payment due"><DatePicker format={DATE_PICKER_FORMAT} style={{ width: '100%' }} /></Form.Item></Col>
-            <Col xs={24} md={6}><Form.Item name="pnr" label="PNR" normalize={upper} rules={[{ pattern: /^[A-Za-z0-9]{5,8}$/, message: '5–8 letters or digits' }]}><Input maxLength={8} /></Form.Item></Col>
-            <Col xs={24} md={6}>
-              <Form.Item label="Amount due (preview)">
-                <b style={{ fontSize: 16 }}>{formatMoney(preview > 0 ? preview : 0, v?.currency)}</b>
-              </Form.Item>
-            </Col>
-          </Row>
-          <Form.Item name="notes" label="Notes"><Input.TextArea rows={2} maxLength={5000} /></Form.Item>
-          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-            <Button onClick={() => navigate('/sales')}>Cancel</Button>
-            <Button type="primary" htmlType="submit" loading={create.isPending}>Create sale</Button>
-          </div>
-        </Form>
-      </Card>
+
+          <FormSection title="Customer" description="Who the booking is for and who owns it.">
+            <FormField
+              control={form.control}
+              name="customerId"
+              render={({ field, fieldState }) => (
+                <FormItem className={canPickStaff ? undefined : 'lg:col-span-2'}>
+                  <FormLabel>
+                    Customer <Req />
+                  </FormLabel>
+                  <CustomerPicker id="customerId" value={field.value} onChange={field.onChange} invalid={!!fieldState.error} />
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            {canPickStaff && (
+              <FormField
+                control={form.control}
+                name="salesAgentId"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Sales agent</FormLabel>
+                    <StaffCombobox id="salesAgentId" roles={SALES_ROLES} value={field.value} onChange={field.onChange} placeholder="Me" />
+                    <FormDescription>Leave empty to own it yourself.</FormDescription>
+                  </FormItem>
+                )}
+              />
+            )}
+          </FormSection>
+
+          <FormSection title="Flights" description="In travel order. Times are Addis Ababa time (EAT)." columns={1}>
+            <div className="space-y-4">
+              {segments.fields.map((f, i) => (
+                <fieldset key={f.id} aria-label={`Flight ${i + 1}`} className="rounded-lg border bg-surface-muted/60 p-4">
+                  <div className="mb-3 flex items-center justify-between">
+                    <span aria-hidden className="text-sm font-semibold text-navy">Flight {i + 1}</span>
+                    {segments.fields.length > 1 && (
+                      <Button type="button" variant="ghost" size="icon" className="text-destructive hover:text-destructive" aria-label={`Remove flight ${i + 1}`} onClick={() => segments.remove(i)}>
+                        <Trash2 className="size-4" />
+                      </Button>
+                    )}
+                  </div>
+                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr_1.5fr]">
+                    {text(`segments.${i}.airline`, <>Airline <Req /></>, { maxLength: 100 }, { className: 'sm:col-span-2 lg:col-span-1' })}
+                    {text(`segments.${i}.flightNo`, <>Flight no. <Req /></>, { maxLength: 8, placeholder: 'ET 600' }, { upper: true })}
+                    {text(`segments.${i}.origin`, <>From <Req /></>, { maxLength: 3, placeholder: 'ADD', className: 'font-mono uppercase' }, { upper: true })}
+                    {text(`segments.${i}.destination`, <>To <Req /></>, { maxLength: 3, placeholder: 'DXB', className: 'font-mono uppercase' }, { upper: true })}
+                    {text(`segments.${i}.travelClass`, <>Class <Req /></>, { maxLength: 50 })}
+                  </div>
+                  <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                    {(['departAt', 'arriveAt'] as const).map((k) => (
+                      <FormField
+                        key={k}
+                        control={form.control}
+                        name={`segments.${i}.${k}`}
+                        render={({ field, fieldState }) => (
+                          <FormItem>
+                            <FormLabel>
+                              {k === 'departAt' ? 'Departs (EAT)' : 'Arrives (EAT)'} <Req />
+                            </FormLabel>
+                            <DateTimePicker id={`segments-${i}-${k}`} value={field.value} onChange={field.onChange} invalid={!!fieldState.error} />
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                    ))}
+                  </div>
+                </fieldset>
+              ))}
+              <div className="flex flex-wrap items-center gap-3">
+                <Button type="button" variant="outline" disabled={segments.fields.length >= MAX_FLIGHTS} onClick={() => segments.append({ ...EMPTY_SEGMENT })}>
+                  <Plus className="size-4" /> Add flight
+                </Button>
+                {segmentsError && <p className="text-sm text-destructive">{segmentsError}</p>}
+              </div>
+            </div>
+          </FormSection>
+
+          <FormSection title="Price" description="The amount due is calculated by the system." columns={3}>
+            {text('subtotal', <>Fares total <Req /></>, money)}
+            {text('serviceFee', 'Service fee', money)}
+            {text('currency', <>Currency <Req /></>, { maxLength: 3, className: 'font-mono uppercase' }, { upper: true })}
+            {text('discount', 'Discount', money)}
+            {text('taxRate', 'Tax %', { ...money, max: 100 })}
+            <div className="rounded-lg bg-surface-muted p-3">
+              <div className="text-xs text-muted-foreground">Amount due (preview)</div>
+              <div className="text-lg font-semibold tabular-nums">{formatMoney(preview, (currency ?? '').toUpperCase() || undefined)}</div>
+            </div>
+            {Number(discount) > 0 && text('discountReason', <>Discount reason <Req /></>, { maxLength: 500 }, { className: 'sm:col-span-3' })}
+          </FormSection>
+
+          <FormSection title="Booking details" description="Dates, the airline booking code and notes." columns={3}>
+            <FormField
+              control={form.control}
+              name="saleDate"
+              render={({ field, fieldState }) => (
+                <FormItem>
+                  <FormLabel>Sale date</FormLabel>
+                  <DatePicker id="saleDate" value={field.value} onChange={field.onChange} invalid={!!fieldState.error} disabled={(d) => d > new Date(`${todayEat()}T23:59:59`)} />
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="paymentDueDate"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Payment due</FormLabel>
+                  <DatePicker id="paymentDueDate" value={field.value} onChange={field.onChange} placeholder="No due date" />
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            {text('pnr', 'PNR', { maxLength: 8, placeholder: 'Airline booking code', className: 'font-mono uppercase' }, { upper: true })}
+            <FormField
+              control={form.control}
+              name="notes"
+              render={({ field }) => (
+                <FormItem className="sm:col-span-3">
+                  <FormLabel>Notes</FormLabel>
+                  <FormControl>
+                    <Textarea rows={2} maxLength={5000} {...field} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </FormSection>
+
+          <FormActions>
+            <Button asChild type="button" variant="outline">
+              <Link to="/sales">Cancel</Link>
+            </Button>
+            <SubmitButton pending={form.formState.isSubmitting || create.isPending}>Create sale</SubmitButton>
+          </FormActions>
+        </form>
+      </Form>
     </>
   );
 }

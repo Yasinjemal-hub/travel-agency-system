@@ -1,78 +1,29 @@
-import {
-  Alert,
-  Avatar,
-  Breadcrumb,
-  Button,
-  Card,
-  Result,
-  Skeleton,
-  Space,
-  Tabs,
-  Tag,
-  Typography,
-} from 'antd';
-import {
-  CalendarOutlined,
-  CompassOutlined,
-  CustomerServiceOutlined,
-  DollarOutlined,
-  HistoryOutlined,
-  MailOutlined,
-  MessageOutlined,
-  PhoneOutlined,
-  ReloadOutlined,
-  SendOutlined,
-  UserOutlined,
-} from '@ant-design/icons';
+import { AlertTriangle, CalendarDays, CreditCard, History, Inbox, LifeBuoy, Mail, MessageSquare, Phone, Plane, Receipt, Send, UserRound } from 'lucide-react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { ApiError } from '../../lib/api';
-import { formatDate } from '../../lib/format';
+import { PageHeader } from '@/components/app/PageHeader';
+import { StatCard } from '@/components/app/StatCard';
+import { EmptyState, ErrorState } from '@/components/app/States';
+import { Avatar, AvatarFallback } from '@/components/ui/avatar';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { ApiError } from '@/lib/api';
+import { formatDate } from '@/lib/format';
+import { cn } from '@/lib/utils';
 import { useCustomer } from './api';
+import { avatarTone, initials } from './CustomerListPage';
+import AccountAgent from './profile/AccountAgent';
 import CustomerActions from './profile/CustomerActions';
 import OverviewTab from './profile/OverviewTab';
-import { InquiriesTab, PaymentsTab, SalesTab, SupportTab } from './profile/RecordTabs';
 import { formatAmount, paymentLines, totalSpentByCurrency } from './profile/paymentSummary';
+import { InquiriesTab, PaymentsTab, SalesTab, SupportTab } from './profile/RecordTabs';
 import TelegramTab from './profile/TelegramTab';
 import TimelineTab from './profile/TimelineTab';
 import TravelTab from './profile/TravelTab';
 
-export const PROFILE_TABS = [
-  'overview',
-  'inquiries',
-  'sales',
-  'payments',
-  'travel',
-  'support',
-  'telegram',
-  'timeline',
-] as const;
+export const PROFILE_TABS = ['overview', 'inquiries', 'sales', 'payments', 'travel', 'support', 'telegram', 'timeline'] as const;
 export type ProfileTab = (typeof PROFILE_TABS)[number];
-export const parseTab = (v: string | null): ProfileTab =>
-  (PROFILE_TABS as readonly string[]).includes(v ?? '') ? (v as ProfileTab) : 'overview';
-
-const AVATAR_COLORS = [
-  '#2563eb',
-  '#0d9488',
-  '#7c3aed',
-  '#db2777',
-  '#ea580c',
-  '#0284c7',
-  '#4f46e5',
-];
-
-function getAvatarColor(name: string) {
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) {
-    hash = name.charCodeAt(i) + ((hash << 5) - hash);
-  }
-  return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
-}
-
-function getInitials(name: string) {
-  const parts = name.trim().split(/\s+/);
-  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-  return name.slice(0, 2).toUpperCase();
-}
+export const parseTab = (v: string | null): ProfileTab => ((PROFILE_TABS as readonly string[]).includes(v ?? '') ? (v as ProfileTab) : 'overview');
 
 export default function CustomerDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -80,254 +31,130 @@ export default function CustomerDetailPage() {
   const tab = parseTab(searchParams.get('tab'));
   const { data: c, isPending, isError, error, refetch } = useCustomer(id);
 
-  if (isPending) return <Skeleton active paragraph={{ rows: 12 }} />;
-
-
+  if (isPending)
+    return (
+      <div aria-busy className="space-y-4">
+        <Skeleton className="h-8 w-72" />
+        <Skeleton className="h-28 w-full rounded-xl" />
+        <Skeleton className="h-72 w-full rounded-xl" />
+      </div>
+    );
   if (isError) {
     const status = (error as ApiError).status;
-    if (status === 404 || status === 400) {
-      return (
-        <Result
-          status="404"
-          title="Customer not found"
-          subTitle="The customer ID you requested does not exist or has been removed."
-          extra={
-            <Link to="/customers">
-              <Button type="primary" style={{ borderRadius: 6 }}>
-                Back to directory
-              </Button>
-            </Link>
-          }
-        />
-      );
-    }
+    const notFound = status === 404 || status === 400;
     return (
-      <Alert
-        type="error"
-        showIcon
-        message="Could not load customer profile"
-        description={(error as Error).message}
-        action={
-          <Button size="small" icon={<ReloadOutlined />} onClick={() => refetch()}>
-            Retry
-          </Button>
-        }
-      />
+      <div className="rounded-xl border bg-card shadow-card">
+        {notFound ? (
+          <EmptyState
+            title="Customer not found"
+            description="This customer does not exist or has been removed."
+            action={
+              <Button asChild>
+                <Link to="/customers">Back to customers</Link>
+              </Button>
+            }
+          />
+        ) : (
+          <ErrorState title="Could not load the customer profile" error={error} onRetry={() => refetch()} />
+        )}
+      </div>
     );
   }
 
   const payments = paymentLines(c);
   const spent = totalSpentByCurrency(payments);
+  const tabs: { key: ProfileTab; label: string; icon: typeof UserRound; count?: number; content: React.ReactNode }[] = [
+    { key: 'overview', label: 'Overview', icon: UserRound, content: <OverviewTab c={c} /> },
+    { key: 'inquiries', label: 'Inquiries', icon: Plane, count: c.inquiries.length, content: <InquiriesTab c={c} /> },
+    { key: 'sales', label: 'Bookings & sales', icon: Receipt, count: c.sales.length, content: <SalesTab c={c} /> },
+    { key: 'payments', label: 'Payments', icon: CreditCard, count: payments.length, content: <PaymentsTab c={c} /> },
+    { key: 'travel', label: 'Flight history', icon: CalendarDays, content: <TravelTab customerId={c.id} /> },
+    { key: 'support', label: 'Support cases', icon: LifeBuoy, count: c.supportCases.length, content: <SupportTab c={c} /> },
+    { key: 'telegram', label: 'Telegram messages', icon: MessageSquare, content: <TelegramTab c={c} /> },
+    { key: 'timeline', label: 'Audit timeline', icon: History, content: <TimelineTab customerId={c.id} /> },
+  ];
 
   return (
-    <Space direction="vertical" size="large" style={{ width: '100%' }}>
-      {/* Breadcrumb Navigation */}
-      <Breadcrumb
-        items={[
-          { title: <Link to="/">Home</Link> },
-          { title: <Link to="/customers">Customer Management</Link> },
-          { title: c.fullName },
-        ]}
-      />
+    <>
+      <PageHeader title={c.fullName} crumbs={[{ label: 'Home', to: '/' }, { label: 'Customers', to: '/customers' }, { label: c.fullName }]} actions={<CustomerActions c={c} />} />
 
-      {/* Hero Header Card */}
-      <div className="customer-hero">
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'flex-start',
-            gap: 20,
-            flexWrap: 'wrap',
-          }}
-        >
-          <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
-            <Avatar
-              size={{ xs: 48, sm: 56, md: 68 }}
-              style={{
-                backgroundColor: getAvatarColor(c.fullName),
-                fontSize: 22,
-                fontWeight: 700,
-                boxShadow: '0 4px 10px rgba(0,0,0,0.12)',
-                flexShrink: 0,
-              }}
+      <section className="card-lift mb-6 flex flex-col gap-4 rounded-xl border bg-card p-5 shadow-card sm:flex-row sm:items-center">
+        <Avatar className="size-14">
+          <AvatarFallback className="text-lg font-semibold text-white" style={{ background: avatarTone(c.fullName) }}>
+            {initials(c.fullName)}
+          </AvatarFallback>
+        </Avatar>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset',
+                c.isActive ? 'bg-green-50 text-green-700 ring-green-600/20' : 'bg-slate-100 text-slate-600 ring-slate-500/20',
+              )}
             >
-              {getInitials(c.fullName)}
-            </Avatar>
-            <div style={{ minWidth: 0 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <Typography.Title
-                  level={2}
-                  style={{
-                    margin: 0,
-                    fontWeight: 700,
-                    color: '#0f172a',
-                    fontSize: 'clamp(20px, 4vw, 28px)',
-                  }}
-                >
-                  {c.fullName}
-                </Typography.Title>
-                <span
-                  className={`status-pill ${c.isActive ? 'status-pill-active' : 'status-pill-inactive'}`}
-                >
-                  <span className={`status-dot ${c.isActive ? 'status-dot-active' : 'status-dot-inactive'}`} />
-                  {c.isActive ? 'Active Client' : 'Deactivated'}
-                </span>
-                {c.telegramStatus.isLinked && (
-                  <Tag
-                    color="cyan"
-                    icon={<SendOutlined />}
-                    style={{ borderRadius: 12, padding: '2px 10px', fontWeight: 500 }}
-                  >
-                    Telegram{c.telegramStatus.username ? ` @${c.telegramStatus.username}` : ' Linked'}
-                  </Tag>
-                )}
-              </div>
-
-              {/* Quick Contact Bar */}
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 16,
-                  marginTop: 10,
-                  flexWrap: 'wrap',
-                  color: '#475569',
-                  fontSize: 13,
-                }}
-              >
-                <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 500 }}>
-                  <PhoneOutlined style={{ color: '#2563eb' }} />
-                  {c.phone}
-                </span>
-                {c.email && (
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <MailOutlined style={{ color: '#2563eb' }} />
-                    {c.email}
-                  </span>
-                )}
-                <span style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#94a3b8' }}>
-                  <CalendarOutlined />
-                  Member since {formatDate(c.createdAt)}
-                </span>
-              </div>
-            </div>
+              <span className={cn('size-1.5 rounded-full', c.isActive ? 'bg-green-600' : 'bg-slate-400')} aria-hidden />
+              {c.isActive ? 'Active client' : 'Deactivated'}
+            </span>
+            {c.telegramStatus.isLinked && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-800 ring-1 ring-sky-600/20 ring-inset">
+                <Send className="size-3" aria-hidden /> Telegram{c.telegramStatus.username ? ` @${c.telegramStatus.username}` : ' linked'}
+              </span>
+            )}
           </div>
-
-          {/* Action Buttons */}
-          <CustomerActions c={c} />
-        </div>
-      </div>
-
-      {/* Summary strip: money and activity at a glance */}
-      <section aria-label="Customer summary" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 16 }}>
-        <div className="stat-card">
-          <div>
-            <div className="stat-label">Total amount spent</div>
-            {spent.length ? spent.map((t) => <div key={t.currency} className="stat-value" style={{ fontSize: 22 }}>{formatAmount(t.amount, t.currency)}</div>) : <div className="stat-value">–</div>}
-            <div className="stat-hint">Confirmed payments only</div>
+          <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-sm text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+              <Phone className="size-4 text-primary" aria-hidden /> {c.phone}
+            </span>
+            {c.email && (
+              <span className="inline-flex min-w-0 items-center gap-1.5 break-all">
+                <Mail className="size-4 shrink-0 text-primary" aria-hidden /> {c.email}
+              </span>
+            )}
+            <span className="inline-flex items-center gap-1.5">
+              <CalendarDays className="size-4" aria-hidden /> Customer since {formatDate(c.createdAt)}
+            </span>
+          </div>
+          <div className="mt-2">
+            <AccountAgent c={c} />
           </div>
         </div>
-        <div className="stat-card"><div><div className="stat-label">Bookings</div><div className="stat-value">{c.sales.length}</div></div></div>
-        <div className="stat-card"><div><div className="stat-label">Payments</div><div className="stat-value">{payments.length}</div></div></div>
-        <div className="stat-card"><div><div className="stat-label">Inquiries · Support cases</div><div className="stat-value">{c.inquiries.length} · {c.supportCases.length}</div></div></div>
       </section>
 
-      {/* Deactivated Notice */}
+      <section aria-label="Customer summary" className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard label="Total spent" value={spent.length ? spent.map((t) => formatAmount(t.amount, t.currency)).join(' · ') : undefined} hint="Confirmed payments only" tone="success" icon={<CreditCard className="size-5" />} />
+        <StatCard label="Bookings" value={c.sales.length} icon={<Receipt className="size-5" />} />
+        <StatCard label="Payments" value={payments.length} tone="sky" icon={<CreditCard className="size-5" />} />
+        <StatCard label="Inquiries · support cases" value={`${c.inquiries.length} · ${c.supportCases.length}`} tone="accent" icon={<Inbox className="size-5" />} />
+      </section>
+
       {!c.isActive && (
-        <Alert
-          type="warning"
-          showIcon
-          message="Account is currently deactivated"
-          description="This customer is hidden from lookup selectors and sales creation, but their full history, tickets, and messages are preserved. Use the 'Reactivate' option in the actions menu to restore the profile."
-          style={{ borderRadius: 10 }}
-        />
+        <div role="status" className="mb-6 flex gap-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          <AlertTriangle className="mt-0.5 size-5 shrink-0 text-warning" aria-hidden />
+          <div>
+            <p className="font-semibold">This customer is deactivated</p>
+            <p>They are hidden from customer pickers and new sales, but their history, tickets and messages are kept. Use “Reactivate customer” under More actions to restore them.</p>
+          </div>
+        </div>
       )}
 
-      {/* Tabs Container */}
-      <Card className="modern-card" bodyStyle={{ padding: '8px 20px 24px 20px' }}>
-        <Tabs
-          activeKey={tab}
-          onChange={(key) =>
-            setSearchParams(key === 'overview' ? {} : { tab: key }, { replace: true })
-          }
-          items={[
-            {
-              key: 'overview',
-              label: (
-                <span>
-                  <UserOutlined /> Overview
-                </span>
-              ),
-              children: <OverviewTab c={c} />,
-            },
-            {
-              key: 'inquiries',
-              label: (
-                <span>
-                  <SendOutlined /> Inquiries {c.inquiries.length > 0 && `(${c.inquiries.length})`}
-                </span>
-              ),
-              children: <InquiriesTab c={c} />,
-            },
-            {
-              key: 'sales',
-              label: (
-                <span>
-                  <DollarOutlined /> Bookings & Sales {c.sales.length > 0 && `(${c.sales.length})`}
-                </span>
-              ),
-              children: <SalesTab c={c} />,
-            },
-            {
-              key: 'payments',
-              label: (
-                <span>
-                  <DollarOutlined /> Payments {payments.length > 0 && `(${payments.length})`}
-                </span>
-              ),
-              children: <PaymentsTab c={c} />,
-            },
-            {
-              key: 'travel',
-              label: (
-                <span>
-                  <CompassOutlined /> Flight History
-                </span>
-              ),
-              children: <TravelTab customerId={c.id} />,
-            },
-            {
-              key: 'support',
-              label: (
-                <span>
-                  <CustomerServiceOutlined /> Support Cases{' '}
-                  {c.supportCases.length > 0 && `(${c.supportCases.length})`}
-                </span>
-              ),
-              children: <SupportTab c={c} />,
-            },
-            {
-              key: 'telegram',
-              label: (
-                <span>
-                  <MessageOutlined /> Telegram Messages
-                </span>
-              ),
-              children: <TelegramTab c={c} />,
-            },
-            {
-              key: 'timeline',
-              label: (
-                <span>
-                  <HistoryOutlined /> Audit Timeline
-                </span>
-              ),
-              children: <TimelineTab customerId={c.id} />,
-            },
-          ]}
-        />
-      </Card>
-    </Space>
+      <Tabs value={tab} onValueChange={(k) => setSearchParams(k === 'overview' ? {} : { tab: k }, { replace: true })} className="rounded-xl border bg-card p-3 shadow-card sm:p-5">
+        <div className="-mx-3 overflow-x-auto px-3 sm:mx-0 sm:px-0 [mask-image:linear-gradient(to_right,black_calc(100%-2.5rem),transparent)] md:[mask-image:none]">
+          <TabsList className="h-auto w-max flex-nowrap">
+            {tabs.map((t) => (
+              <TabsTrigger key={t.key} value={t.key} className="gap-1.5 px-3 py-1.5">
+                <t.icon className="size-4" aria-hidden />
+                {t.label}
+                {!!t.count && <span className="rounded-full bg-muted px-1.5 text-xs tabular-nums">{t.count}</span>}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </div>
+        {tabs.map((t) => (
+          <TabsContent key={t.key} value={t.key} className="pt-4">
+            {t.content}
+          </TabsContent>
+        ))}
+      </Tabs>
+    </>
   );
 }

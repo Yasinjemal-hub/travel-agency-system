@@ -1,36 +1,29 @@
-import { useState } from 'react';
-import {
-  Alert,
-  Button,
-  Card,
-  Col,
-  DatePicker,
-  Descriptions,
-  Dropdown,
-  Empty,
-  Form,
-  Input,
-  InputNumber,
-  List,
-  Modal,
-  Row,
-  Spin,
-  Table,
-  Tabs,
-  Tag,
-  Typography,
-  message,
-} from 'antd';
-import type { ColumnsType } from 'antd/es/table';
-import dayjs, { type Dayjs } from 'dayjs';
-import { ArrowRightLeft, CalendarClock, ChevronDown, Pencil, Plus, Send, ShoppingCart, UserCheck, UserPlus } from 'lucide-react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import { useAuth } from '../../auth/AuthProvider';
-import PageHeader from '../../layout/PageHeader';
-import { DATE_PICKER_FORMAT, formatCalendarDate, formatDateTime, formatMoney } from '../../lib/format';
-import { SALES_ROLES, can, isManagerial } from '../../lib/permissions';
-import { CHANNEL_LABEL, INQUIRY_STATUS, TICKET_STATUS, isInquiryOpen, manualInquiryTargets, type InquiryStatus } from '../../lib/workflow';
-import { HistoryTimeline, StaffPicker, StatusTag, Why, errorText, useStaff } from '../shared/common';
+import { useRef, useState, type ReactNode } from 'react';
+import { useForm, useWatch, type Resolver } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { AlertTriangle, ArrowRightLeft, CalendarClock, CheckCircle2, ChevronDown, Copy, Info, Loader2, MessageSquareText, Pencil, Plane, Plus, Send, ShoppingCart, Trash2, UserCheck, UserPlus } from 'lucide-react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { toast } from 'sonner';
+import { useAuth } from '@/auth/AuthProvider';
+import { useConfirm } from '@/components/app/ConfirmDialog';
+import { DatePicker, DateTimePicker } from '@/components/app/DatePickers';
+import { PageHeader } from '@/components/app/PageHeader';
+import { StatusBadge } from '@/components/app/StatusBadge';
+import { EmptyState, ErrorState } from '@/components/app/States';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Checkbox } from '@/components/ui/checkbox';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
+import { Input } from '@/components/ui/input';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Textarea } from '@/components/ui/textarea';
+import { applyApiErrors, errorText } from '@/lib/errors';
+import { formatCalendarDate, formatDateTime, formatMoney, isoToEatParts } from '@/lib/format';
+import { SALES_ROLES, can, isManagerial } from '@/lib/permissions';
+import { CHANNEL_LABEL, INQUIRY_STATUS, TICKET_STATUS, isInquiryOpen, manualInquiryTargets, type InquiryStatus } from '@/lib/workflow';
+import { Field, HistoryTimeline, StaffCombobox, Why, useStaff } from '../shared/records';
 import {
   TRAVEL_CLASS_LABEL,
   TRIP_TYPE_LABEL,
@@ -43,27 +36,58 @@ import {
   useInquiryHistory,
   useInquiryStatus,
   useOptionsPreview,
+  useRemoveOption,
   useSendOptions,
   useUpdateInquiry,
+  useUpdateOption,
   type InquiryDetail,
   type InquiryOption,
-  type OptionPayload,
 } from './api';
+import { EMPTY_OPTION, fromOption, optionSchema, optionTotal, toOptionPayload, type OptionFormValues } from './inquiryForm';
 
 /** Statuses that need a short reason from the person changing them. */
 const NEEDS_REASON: InquiryStatus[] = ['CANCELLED', 'CLOSED'];
+const TABS = ['options', 'notes', 'history'] as const;
+type Tab = (typeof TABS)[number];
+const todayStart = () => new Date(`${isoToEatParts(new Date().toISOString()).date}T00:00:00`);
 
 export default function InquiryDetailPage() {
   const { id = '' } = useParams();
   const { user } = useAuth();
-  const { data: inq, isPending, isError, error } = useInquiry(id);
-  const [tab, setTab] = useState('options');
+  const [sp, setSp] = useSearchParams();
+  const tab: Tab = (TABS as readonly string[]).includes(sp.get('tab') ?? '') ? (sp.get('tab') as Tab) : 'options';
+  const { data: inq, isPending, isError, error, refetch } = useInquiry(id);
   const history = useInquiryHistory(id, tab === 'history');
 
-  if (isPending) return <Spin size="large" style={{ display: 'block', margin: '80px auto' }} />;
+  if (isPending)
+    return (
+      <div aria-busy className="space-y-4">
+        <Skeleton className="h-8 w-72" />
+        <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+          <Skeleton className="h-96 rounded-xl" />
+          <Skeleton className="h-96 rounded-xl" />
+        </div>
+      </div>
+    );
   if (isError || !inq) {
     const notFound = (error as { status?: number })?.status === 404;
-    return <Alert type={notFound ? 'warning' : 'error'} showIcon message={notFound ? 'Inquiry not found' : 'Could not load this inquiry'} description={notFound ? 'It may not exist, or it is not visible to you.' : (error as Error)?.message} />;
+    return (
+      <div className="rounded-xl border bg-card shadow-card">
+        {notFound ? (
+          <EmptyState
+            title="Inquiry not found"
+            description="It may not exist, or it is not visible to you."
+            action={
+              <Button asChild>
+                <Link to="/inquiries">Back to inquiries</Link>
+              </Button>
+            }
+          />
+        ) : (
+          <ErrorState title="Could not load this inquiry" error={error} onRetry={() => refetch()} />
+        )}
+      </div>
+    );
   }
 
   const canUpdate = can(user?.role, 'INQUIRIES', 'UPDATE');
@@ -84,68 +108,106 @@ export default function InquiryDetailPage() {
       <OwnershipNotice inq={inq} canUpdate={canUpdate} mine={mine} />
 
       {inq.sale && (
-        <Alert
-          type="success"
-          showIcon
-          style={{ marginBottom: 16 }}
-          message={
-            <span>
-              Converted to sale <Link to={`/sales/${inq.sale.id}`}>{inq.sale.reference}</Link> · {formatMoney(inq.sale.amountDue, inq.sale.currency)} ·{' '}
-              <StatusTag value={inq.sale.ticketStatus} table={TICKET_STATUS} />
-            </span>
-          }
-        />
+        <div role="status" className="mb-4 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-900">
+          <CheckCircle2 className="size-4 shrink-0 text-success" aria-hidden />
+          <span>
+            Converted to sale{' '}
+            <Link to={`/sales/${inq.sale.id}`} className="font-semibold text-primary hover:underline">
+              {inq.sale.reference}
+            </Link>
+          </span>
+          <span>· {formatMoney(inq.sale.amountDue, inq.sale.currency)} ·</span>
+          <StatusBadge value={inq.sale.ticketStatus} table={TICKET_STATUS} />
+        </div>
       )}
 
-      <Row gutter={[16, 16]}>
-        <Col xs={24} xl={9}>
-          <Card className="modern-card" title="Trip request">
-            <Descriptions column={1} size="small" styles={{ label: { width: 130, color: '#64748b' } }}>
-              <Descriptions.Item label="Status"><StatusTag value={inq.status} table={INQUIRY_STATUS} /></Descriptions.Item>
-              <Descriptions.Item label="Customer">
-                <div>
-                  <Link to={`/customers/${inq.customer.id}`}>{inq.customer.fullName}</Link>
-                  <div style={{ color: '#64748b', fontSize: 13 }}>{inq.customer.phone}{inq.customer.email ? ` · ${inq.customer.email}` : ''}</div>
-                </div>
-              </Descriptions.Item>
-              <Descriptions.Item label="Trip">{TRIP_TYPE_LABEL[inq.tripType]} · {inq.origin} → {inq.destination}</Descriptions.Item>
-              <Descriptions.Item label="Dates">{formatCalendarDate(inq.travelDate)}{inq.returnDate ? ` – ${formatCalendarDate(inq.returnDate)}` : ''}</Descriptions.Item>
-              <Descriptions.Item label="Travellers">{travellers(inq)}</Descriptions.Item>
-              <Descriptions.Item label="Class">{inq.travelClass ? TRAVEL_CLASS_LABEL[inq.travelClass] : '—'}</Descriptions.Item>
-              <Descriptions.Item label="Airline">{inq.preferredAirline ?? 'Any'}</Descriptions.Item>
-              <Descriptions.Item label="Budget">{inq.budget ? formatMoney(inq.budget, inq.budgetCurrency) : '—'}</Descriptions.Item>
-              <Descriptions.Item label="Received via">{CHANNEL_LABEL[inq.channel as keyof typeof CHANNEL_LABEL] ?? inq.channel}</Descriptions.Item>
-              <Descriptions.Item label="Agent">{inq.agent?.name ?? <Typography.Text type="secondary">Unassigned</Typography.Text>}</Descriptions.Item>
-              <Descriptions.Item label="Follow-up">
-                {inq.nextFollowUpAt ? formatDateTime(inq.nextFollowUpAt) : '—'}
-                {inq.isFollowUpDue && <Tag color="orange" style={{ marginLeft: 6 }}>Due</Tag>}
-                {inq.isOverdue && <Tag color="red" style={{ marginLeft: 6 }}>Overdue</Tag>}
-              </Descriptions.Item>
-              <Descriptions.Item label="Recorded">{formatDateTime(inq.createdAt)}{inq.creator ? ` by ${inq.creator.name}` : ''}</Descriptions.Item>
-            </Descriptions>
-            {inq.notes && (
-              <>
-                <Typography.Text type="secondary" style={{ fontSize: 13 }}>Notes from the customer</Typography.Text>
-                <Typography.Paragraph style={{ whiteSpace: 'pre-wrap', marginTop: 4 }}>{inq.notes}</Typography.Paragraph>
-              </>
-            )}
-          </Card>
-        </Col>
-        <Col xs={24} xl={15}>
-          <Card className="modern-card" styles={{ body: { paddingTop: 4 } }}>
-            <Tabs
-              activeKey={tab}
-              onChange={setTab}
-              items={[
-                { key: 'options', label: `Price options (${inq.options.length})`, children: <OptionsTab inq={inq} canWork={canWork && open} /> },
-                { key: 'notes', label: `Internal notes (${inq.internalNotes.length})`, children: <NotesTab inq={inq} canWork={canWork} /> },
-                { key: 'history', label: 'History', children: <HistoryTimeline entries={history.data?.data} loading={history.isLoading} /> },
-              ]}
-            />
-          </Card>
-        </Col>
-      </Row>
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+        <TripCard inq={inq} />
+        <Tabs value={tab} onValueChange={(t) => setSp(t === 'options' ? {} : { tab: t }, { replace: true })} className="min-w-0 rounded-xl border bg-card p-3 shadow-card sm:p-5">
+          <div className="-mx-3 overflow-x-auto px-3 sm:mx-0 sm:px-0 [mask-image:linear-gradient(to_right,black_calc(100%-2.5rem),transparent)] md:[mask-image:none]">
+            <TabsList className="w-max">
+              <TabsTrigger value="options">Price options ({inq.options.length})</TabsTrigger>
+              <TabsTrigger value="notes">Internal notes ({inq.internalNotes.length})</TabsTrigger>
+              <TabsTrigger value="history">History</TabsTrigger>
+            </TabsList>
+          </div>
+          <TabsContent value="options" className="pt-4">
+            <OptionsTab inq={inq} canWork={canWork && open} />
+          </TabsContent>
+          <TabsContent value="notes" className="pt-4">
+            <NotesTab inq={inq} canWork={canWork} />
+          </TabsContent>
+          <TabsContent value="history" className="pt-4">
+            <HistoryTimeline entries={history.data?.data} loading={history.isLoading} />
+          </TabsContent>
+        </Tabs>
+      </div>
     </>
+  );
+}
+
+// ───────────────────────── trip card ─────────────────────────
+
+function Row({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[7.5rem_minmax(0,1fr)] gap-3 py-2 text-sm">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 break-words">{children}</dd>
+    </div>
+  );
+}
+
+function TripCard({ inq }: { inq: InquiryDetail }) {
+  return (
+    <section aria-labelledby="trip-title" className="card-lift h-fit rounded-xl border bg-card p-5 shadow-card">
+      <h2 id="trip-title" className="mb-2 flex items-center gap-2 text-base font-semibold text-navy">
+        <Plane className="size-4 text-primary" aria-hidden /> Trip request
+      </h2>
+      <dl className="divide-y">
+        <Row label="Status">
+          <StatusBadge value={inq.status} table={INQUIRY_STATUS} testId="inquiry-status" />
+        </Row>
+        <Row label="Customer">
+          <Link to={`/customers/${inq.customer.id}`} className="font-medium text-primary hover:underline">
+            {inq.customer.fullName}
+          </Link>
+          <div className="text-xs text-muted-foreground">
+            {inq.customer.phone}
+            {inq.customer.email ? ` · ${inq.customer.email}` : ''}
+          </div>
+        </Row>
+        <Row label="Trip">
+          {TRIP_TYPE_LABEL[inq.tripType]} · {inq.origin} → {inq.destination}
+        </Row>
+        <Row label="Dates">
+          {formatCalendarDate(inq.travelDate)}
+          {inq.returnDate ? ` – ${formatCalendarDate(inq.returnDate)}` : ''}
+        </Row>
+        <Row label="Travellers">{travellers(inq)}</Row>
+        <Row label="Class">{inq.travelClass ? TRAVEL_CLASS_LABEL[inq.travelClass] : '—'}</Row>
+        <Row label="Airline">{inq.preferredAirline ?? 'Any'}</Row>
+        <Row label="Budget">{inq.budget ? formatMoney(inq.budget, inq.budgetCurrency) : '—'}</Row>
+        <Row label="Received via">{CHANNEL_LABEL[inq.channel as keyof typeof CHANNEL_LABEL] ?? inq.channel}</Row>
+        <Row label="Agent">{inq.agent?.name ?? <span className="font-medium text-warning">Unassigned</span>}</Row>
+        <Row label="Follow-up">
+          <span className="inline-flex flex-wrap items-center gap-1.5">
+            {inq.nextFollowUpAt ? formatDateTime(inq.nextFollowUpAt) : '—'}
+            {inq.isFollowUpDue && <span className="rounded-full bg-orange-50 px-2 py-0.5 text-xs font-medium text-orange-800 ring-1 ring-orange-600/25 ring-inset">Due</span>}
+            {inq.isOverdue && <span className="rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700 ring-1 ring-red-600/20 ring-inset">Overdue</span>}
+          </span>
+        </Row>
+        <Row label="Recorded">
+          {formatDateTime(inq.createdAt)}
+          {inq.creator ? ` by ${inq.creator.name}` : ''}
+        </Row>
+      </dl>
+      {inq.notes && (
+        <div className="mt-3 rounded-lg bg-surface-muted p-3">
+          <p className="text-xs font-medium text-muted-foreground">Notes from the customer</p>
+          <p className="mt-1 text-sm whitespace-pre-wrap">{inq.notes}</p>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -163,10 +225,10 @@ function HeaderActions({ inq, canWork, canUpdate }: { inq: InquiryDetail; canWor
   const change = async (to: InquiryStatus, reason?: string) => {
     try {
       await status.mutateAsync({ status: to, reason });
-      message.success(`Status changed to ${INQUIRY_STATUS[to].label}`);
+      toast.success(`Status changed to ${INQUIRY_STATUS[to].label}`);
       setReasonFor(null);
     } catch (e) {
-      message.error(errorText(e, 'Could not change the status.'));
+      toast.error(errorText(e, 'Could not change the status.'));
     }
   };
 
@@ -174,32 +236,41 @@ function HeaderActions({ inq, canWork, canUpdate }: { inq: InquiryDetail; canWor
     <>
       {canUpdate && open && <AssignButton inq={inq} />}
       {canWork && open && (
-        <Button icon={<CalendarClock size={16} />} onClick={() => setFollowUp(true)}>Follow-up</Button>
+        <Button variant="outline" onClick={() => setFollowUp(true)}>
+          <CalendarClock className="size-4" /> Follow-up
+        </Button>
       )}
       {canWork && open && (
-        <Button icon={<Pencil size={16} />} onClick={() => navigate(`/inquiries/${inq.id}/edit`)}>Edit</Button>
+        <Button variant="outline" onClick={() => navigate(`/inquiries/${inq.id}/edit`)}>
+          <Pencil className="size-4" /> Edit
+        </Button>
       )}
       {targets.length > 0 && (
-        <Dropdown
-          trigger={['click']}
-          menu={{
-            items: targets.map((s) => ({ key: s, label: INQUIRY_STATUS[s].label, danger: s === 'CANCELLED' })),
-            onClick: ({ key }) => (NEEDS_REASON.includes(key as InquiryStatus) ? setReasonFor(key as InquiryStatus) : change(key as InquiryStatus)),
-          }}
-        >
-          <Button type="primary" loading={status.isPending}>
-            Change status <ChevronDown size={14} style={{ marginLeft: 4 }} />
-          </Button>
-        </Dropdown>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button disabled={status.isPending}>
+              {status.isPending && <Loader2 className="size-4 animate-spin" aria-hidden />}
+              Change status <ChevronDown className="size-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-52">
+            {targets.map((s) => (
+              <DropdownMenuItem key={s} variant={s === 'CANCELLED' ? 'destructive' : 'default'} onSelect={() => (NEEDS_REASON.includes(s) ? setReasonFor(s) : change(s))}>
+                {INQUIRY_STATUS[s].label}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
       )}
-      <ReasonModal
+      <ReasonDialog
+        key={reasonFor ?? 'none'}
         open={!!reasonFor}
         title={reasonFor ? `${INQUIRY_STATUS[reasonFor].label}: why?` : ''}
-        loading={status.isPending}
+        pending={status.isPending}
         onCancel={() => setReasonFor(null)}
-        onOk={(reason) => reasonFor && change(reasonFor, reason)}
+        onConfirm={(reason) => reasonFor && change(reasonFor, reason)}
       />
-      <FollowUpModal inq={inq} open={followUp} onClose={() => setFollowUp(false)} />
+      {followUp && <FollowUpDialog inq={inq} onClose={() => setFollowUp(false)} />}
     </>
   );
 }
@@ -215,27 +286,46 @@ function AssignButton({ inq }: { inq: InquiryDetail }) {
   const run = async (to?: string) => {
     try {
       await assign.mutateAsync(to);
-      message.success('Inquiry assigned');
+      toast.success('Inquiry assigned');
       setPicking(false);
     } catch (e) {
-      message.error(errorText(e, 'Could not assign the inquiry.'));
+      toast.error(errorText(e, 'Could not assign the inquiry.'));
     }
   };
 
   if (canPickStaff) {
     return (
       <>
-        <Button icon={<UserPlus size={16} />} onClick={() => setPicking(true)}>{inq.assignedTo ? 'Reassign' : 'Assign'}</Button>
-        <Modal title="Assign inquiry" open={picking} onCancel={() => setPicking(false)} okText="Assign" okButtonProps={{ disabled: !choice, loading: assign.isPending }} onOk={() => run(choice)}>
-          <p style={{ color: '#64748b' }}>Sales agents and managers can own inquiries.</p>
-          <StaffPicker roles={SALES_ROLES} value={choice} onChange={setChoice} allowClear={false} />
-        </Modal>
+        <Button variant="outline" onClick={() => setPicking(true)}>
+          <UserPlus className="size-4" /> {inq.assignedTo ? 'Reassign' : 'Assign'}
+        </Button>
+        <Dialog open={picking} onOpenChange={setPicking}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Assign inquiry</DialogTitle>
+              <DialogDescription>Sales agents and managers can own inquiries.</DialogDescription>
+            </DialogHeader>
+            <Field label="Assign to">{(fid) => <StaffCombobox id={fid} roles={SALES_ROLES} value={choice} onChange={setChoice} allowClear={false} />}</Field>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setPicking(false)}>
+                Cancel
+              </Button>
+              <Button disabled={!choice || assign.isPending} onClick={() => run(choice)}>
+                {assign.isPending && <Loader2 className="size-4 animate-spin" aria-hidden />} Assign
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </>
     );
   }
   // Sales agents can pick up an unassigned inquiry themselves.
   if (isSalesRole && !inq.assignedTo) {
-    return <Button icon={<UserCheck size={16} />} loading={assign.isPending} onClick={() => run(undefined)}>Assign to me</Button>;
+    return (
+      <Button variant="outline" disabled={assign.isPending} onClick={() => run(undefined)}>
+        {assign.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <UserCheck className="size-4" />} Assign to me
+      </Button>
+    );
   }
   return null;
 }
@@ -244,57 +334,87 @@ function OwnershipNotice({ inq, canUpdate, mine }: { inq: InquiryDetail; canUpda
   const { user } = useAuth();
   if (user?.role !== 'SALES_AGENT' || !canUpdate || mine || !isInquiryOpen(inq.status)) return null;
   return (
-    <Alert
-      type="info"
-      showIcon
-      style={{ marginBottom: 16 }}
-      message={inq.assignedTo ? `This inquiry belongs to ${inq.agent?.name ?? 'another agent'}. You can view it, but only they (or a manager) can work on it.` : 'This inquiry is unassigned. Assign it to yourself to work on it.'}
-    />
+    <div role="status" className="mb-4 flex gap-2 rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900">
+      <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
+      {inq.assignedTo
+        ? `This inquiry belongs to ${inq.agent?.name ?? 'another agent'}. You can view it, but only they (or a manager) can work on it.`
+        : 'This inquiry is unassigned. Assign it to yourself to work on it.'}
+    </div>
   );
 }
 
-function ReasonModal({ open, title, loading, onCancel, onOk }: { open: boolean; title: string; loading: boolean; onCancel: () => void; onOk: (reason: string) => void }) {
+function ReasonDialog({ open, title, pending, onCancel, onConfirm }: { open: boolean; title: string; pending: boolean; onCancel: () => void; onConfirm: (reason: string) => void }) {
   const [reason, setReason] = useState('');
   return (
-    <Modal title={title} open={open} onCancel={onCancel} okText="Confirm" okButtonProps={{ disabled: reason.trim().length < 3, loading }} onOk={() => onOk(reason.trim())} afterClose={() => setReason('')} destroyOnHidden>
-      <Input.TextArea rows={3} maxLength={500} showCount value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason (kept in the history)" autoFocus />
-    </Modal>
+    <Dialog open={open} onOpenChange={(o) => !o && onCancel()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>The reason is kept in the inquiry history.</DialogDescription>
+        </DialogHeader>
+        <Field label="Reason" hint={`${reason.length} / 500`}>
+          {(fid) => <Textarea id={fid} rows={3} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} autoFocus />}
+        </Field>
+        <DialogFooter>
+          <Button variant="outline" onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button disabled={reason.trim().length < 3 || pending} onClick={() => onConfirm(reason.trim())}>
+            {pending && <Loader2 className="size-4 animate-spin" aria-hidden />} Confirm
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
-function FollowUpModal({ inq, open, onClose }: { inq: InquiryDetail; open: boolean; onClose: () => void }) {
+function FollowUpDialog({ inq, onClose }: { inq: InquiryDetail; onClose: () => void }) {
   const update = useUpdateInquiry(inq.id);
-  const [when, setWhen] = useState<Dayjs | null>(inq.nextFollowUpAt ? dayjs(inq.nextFollowUpAt) : null);
+  const [when, setWhen] = useState<string | undefined>(inq.nextFollowUpAt ?? undefined);
   const save = async (value: string | null) => {
     try {
       await update.mutateAsync({ nextFollowUpAt: value });
-      message.success(value ? 'Follow-up scheduled' : 'Follow-up cleared');
+      toast.success(value ? 'Follow-up scheduled' : 'Follow-up cleared');
       onClose();
     } catch (e) {
-      message.error(errorText(e, 'Could not save the follow-up.'));
+      toast.error(errorText(e, 'Could not save the follow-up.'));
     }
   };
   return (
-    <Modal
-      title="Next follow-up"
-      open={open}
-      onCancel={onClose}
-      footer={[
-        inq.nextFollowUpAt && <Button key="clear" danger onClick={() => save(null)} loading={update.isPending}>Clear</Button>,
-        <Button key="cancel" onClick={onClose}>Cancel</Button>,
-        <Button key="ok" type="primary" disabled={!when} loading={update.isPending} onClick={() => when && save(when.toISOString())}>Save</Button>,
-      ]}
-    >
-      <p style={{ color: '#64748b' }}>The assigned agent is reminded when the follow-up is due.</p>
-      <DatePicker showTime={{ format: 'HH:mm' }} format={`${DATE_PICKER_FORMAT} HH:mm`} value={when} onChange={setWhen} style={{ width: '100%' }} disabledDate={(d) => d.isBefore(dayjs().startOf('day'))} />
-    </Modal>
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Schedule a follow-up</DialogTitle>
+          <DialogDescription>The assigned agent is reminded when the follow-up is due.</DialogDescription>
+        </DialogHeader>
+        <Field label="Next follow-up" hint="Addis Ababa time (EAT).">
+          {(fid) => <DateTimePicker id={fid} value={when} onChange={setWhen} disabled={(d) => d < todayStart()} />}
+        </Field>
+        <DialogFooter className="sm:justify-between">
+          {/* Present (disabled) even before a follow-up exists, so the layout does not jump once one is saved. */}
+          <Button variant="ghost" className="text-destructive hover:text-destructive" disabled={!inq.nextFollowUpAt || update.isPending} onClick={() => save(null)}>
+            Clear
+          </Button>
+          <div className="flex flex-col-reverse gap-2 sm:flex-row">
+            <Button variant="outline" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button disabled={!when || update.isPending} onClick={() => when && save(when)}>
+              {update.isPending && <Loader2 className="size-4 animate-spin" aria-hidden />} Save
+            </Button>
+          </div>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
 // ───────────────────────── options ─────────────────────────
 
 function OptionsTab({ inq, canWork }: { inq: InquiryDetail; canWork: boolean }) {
-  const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<InquiryOption | 'new' | null>(null);
+  const remove = useRemoveOption(inq.id);
+  const confirm = useConfirm();
   const [sending, setSending] = useState(false);
   const [converting, setConverting] = useState<InquiryOption | null>(null);
   const { user } = useAuth();
@@ -302,268 +422,352 @@ function OptionsTab({ inq, canWork }: { inq: InquiryDetail; canWork: boolean }) 
   const canConvert = canWork && inq.status === 'RESPONSE_SENT';
   const convertWhy = inq.status === 'PRICE_CONFIRMED' ? 'Send the options to the customer (status “Response sent”) before converting.' : undefined;
 
-  const columns: ColumnsType<InquiryOption> = [
-    {
-      title: 'Flight',
-      key: 'flight',
-      render: (_, o) => (
-        <div>
-          <div style={{ fontWeight: 600 }}>{o.airline} {o.selected && <Tag color="green">Chosen</Tag>}</div>
-          <div style={{ color: '#64748b', fontSize: 13 }}>{o.flightNumbers} · {o.travelClass} · {o.stops === 0 ? 'Direct' : `${o.stops} stop${o.stops > 1 ? 's' : ''}`}</div>
-        </div>
-      ),
-    },
-    {
-      title: 'Departs / arrives',
-      key: 'times',
-      render: (_, o) => (
-        <div style={{ fontSize: 13 }}>
-          <div>{formatDateTime(o.departAt)}</div>
-          <div style={{ color: '#64748b' }}>{formatDateTime(o.arriveAt)}</div>
-        </div>
-      ),
-    },
-    {
-      title: 'Price',
-      key: 'price',
-      align: 'right',
-      render: (_, o) => (
-        <div>
-          <div style={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums' }}>{formatMoney(o.totalPrice, o.currency)}</div>
-          <div style={{ color: '#64748b', fontSize: 12 }}>adult {formatMoney(o.fareAdult)}</div>
-        </div>
-      ),
-    },
-    { title: 'Baggage', dataIndex: 'baggage', key: 'baggage', responsive: ['lg'], render: (v: string | null) => v ?? '—' },
-    {
-      title: '',
-      key: 'actions',
-      align: 'right',
-      render: (_, o) =>
-        canWork && (
-          <Why reason={!canConvert ? convertWhy : undefined}>
-            <Button size="small" type={canConvert ? 'primary' : 'default'} disabled={!canConvert} icon={<ShoppingCart size={14} />} onClick={() => setConverting(o)}>
-              Convert to sale
-            </Button>
-          </Why>
-        ),
-    },
-  ];
-
-  return (
-    <>
-      {canWork && (
-        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginBottom: 12, flexWrap: 'wrap' }}>
-          <Button icon={<Plus size={16} />} onClick={() => setAdding(true)}>Add price option</Button>
-          {canSend && inq.options.length > 0 && (
-            <Button icon={<Send size={16} />} onClick={() => setSending(true)}>Send options to customer</Button>
-          )}
-        </div>
-      )}
-      <Table<InquiryOption>
-        rowKey="id"
-        size="middle"
-        columns={columns}
-        dataSource={inq.options}
-        pagination={false}
-        scroll={{ x: 640 }}
-        expandable={{
-          rowExpandable: (o) => !!(o.conditions || o.fareChild || o.fareInfant || o.expiresAt),
-          expandedRowRender: (o) => (
-            <Descriptions size="small" column={2}>
-              {Number(o.fareChild) > 0 && <Descriptions.Item label="Child fare">{formatMoney(o.fareChild, o.currency)}</Descriptions.Item>}
-              {Number(o.fareInfant) > 0 && <Descriptions.Item label="Infant fare">{formatMoney(o.fareInfant, o.currency)}</Descriptions.Item>}
-              {o.expiresAt && <Descriptions.Item label="Valid until">{formatDateTime(o.expiresAt)}</Descriptions.Item>}
-              {o.conditions && <Descriptions.Item label="Conditions" span={2}>{o.conditions}</Descriptions.Item>}
-            </Descriptions>
-          ),
-        }}
-        locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={canWork ? 'No price options yet. Add the flights you found.' : 'No price options yet'} /> }}
-      />
-      <AddOptionModal inq={inq} open={adding} onClose={() => setAdding(false)} />
-      {sending && <SendOptionsModal inq={inq} onClose={() => setSending(false)} />}
-      {converting && <ConvertModal inq={inq} option={converting} onClose={() => setConverting(null)} />}
-    </>
-  );
-}
-
-interface OptionForm {
-  airline: string;
-  flightNumbers: string;
-  depart: Dayjs;
-  arrive: Dayjs;
-  stops: number;
-  travelClass: string;
-  fareAdult: number;
-  fareChild?: number;
-  fareInfant?: number;
-  currency: string;
-  baggage?: string;
-  conditions?: string;
-  expiresAt?: Dayjs;
-}
-
-function AddOptionModal({ inq, open, onClose }: { inq: InquiryDetail; open: boolean; onClose: () => void }) {
-  const [form] = Form.useForm<OptionForm>();
-  const add = useAddOption(inq.id);
-  const fares = Form.useWatch([], form);
-  // A preview only: the API computes the stored total.
-  const total = (fares?.fareAdult ?? 0) * inq.adults + (fares?.fareChild ?? 0) * inq.children + (fares?.fareInfant ?? 0) * inq.infants;
-
-  const submit = async (v: OptionForm) => {
-    const body: OptionPayload = {
-      airline: v.airline.trim(),
-      flightNumbers: v.flightNumbers.trim(),
-      departAt: v.depart.toISOString(),
-      arriveAt: v.arrive.toISOString(),
-      stops: v.stops ?? 0,
-      travelClass: v.travelClass.trim(),
-      fareAdult: v.fareAdult,
-      fareChild: v.fareChild ?? undefined,
-      fareInfant: v.fareInfant ?? undefined,
-      currency: v.currency?.toUpperCase(),
-      baggage: v.baggage?.trim() || undefined,
-      conditions: v.conditions?.trim() || undefined,
-      expiresAt: v.expiresAt?.toISOString(),
-    };
+  const removeOption = async (o: InquiryOption) => {
+    if (!(await confirm({ title: `Remove the ${o.airline} option?`, description: 'Messages already sent to the customer keep it.', confirmText: 'Remove', destructive: true }))) return;
     try {
-      await add.mutateAsync(body);
-      message.success('Price option added');
-      form.resetFields();
-      onClose();
+      await remove.mutateAsync(o.id);
+      toast.success('Price option removed');
     } catch (e) {
-      message.error(errorText(e, 'Could not add the option.'));
+      toast.error(errorText(e, 'Could not remove the option.'));
     }
   };
 
   return (
-    <Modal title="Add price option" open={open} onCancel={onClose} onOk={() => form.submit()} okText="Add option" confirmLoading={add.isPending} width={720} destroyOnHidden>
-      <Form<OptionForm> form={form} layout="vertical" onFinish={submit} requiredMark="optional" initialValues={{ stops: 0, currency: 'ETB', travelClass: inq.travelClass ? TRAVEL_CLASS_LABEL[inq.travelClass] : 'Economy', airline: inq.preferredAirline ?? undefined }}>
-        <Row gutter={12}>
-          <Col xs={24} md={12}><Form.Item name="airline" label="Airline" rules={[{ required: true, whitespace: true }]}><Input maxLength={100} placeholder="Ethiopian Airlines" /></Form.Item></Col>
-          <Col xs={24} md={12}><Form.Item name="flightNumbers" label="Flight numbers" rules={[{ required: true, whitespace: true }]}><Input maxLength={255} placeholder="ET 600, ET 601" /></Form.Item></Col>
-        </Row>
-        <Row gutter={12}>
-          <Col xs={24} md={12}><Form.Item name="depart" label="Departs (EAT)" rules={[{ required: true }]}><DatePicker showTime={{ format: 'HH:mm' }} format={`${DATE_PICKER_FORMAT} HH:mm`} style={{ width: '100%' }} /></Form.Item></Col>
-          <Col xs={24} md={12}>
-            <Form.Item
-              name="arrive"
-              label="Arrives (EAT)"
-              dependencies={['depart']}
-              rules={[{ required: true }, ({ getFieldValue }) => ({ validator: (_, v: Dayjs) => (v && getFieldValue('depart') && !v.isAfter(getFieldValue('depart')) ? Promise.reject(new Error('Must be after departure')) : Promise.resolve()) })]}
-            >
-              <DatePicker showTime={{ format: 'HH:mm' }} format={`${DATE_PICKER_FORMAT} HH:mm`} style={{ width: '100%' }} />
-            </Form.Item>
-          </Col>
-        </Row>
-        <Row gutter={12}>
-          <Col xs={12} md={6}><Form.Item name="stops" label="Stops"><InputNumber min={0} max={10} precision={0} style={{ width: '100%' }} /></Form.Item></Col>
-          <Col xs={12} md={10}><Form.Item name="travelClass" label="Class" rules={[{ required: true, whitespace: true }]}><Input maxLength={50} /></Form.Item></Col>
-          <Col xs={24} md={8}><Form.Item name="baggage" label="Baggage"><Input maxLength={255} placeholder="2 × 23 kg" /></Form.Item></Col>
-        </Row>
-        <Row gutter={12}>
-          <Col xs={12} md={6}><Form.Item name="fareAdult" label={`Adult fare (×${inq.adults})`} rules={[{ required: true }]}><InputNumber min={0} precision={2} style={{ width: '100%' }} /></Form.Item></Col>
-          <Col xs={12} md={6}><Form.Item name="fareChild" label={`Child fare (×${inq.children})`}><InputNumber min={0} precision={2} style={{ width: '100%' }} disabled={!inq.children} /></Form.Item></Col>
-          <Col xs={12} md={6}><Form.Item name="fareInfant" label={`Infant fare (×${inq.infants})`}><InputNumber min={0} precision={2} style={{ width: '100%' }} disabled={!inq.infants} /></Form.Item></Col>
-          <Col xs={12} md={6}><Form.Item name="currency" label="Currency" rules={[{ required: true, pattern: /^[A-Za-z]{3}$/, message: '3 letters' }]}><Input maxLength={3} /></Form.Item></Col>
-        </Row>
-        <Row gutter={12}>
-          <Col xs={24} md={12}><Form.Item name="expiresAt" label="Price valid until"><DatePicker showTime={{ format: 'HH:mm' }} format={`${DATE_PICKER_FORMAT} HH:mm`} style={{ width: '100%' }} /></Form.Item></Col>
-          <Col xs={24} md={12}>
-            <Form.Item label="Estimated total">
-              <Typography.Text strong style={{ fontSize: 16 }}>{formatMoney(total || 0, fares?.currency?.toUpperCase())}</Typography.Text>
-              <div style={{ color: '#64748b', fontSize: 12 }}>The system calculates the exact total.</div>
-            </Form.Item>
-          </Col>
-        </Row>
-        <Form.Item name="conditions" label="Conditions"><Input.TextArea rows={2} maxLength={5000} placeholder="Change and refund rules" /></Form.Item>
-      </Form>
-    </Modal>
+    <>
+      {canWork && (
+        <div className="mb-4 flex flex-wrap justify-end gap-2">
+          <Button variant="outline" onClick={() => setEditing('new')}>
+            <Plus className="size-4" /> Add price option
+          </Button>
+          {canSend && inq.options.length > 0 && (
+            <Button variant="outline" onClick={() => setSending(true)}>
+              <Send className="size-4" /> Send options to customer
+            </Button>
+          )}
+        </div>
+      )}
+      {inq.options.length === 0 ? (
+        <EmptyState icon={<Plane className="size-6" />} title="No price options yet" description={canWork ? 'Add the flights you found for the customer.' : undefined} />
+      ) : (
+        <ul aria-label="Price options" className="space-y-3">
+          {inq.options.map((o) => (
+            <li key={o.id} className="card-lift rounded-lg border bg-card p-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 font-semibold">
+                    {o.airline}
+                    {o.selected && <span className="rounded-full bg-green-50 px-2 py-0.5 text-xs font-medium text-green-700 ring-1 ring-green-600/20 ring-inset">Chosen</span>}
+                  </div>
+                  <div className="text-sm text-muted-foreground">
+                    {o.flightNumbers} · {o.travelClass} · {o.stops === 0 ? 'Direct' : `${o.stops} stop${o.stops > 1 ? 's' : ''}`}
+                  </div>
+                  <div className="mt-2 text-sm">
+                    <span className="text-muted-foreground">Departs</span> {formatDateTime(o.departAt)} <span className="mx-1 text-muted-foreground">·</span>
+                    <span className="text-muted-foreground">Arrives</span> {formatDateTime(o.arriveAt)}
+                  </div>
+                </div>
+                <div className="shrink-0 sm:text-right">
+                  <div className="text-lg font-semibold tabular-nums">{formatMoney(o.totalPrice, o.currency)}</div>
+                  <div className="text-xs text-muted-foreground">adult {formatMoney(o.fareAdult)}</div>
+                </div>
+              </div>
+              {(o.baggage || Number(o.fareChild) > 0 || Number(o.fareInfant) > 0 || o.expiresAt || o.conditions) && (
+                <dl className="mt-3 grid gap-x-6 gap-y-1 border-t pt-3 text-sm sm:grid-cols-2">
+                  {o.baggage && <Detail label="Baggage">{o.baggage}</Detail>}
+                  {Number(o.fareChild) > 0 && <Detail label="Child fare">{formatMoney(o.fareChild, o.currency)}</Detail>}
+                  {Number(o.fareInfant) > 0 && <Detail label="Infant fare">{formatMoney(o.fareInfant, o.currency)}</Detail>}
+                  {o.expiresAt && <Detail label="Valid until">{formatDateTime(o.expiresAt)}</Detail>}
+                  {o.conditions && (
+                    <Detail label="Conditions" wide>
+                      {o.conditions}
+                    </Detail>
+                  )}
+                </dl>
+              )}
+              {canWork && (
+                <div className="mt-3 flex justify-end gap-2">
+                  <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" aria-label={`Remove the ${o.airline} option`} disabled={remove.isPending} onClick={() => removeOption(o)}>
+                    <Trash2 className="size-4" />
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setEditing(o)}>
+                    <Pencil className="size-4" /> Edit
+                  </Button>
+                  <Why reason={!canConvert ? convertWhy : undefined}>
+                    <Button size="sm" variant={canConvert ? 'default' : 'outline'} disabled={!canConvert} onClick={() => setConverting(o)}>
+                      <ShoppingCart className="size-4" /> Convert to sale
+                    </Button>
+                  </Why>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {editing && <OptionDialog inq={inq} option={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} />}
+      {sending && <SendOptionsDialog inq={inq} onClose={() => setSending(false)} />}
+      {converting && <ConvertDialog inq={inq} option={converting} onClose={() => setConverting(null)} />}
+    </>
   );
 }
 
-function SendOptionsModal({ inq, onClose }: { inq: InquiryDetail; onClose: () => void }) {
-  const preview = useOptionsPreview(inq.id, true);
+function Detail({ label, children, wide }: { label: string; children: ReactNode; wide?: boolean }) {
+  return (
+    <div className={wide ? 'sm:col-span-2' : undefined}>
+      <dt className="inline text-muted-foreground">{label}: </dt>
+      <dd className="inline whitespace-pre-wrap">{children}</dd>
+    </div>
+  );
+}
+
+function OptionDialog({ inq, option, onClose }: { inq: InquiryDetail; option?: InquiryOption; onClose: () => void }) {
+  const add = useAddOption(inq.id);
+  const update = useUpdateOption(inq.id, option?.id ?? '');
+  const save = option ? update : add;
+  const inFlight = useRef(false);
+  const form = useForm<OptionFormValues>({
+    resolver: zodResolver(optionSchema) as unknown as Resolver<OptionFormValues>,
+    defaultValues: option ? fromOption(option) : { ...EMPTY_OPTION, travelClass: inq.travelClass ? TRAVEL_CLASS_LABEL[inq.travelClass] : 'Economy', airline: inq.preferredAirline ?? '' },
+  });
+  const fares = useWatch({ control: form.control, name: ['fareAdult', 'fareChild', 'fareInfant', 'currency'] });
+  const total = optionTotal({ fareAdult: fares[0] ?? '', fareChild: fares[1] ?? '', fareInfant: fares[2] ?? '' }, inq);
+
+  const submit = async (v: OptionFormValues) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    try {
+      await save.mutateAsync(toOptionPayload(v));
+      toast.success(option ? 'Price option updated' : 'Price option added');
+      onClose();
+    } catch (e) {
+      if (!applyApiErrors(form, e)) toast.error(errorText(e, 'Could not save the option.'));
+    } finally {
+      inFlight.current = false;
+    }
+  };
+
+  const text = (name: keyof OptionFormValues, label: string, props: React.ComponentProps<typeof Input> = {}, className?: string) => (
+    <FormField
+      control={form.control}
+      name={name}
+      render={({ field }) => (
+        <FormItem className={className}>
+          <FormLabel>{label}</FormLabel>
+          <FormControl>
+            <Input {...props} {...field} value={field.value ?? ''} />
+          </FormControl>
+          <FormMessage />
+        </FormItem>
+      )}
+    />
+  );
+  const when = (name: 'departAt' | 'arriveAt' | 'expiresAt', label: string) => (
+    <FormField
+      control={form.control}
+      name={name}
+      render={({ field, fieldState }) => (
+        <FormItem>
+          <FormLabel>{label}</FormLabel>
+          <DateTimePicker id={name} value={field.value} onChange={field.onChange} invalid={!!fieldState.error} />
+          <FormMessage />
+        </FormItem>
+      )}
+    />
+  );
+  const fare = { type: 'number', inputMode: 'decimal', min: 0, step: '0.01' } as const;
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{option ? 'Edit price option' : 'Add price option'}</DialogTitle>
+          <DialogDescription>Times are Addis Ababa time (EAT). The system calculates the exact total.</DialogDescription>
+        </DialogHeader>
+        <Form {...form}>
+          <form id="add-option" onSubmit={form.handleSubmit(submit)} noValidate className="grid gap-4 sm:grid-cols-2">
+            {text('airline', 'Airline', { maxLength: 100, placeholder: 'Ethiopian Airlines' })}
+            {text('flightNumbers', 'Flight numbers', { maxLength: 255, placeholder: 'ET 600, ET 601' })}
+            {when('departAt', 'Departs (EAT)')}
+            {when('arriveAt', 'Arrives (EAT)')}
+            <div className="grid grid-cols-[5rem_minmax(0,1fr)] gap-3">
+              {text('stops', 'Stops', { type: 'number', inputMode: 'numeric', min: 0, max: 10, step: 1 })}
+              {text('travelClass', 'Class', { maxLength: 50 })}
+            </div>
+            {text('baggage', 'Baggage', { maxLength: 255, placeholder: '2 × 23 kg' })}
+            {text('fareAdult', `Adult fare (×${inq.adults})`, fare)}
+            {text('fareChild', `Child fare (×${inq.children})`, { ...fare, disabled: !inq.children })}
+            {text('fareInfant', `Infant fare (×${inq.infants})`, { ...fare, disabled: !inq.infants })}
+            {text('currency', 'Currency', { maxLength: 3, className: 'font-mono uppercase' })}
+            {when('expiresAt', 'Price valid until')}
+            <div className="rounded-lg bg-surface-muted p-3">
+              <div className="text-xs text-muted-foreground">Estimated total</div>
+              <div className="text-lg font-semibold tabular-nums">{formatMoney(total || 0, (fares[3] ?? '').toUpperCase() || undefined)}</div>
+            </div>
+            <FormField
+              control={form.control}
+              name="conditions"
+              render={({ field }) => (
+                <FormItem className="sm:col-span-2">
+                  <FormLabel>Conditions</FormLabel>
+                  <FormControl>
+                    <Textarea rows={2} maxLength={5000} placeholder="Change and refund rules" {...field} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </form>
+        </Form>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" form="add-option" disabled={save.isPending}>
+            {save.isPending && <Loader2 className="size-4 animate-spin" aria-hidden />} {option ? 'Save' : 'Add option'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+const isExpired = (o: InquiryOption) => !!o.expiresAt && new Date(o.expiresAt) <= new Date();
+
+function SendOptionsDialog({ inq, onClose }: { inq: InquiryDetail; onClose: () => void }) {
+  // Expired prices start unticked: the API refuses to send them.
+  const [chosen, setChosen] = useState(() => inq.options.filter((o) => !isExpired(o)).map((o) => o.id));
+  const preview = useOptionsPreview(inq.id, chosen);
   const send = useSendOptions(inq.id);
   const status = useInquiryStatus(inq.id);
   const p = preview.data;
 
   const viaTelegram = async () => {
     try {
-      await send.mutateAsync();
-      message.success('Options queued for the customer on Telegram');
+      await send.mutateAsync(chosen);
+      toast.success('Options queued for the customer on Telegram');
       onClose();
     } catch (e) {
-      message.error(errorText(e, 'Could not send the options.'));
+      toast.error(errorText(e, 'Could not send the options.'));
+    }
+  };
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(p?.renderedText ?? '');
+      toast.success('Message copied');
+    } catch {
+      toast.error('Could not copy. Select the text and copy it by hand.');
     }
   };
   // When the options went out another way (phone, e-mail, in person), record that the customer has them.
   const markSent = async () => {
     try {
       await status.mutateAsync({ status: 'RESPONSE_SENT' });
-      message.success('Marked as sent to the customer');
+      toast.success('Marked as sent to the customer');
       onClose();
     } catch (e) {
-      message.error(errorText(e, 'Could not update the status.'));
+      toast.error(errorText(e, 'Could not update the status.'));
     }
   };
 
   return (
-    <Modal
-      title={`Options for ${inq.customer.fullName}`}
-      open
-      onCancel={onClose}
-      width={640}
-      footer={[
-        <Button key="close" onClick={onClose}>Close</Button>,
-        inq.status === 'PRICE_CONFIRMED' && (
-          <Button key="mark" icon={<ArrowRightLeft size={14} />} loading={status.isPending} onClick={markSent}>I sent them another way</Button>
-        ),
-        <Button key="tg" type="primary" icon={<Send size={14} />} disabled={!p?.canSendViaTelegram} loading={send.isPending} onClick={viaTelegram}>Send on Telegram</Button>,
-      ]}
-    >
-      {preview.isLoading ? (
-        <Spin />
-      ) : preview.isError ? (
-        <Alert type="error" showIcon message={errorText(preview.error, 'Could not prepare the message.')} />
-      ) : (
-        <>
-          {p && !p.canSendViaTelegram && <Alert type="warning" showIcon style={{ marginBottom: 12 }} message={p.message ?? 'The customer has no linked Telegram chat.'} />}
-          <pre style={{ whiteSpace: 'pre-wrap', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: 12, fontFamily: 'inherit', maxHeight: 360, overflow: 'auto' }}>{p?.renderedText}</pre>
-        </>
-      )}
-    </Modal>
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-xl">
+        <DialogHeader>
+          <DialogTitle>Options for {inq.customer.fullName}</DialogTitle>
+          <DialogDescription>This is the message the customer receives.</DialogDescription>
+        </DialogHeader>
+        <ul aria-label="Options to send" className="space-y-2">
+          {inq.options.map((o) => (
+            <li key={o.id}>
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox checked={chosen.includes(o.id)} disabled={isExpired(o)} onCheckedChange={(v) => setChosen(inq.options.map((x) => x.id).filter((x) => (x === o.id ? v === true : chosen.includes(x))))} />
+                {o.airline} · {o.flightNumbers} · {formatMoney(o.totalPrice, o.currency)}
+                {isExpired(o) && <span className="text-destructive">(price expired)</span>}
+              </label>
+            </li>
+          ))}
+        </ul>
+        {!chosen.length ? (
+          <p className="py-6 text-center text-sm text-muted-foreground">Choose at least one option to send.</p>
+        ) : preview.isLoading ? (
+          <Skeleton className="h-48 w-full" />
+        ) : preview.isError ? (
+          <ErrorState title="Could not prepare the message" error={preview.error} onRetry={() => preview.refetch()} />
+        ) : (
+          <>
+            {p && !p.canSendViaTelegram && (
+              <div role="alert" className="flex gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
+                <div>
+                  <p>{p.message}</p>
+                </div>
+              </div>
+            )}
+            <pre className="max-h-80 overflow-auto rounded-lg border bg-surface-muted p-3 font-sans text-sm whitespace-pre-wrap">{p?.renderedText}</pre>
+          </>
+        )}
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Close
+          </Button>
+          <Button variant="outline" disabled={!chosen.length || !p?.renderedText} onClick={copy}>
+            <Copy className="size-4" /> Copy text
+          </Button>
+          {inq.status === 'PRICE_CONFIRMED' && (
+            <Button variant="outline" disabled={status.isPending} onClick={markSent}>
+              {status.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <ArrowRightLeft className="size-4" />} I sent them another way
+            </Button>
+          )}
+          <Button disabled={!chosen.length || preview.isFetching || !p?.canSendViaTelegram || send.isPending} onClick={viaTelegram}>
+            {send.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Send className="size-4" />} Send on Telegram
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
-function ConvertModal({ inq, option, onClose }: { inq: InquiryDetail; option: InquiryOption; onClose: () => void }) {
+function ConvertDialog({ inq, option, onClose }: { inq: InquiryDetail; option: InquiryOption; onClose: () => void }) {
   const navigate = useNavigate();
   const convert = useConvertInquiry(inq.id);
-  const [form] = Form.useForm<{ serviceFee?: number; paymentDueDate?: Dayjs }>();
-  const submit = async (v: { serviceFee?: number; paymentDueDate?: Dayjs }) => {
+  const [fee, setFee] = useState('');
+  const [due, setDue] = useState<string>();
+  const feeError = fee.trim() !== '' && !(Number.isFinite(Number(fee)) && Number(fee) >= 0) ? 'Enter an amount of 0 or more' : undefined;
+  const submit = async () => {
+    if (feeError || convert.isPending) return;
     try {
-      const r = await convert.mutateAsync({ optionId: option.id, serviceFee: v.serviceFee ?? undefined, paymentDueDate: v.paymentDueDate?.format('YYYY-MM-DD') });
-      message.success(`Sale ${r.sale.reference} created`);
+      const r = await convert.mutateAsync({ optionId: option.id, serviceFee: fee.trim() ? Number(fee) : undefined, paymentDueDate: due });
+      toast.success(`Sale ${r.sale.reference} created`);
       navigate(`/sales/${r.sale.id}`);
     } catch (e) {
-      message.error(errorText(e, 'Could not convert the inquiry.'));
+      toast.error(errorText(e, 'Could not convert the inquiry.'));
     }
   };
   return (
-    <Modal title="Convert to sale" open onCancel={onClose} onOk={() => form.submit()} okText="Create sale" confirmLoading={convert.isPending} destroyOnHidden>
-      <p>
-        <b>{option.airline}</b> · {option.flightNumbers} · {formatMoney(option.totalPrice, option.currency)}
-      </p>
-      <p style={{ color: '#64748b' }}>The customer becomes the first passenger; add the others on the sale. This cannot be undone.</p>
-      <Form form={form} layout="vertical" onFinish={submit}>
-        <Form.Item name="serviceFee" label={`Service fee (${option.currency})`}>
-          <InputNumber min={0} precision={2} style={{ width: '100%' }} placeholder="0.00" />
-        </Form.Item>
-        <Form.Item name="paymentDueDate" label="Payment due" extra="Reminders go out 1, 4 and 7 days after this date while money is owed.">
-          <DatePicker format={DATE_PICKER_FORMAT} style={{ width: '100%' }} disabledDate={(d) => d.isBefore(dayjs().startOf('day'))} />
-        </Form.Item>
-      </Form>
-    </Modal>
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Convert to sale</DialogTitle>
+          <DialogDescription>The customer becomes the first passenger; add the others on the sale. This cannot be undone.</DialogDescription>
+        </DialogHeader>
+        <p className="rounded-lg bg-surface-muted p-3 text-sm">
+          <span className="font-semibold">{option.airline}</span> · {option.flightNumbers} · {formatMoney(option.totalPrice, option.currency)}
+        </p>
+        <Field label={`Service fee (${option.currency})`} error={feeError}>
+          {(fid) => <Input id={fid} type="number" inputMode="decimal" min={0} step="0.01" placeholder="0.00" value={fee} onChange={(e) => setFee(e.target.value)} aria-invalid={!!feeError || undefined} />}
+        </Field>
+        <Field label="Payment due" hint="Reminders go out 1, 4 and 7 days after this date while money is owed.">
+          {(fid) => <DatePicker id={fid} value={due} onChange={setDue} disabled={(d) => d < todayStart()} placeholder="No due date" />}
+        </Field>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button disabled={!!feeError || convert.isPending} onClick={submit}>
+            {convert.isPending && <Loader2 className="size-4 animate-spin" aria-hidden />} Create sale
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -573,37 +777,42 @@ function NotesTab({ inq, canWork }: { inq: InquiryDetail; canWork: boolean }) {
   const add = useAddInquiryNote(inq.id);
   const [body, setBody] = useState('');
   const save = async () => {
+    if (add.isPending) return;
     try {
       await add.mutateAsync(body.trim());
       setBody('');
-      message.success('Note added');
+      toast.success('Note added');
     } catch (e) {
-      message.error(errorText(e, 'Could not add the note.'));
+      toast.error(errorText(e, 'Could not add the note.'));
     }
   };
   const notes = [...inq.internalNotes].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   return (
     <>
       {canWork && (
-        <div style={{ marginBottom: 16 }}>
-          <Input.TextArea rows={3} maxLength={5000} value={body} onChange={(e) => setBody(e.target.value)} placeholder="Calls, decisions, anything colleagues should know. Customers never see these notes." />
-          <div style={{ textAlign: 'right', marginTop: 8 }}>
-            <Button type="primary" disabled={!body.trim()} loading={add.isPending} onClick={save}>Add note</Button>
+        <div className="mb-5 space-y-2">
+          <Textarea aria-label="New internal note" rows={3} maxLength={5000} value={body} onChange={(e) => setBody(e.target.value)} placeholder="Calls, decisions, anything colleagues should know. Customers never see these notes." />
+          <div className="flex justify-end">
+            <Button disabled={!body.trim() || add.isPending} onClick={save}>
+              {add.isPending && <Loader2 className="size-4 animate-spin" aria-hidden />} Add note
+            </Button>
           </div>
         </div>
       )}
-      <List
-        dataSource={notes}
-        locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No notes yet" /> }}
-        renderItem={(n) => (
-          <List.Item>
-            <List.Item.Meta
-              title={<span style={{ fontWeight: 500 }}>{n.author?.name ?? 'Unknown'} <span style={{ color: '#94a3b8', fontWeight: 400, fontSize: 13 }}>· {formatDateTime(n.createdAt)}</span></span>}
-              description={<span style={{ whiteSpace: 'pre-wrap', color: '#334155' }}>{n.body}</span>}
-            />
-          </List.Item>
-        )}
-      />
+      {notes.length === 0 ? (
+        <EmptyState icon={<MessageSquareText className="size-6" />} title="No notes yet" />
+      ) : (
+        <ul className="divide-y">
+          {notes.map((n) => (
+            <li key={n.id} className="py-3">
+              <div className="text-sm font-medium">
+                {n.author?.name ?? 'Unknown'} <span className="font-normal text-muted-foreground">· {formatDateTime(n.createdAt)}</span>
+              </div>
+              <p className="mt-1 text-sm whitespace-pre-wrap">{n.body}</p>
+            </li>
+          ))}
+        </ul>
+      )}
     </>
   );
 }

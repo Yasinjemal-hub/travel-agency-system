@@ -1,10 +1,15 @@
+import { AGENCY_NAME, formatDate } from '../integrations/telegram/telegram-templates';
 import {
   Injectable,
   BadRequestException,
   ConflictException,
   NotFoundException,
   ForbiddenException,
+  Optional,
 } from '@nestjs/common';
+import { renderCustomerMessage } from '../notifications/orchestrator/render-customer-message';
+import { htmlToPlainText } from '../templates/template-render';
+import { SettingsService } from '../settings/settings.service';
 import { InquiryStatus, Prisma, TripType, UserRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { recordEvent } from '../events/record-event';
@@ -93,7 +98,6 @@ const dateOnly = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 1
 const bad = (code: string, message: string, fields?: Record<string, unknown>) =>
   new BadRequestException({ code, message, ...(fields ? { fields } : {}) });
 
-
 /** INQ-01 rules that involve more than one field. Pure, so PATCH can check the merged result. */
 export function validateTrip(t: {
   tripType: TripType;
@@ -143,13 +147,23 @@ function parseJson(v: string | null): Record<string, unknown> | null {
   }
 }
 
+/** The price-override note is kept with the conditions for staff; the customer never sees it. */
+export const customerConditions = (c: string | null) => (c ?? '').replace(/\n?\[Price override: [^\n]*\]$/, '').trim();
+
 @Injectable()
 export class InquiriesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly references: ReferenceService,
     private readonly sales: SalesService,
+    @Optional() private readonly settings?: SettingsService,
   ) {}
+
+  /** INQ-08: "overdue" threshold from Settings (default 2 hours). */
+  private overdueMs(): number {
+    const hours = this.settings?.peek().inquiryOverdueHours;
+    return hours && hours > 0 ? hours * 3_600_000 : OVERDUE_AFTER_MS;
+  }
 
   // ───────────────────────── access rules ─────────────────────────
 
@@ -258,7 +272,7 @@ export class InquiriesService {
       isOverdue:
         !inq.respondedAt &&
         AWAITING_RESPONSE_STATUSES.includes(inq.status) &&
-        inq.createdAt.getTime() < now - OVERDUE_AFTER_MS,
+        inq.createdAt.getTime() < now - this.overdueMs(),
       isFollowUpDue: !!inq.nextFollowUpAt && !isClosedStatus(inq.status) && inq.nextFollowUpAt.getTime() <= now,
     };
   }
@@ -310,6 +324,9 @@ export class InquiriesService {
     if (status) and.push({ status });
     if (customerId) and.push({ customerId });
 
+    if (query.awaiting === 'true') and.push({ status: { in: [...AWAITING_RESPONSE_STATUSES] } });
+    if (query.createdFrom) and.push({ createdAt: { gte: new Date(`${query.createdFrom.slice(0, 10)}T00:00:00.000+03:00`) } });
+    if (query.createdTo) and.push({ createdAt: { lte: new Date(`${query.createdTo.slice(0, 10)}T23:59:59.999+03:00`) } });
     if (followUpDue === 'true') {
       and.push({ nextFollowUpAt: { lte: now }, status: { notIn: [...CLOSED_STATUSES] } });
     }
@@ -317,7 +334,7 @@ export class InquiriesService {
       and.push({
         respondedAt: null,
         status: { in: [...AWAITING_RESPONSE_STATUSES] },
-        createdAt: { lt: new Date(now.getTime() - OVERDUE_AFTER_MS) },
+        createdAt: { lt: new Date(now.getTime() - (this.settings ? (await this.settings.get()).inquiryOverdueHours * 3_600_000 : OVERDUE_AFTER_MS)) },
       });
     }
 
@@ -606,14 +623,83 @@ export class InquiriesService {
     return this.findOne(id, actor);
   }
 
-  /** INQ-04: record an option; the total is calculated from fares x passengers unless overridden with a reason. */
-  async addOption(inquiryId: string, dto: CreateInquiryOptionDto, actor: InquiryActor) {
-    const departAt = new Date(dto.departAt);
-    const arriveAt = new Date(dto.arriveAt);
-    if (arriveAt < departAt) throw bad('ARRIVAL_BEFORE_DEPARTURE', 'Arrival cannot be before departure');
+  private assertOption(dto: CreateInquiryOptionDto) {
+    if (new Date(dto.arriveAt) < new Date(dto.departAt)) throw bad('ARRIVAL_BEFORE_DEPARTURE', 'Arrival cannot be before departure');
     if (dto.expiresAt && new Date(dto.expiresAt).getTime() <= Date.now()) {
       throw bad('OPTION_ALREADY_EXPIRED', 'Option expiry time must be in the future');
     }
+  }
+
+  /** The stored option, with the total calculated from fares x passengers unless overridden with a reason (INQ-04). */
+  private optionData(dto: CreateInquiryOptionDto, inquiry: { adults: number; children: number; infants: number }) {
+    const D = Prisma.Decimal;
+    const calculated = new D(dto.fareAdult)
+      .mul(inquiry.adults)
+      .add(new D(dto.fareChild ?? 0).mul(inquiry.children))
+      .add(new D(dto.fareInfant ?? 0).mul(inquiry.infants));
+    const overridden = dto.overrideTotalPrice !== undefined && dto.overrideTotalPrice !== null;
+    return {
+      data: {
+        airline: dto.airline,
+        flightNumbers: dto.flightNumbers,
+        departAt: new Date(dto.departAt),
+        arriveAt: new Date(dto.arriveAt),
+        stops: dto.stops ?? 0,
+        travelClass: dto.travelClass,
+        fareAdult: dto.fareAdult,
+        fareChild: dto.fareChild ?? 0,
+        fareInfant: dto.fareInfant ?? 0,
+        totalPrice: overridden ? new D(dto.overrideTotalPrice!) : calculated,
+        currency: dto.currency ?? 'ETB',
+        baggage: dto.baggage || null,
+        // No override column exists: the reason and the calculated price are kept with the conditions (staff only, see customerConditions).
+        conditions: overridden
+          ? [dto.conditions, `[Price override: calculated ${calculated.toFixed(2)}; reason: ${dto.overrideReason}]`].filter(Boolean).join('\n')
+          : dto.conditions || null,
+        expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : null,
+      },
+      override: overridden ? { calculatedPrice: calculated, overrideReason: dto.overrideReason } : {},
+    };
+  }
+
+  private async lockOption(tx: Prisma.TransactionClient, inquiryId: string, optionId: string, actor: InquiryActor) {
+    const inquiry = await this.lockInquiry(tx, inquiryId);
+    this.assertCanWork(inquiry, actor);
+    this.assertOpen(inquiry);
+    const option = await tx.inquiryOption.findFirst({ where: { id: optionId, inquiryId } });
+    if (!option) throw new NotFoundException('Option not found on this inquiry');
+    return { inquiry, option };
+  }
+
+  /** INQ-04: correct an option (the whole option is sent again; the total is recalculated). */
+  async updateOption(inquiryId: string, optionId: string, dto: CreateInquiryOptionDto, actor: InquiryActor) {
+    this.assertOption(dto);
+    return this.prisma.$transaction(async (tx) => {
+      const { inquiry, option } = await this.lockOption(tx, inquiryId, optionId, actor);
+      const { data, override } = this.optionData(dto, inquiry);
+      const after = await tx.inquiryOption.update({ where: { id: optionId }, data });
+      await this.audit(tx, actor, 'OPTION_UPDATED', inquiryId, option, { ...after, ...override });
+      return after;
+    });
+  }
+
+  /** INQ-04: the last option stays once the customer stage depends on it (Price Confirmed / Response Sent). */
+  async removeOption(inquiryId: string, optionId: string, actor: InquiryActor) {
+    return this.prisma.$transaction(async (tx) => {
+      const { inquiry, option } = await this.lockOption(tx, inquiryId, optionId, actor);
+      const stageNeedsOption = inquiry.status === InquiryStatus.PRICE_CONFIRMED || inquiry.status === InquiryStatus.RESPONSE_SENT;
+      if (stageNeedsOption && (await tx.inquiryOption.count({ where: { inquiryId } })) <= 1) {
+        throw bad('LAST_OPTION', 'This is the only option of a priced inquiry; add the new option first, then remove this one');
+      }
+      await tx.inquiryOption.delete({ where: { id: optionId } });
+      await this.audit(tx, actor, 'OPTION_REMOVED', inquiryId, option, null);
+      return { id: optionId, removed: true };
+    });
+  }
+
+  /** INQ-04: record an option; the total is calculated from fares x passengers unless overridden with a reason. */
+  async addOption(inquiryId: string, dto: CreateInquiryOptionDto, actor: InquiryActor) {
+    this.assertOption(dto);
 
     return this.prisma.$transaction(async (tx) => {
       const inquiry = await this.lockInquiry(tx, inquiryId);
@@ -623,37 +709,9 @@ export class InquiriesService {
       const steps = stepsToPriceConfirmed(inquiry.status);
       if (!steps) throw bad('ASSIGNEE_REQUIRED', 'Assign the inquiry before recording options (INQ-03)');
 
-      const D = Prisma.Decimal;
-      const calculated = new D(dto.fareAdult)
-        .mul(inquiry.adults)
-        .add(new D(dto.fareChild ?? 0).mul(inquiry.children))
-        .add(new D(dto.fareInfant ?? 0).mul(inquiry.infants));
-      const overridden = dto.overrideTotalPrice !== undefined && dto.overrideTotalPrice !== null;
-      const totalPrice = overridden ? new D(dto.overrideTotalPrice!) : calculated;
-
+      const { data, override } = this.optionData(dto, inquiry);
       const option = await tx.inquiryOption.create({
-        data: {
-          inquiryId,
-          airline: dto.airline,
-          flightNumbers: dto.flightNumbers,
-          departAt,
-          arriveAt,
-          stops: dto.stops ?? 0,
-          travelClass: dto.travelClass,
-          fareAdult: dto.fareAdult,
-          fareChild: dto.fareChild ?? 0,
-          fareInfant: dto.fareInfant ?? 0,
-          totalPrice,
-          currency: dto.currency ?? 'ETB',
-          baggage: dto.baggage || null,
-          // No override column exists: the reason and the calculated price are kept with the conditions.
-          conditions: overridden
-            ? [dto.conditions, `[Price override: calculated ${calculated.toFixed(2)}; reason: ${dto.overrideReason}]`]
-                .filter(Boolean)
-                .join('\n')
-            : dto.conditions || null,
-          expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : null,
-        },
+        data: { inquiryId, ...data },
       });
 
       await this.audit(tx, actor, 'OPTION_ADDED', inquiryId, null, {
@@ -662,7 +720,7 @@ export class InquiriesService {
         flightNumbers: option.flightNumbers,
         totalPrice: option.totalPrice,
         currency: option.currency,
-        ...(overridden ? { calculatedPrice: calculated, overrideReason: dto.overrideReason } : {}),
+        ...override,
       });
 
       // Table 3.2a "First option saved" -> PRICE_CONFIRMED, one legal step at a time.
@@ -704,48 +762,72 @@ export class InquiriesService {
 
   // ───────────────────────── options text and Telegram (INQ-05, INQ-09) ─────────────────────────
 
-  async previewOptions(id: string, actor: InquiryActor) {
+  /** INQ-05 / INQ-09 / TG-04: the Price response template with the chosen options (all that are still valid by default). */
+  async previewOptions(id: string, actor: InquiryActor, optionIds?: string[]) {
     const inquiry = await this.findOne(id, actor);
     if (!inquiry.options || inquiry.options.length === 0) {
       throw bad('OPTIONS_REQUIRED', 'Inquiry has no options recorded yet (INQ-04)');
     }
+    const expired = (o: { expiresAt: Date | null }) => !!o.expiresAt && o.expiresAt.getTime() <= Date.now();
+    if (optionIds?.some((x) => !inquiry.options.some((o) => o.id === x))) throw bad('OPTION_NOT_FOUND', 'A chosen option is not on this inquiry');
+    const chosen = optionIds?.length ? inquiry.options.filter((o) => optionIds.includes(o.id)) : inquiry.options.filter((o) => !expired(o));
+    if (!chosen.length || chosen.some(expired)) throw bad('OPTION_EXPIRED', 'The chosen price has expired; update the option before sending it');
 
-    const optionsText = inquiry.options
-      .map(
-        (opt, idx) =>
-          `Option ${idx + 1}: ${opt.airline} (${opt.flightNumbers})\n` +
-          `• Departs: ${opt.departAt.toISOString()}\n` +
-          `• Price: ${opt.totalPrice} ${opt.currency}\n` +
-          `• Baggage: ${opt.baggage || 'Standard'}\n` +
-          `• Conditions: ${opt.conditions || 'Standard'}`,
+    const optionsText = chosen
+      .map((opt, idx) =>
+        [
+          `Option ${idx + 1}: ${opt.airline} (${opt.flightNumbers})`,
+          `• Departs: ${formatDate(opt.departAt, true)} (Addis Ababa time)`,
+          `• Arrives: ${formatDate(opt.arriveAt, true)} (Addis Ababa time)`,
+          `• Price: ${opt.totalPrice} ${opt.currency}`,
+          `• Baggage: ${opt.baggage || 'Standard'}`,
+          `• Conditions: ${customerConditions(opt.conditions) || 'Standard'}`,
+          ...(opt.expiresAt ? [`• Price valid until: ${formatDate(opt.expiresAt, true)} (Addis Ababa time)`] : []),
+        ].join('\n'),
       )
       .join('\n\n');
 
-    const rendered =
-      `Hello ${inquiry.customer.fullName},\n\n` +
-      `Here are the flight options for route ${inquiry.origin} - ${inquiry.destination}:\n\n` +
-      `${optionsText}\n\n` +
-      `Sky Link Travel Agency`;
+    const route = `${inquiry.origin} - ${inquiry.destination}`;
+    const cfg = this.settings ? await this.settings.get() : null;
+    const text = await renderCustomerMessage(
+      this.prisma,
+      {
+        type: 'PRICE_RESPONSE',
+        customerId: inquiry.customer.id,
+        body: `Hello ${inquiry.customer.fullName},\n\nHere are the flight options for route ${route}:\n\n${optionsText}\n\n${cfg?.agencyName || AGENCY_NAME}`,
+        templateData: { reference: inquiry.reference, route, options: optionsText },
+      },
+      cfg,
+    );
 
-    const activeChat = inquiry.customer.telegramChats?.find((c) => c.chatId);
-    const canSendViaTelegram = Boolean(activeChat);
+    // Only a verified chat that is not blocked can receive it (INQ-05).
+    const chat = await this.prisma.telegramChat.findFirst({
+      where: { customerId: inquiry.customer.id, chatId: { not: null }, isVerified: true },
+      orderBy: [{ isActive: 'desc' }, { linkedAt: 'desc' }],
+      select: { chatId: true, isActive: true, status: true },
+    });
+    const canSendViaTelegram = !!chat && chat.isActive && chat.status === 'active';
 
     return {
-      renderedText: rendered,
-      canSendViaTelegram,
-      customerName: inquiry.customer.fullName,
-      recipientChatId: activeChat?.chatId ?? null,
+      renderedText: text.parseMode === 'HTML' ? htmlToPlainText(text.body) : text.body,
       message: canSendViaTelegram
         ? 'Customer is linked to Telegram. Ready to send.'
-        : 'Customer has no linked Telegram chat. You can copy the text to send via other channels (INQ-09).',
+        : chat
+          ? 'The customer has blocked the bot. Copy the text to send it another way (INQ-09).'
+          : 'Customer has no linked Telegram chat. You can copy the text to send via other channels (INQ-09).',
+      canSendViaTelegram,
+      customerName: inquiry.customer.fullName,
+      recipientChatId: canSendViaTelegram ? chat!.chatId!.toString() : null,
+      optionIds: chosen.map((o) => o.id),
+      outgoing: text,
     };
   }
 
   /** INQ-05: queue the options for Telegram and move PRICE_CONFIRMED -> RESPONSE_SENT. */
-  async sendOptions(id: string, actor: InquiryActor) {
-    const preview = await this.previewOptions(id, actor);
+  async sendOptions(id: string, actor: InquiryActor, optionIds?: string[]) {
+    const { outgoing, ...preview } = await this.previewOptions(id, actor, optionIds);
     if (!preview.canSendViaTelegram || !preview.recipientChatId) {
-      throw bad('NO_TELEGRAM_CHAT', 'Sending is blocked: the customer has no linked Telegram chat (INQ-05).');
+      throw bad('NO_TELEGRAM_CHAT', `Sending is blocked: ${preview.message}`);
     }
 
     let alreadyQueued = false;
@@ -763,7 +845,10 @@ export class InquiriesService {
             type: 'PRICE_RESPONSE',
             customerId: inquiry.customerId,
             chatId: BigInt(preview.recipientChatId!),
-            body: preview.renderedText,
+            subject: `Flight options ${inquiry.origin} → ${inquiry.destination} (${inquiry.reference})`,
+            body: outgoing.body,
+            parseMode: outgoing.parseMode,
+            templateId: outgoing.templateId,
             status: 'QUEUED',
             relatedType: 'inquiry',
             relatedId: id,
@@ -782,7 +867,7 @@ export class InquiriesService {
         });
         await this.auditStatus(tx, actor, id, inquiry.status, InquiryStatus.RESPONSE_SENT, 'Options sent via Telegram');
       }
-      if (!alreadyQueued) await this.audit(tx, actor, 'OPTIONS_SENT', id, null, { notificationId: notification.id, channel: 'telegram' });
+      if (!alreadyQueued) await this.audit(tx, actor, 'OPTIONS_SENT', id, null, { notificationId: notification.id, channel: 'telegram', optionIds: preview.optionIds });
     });
 
     return { message: alreadyQueued ? 'These options were already queued for Telegram delivery' : 'Price options queued for Telegram delivery', preview };

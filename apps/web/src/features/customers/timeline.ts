@@ -1,7 +1,7 @@
 import type { TimelineItem } from './types';
 
 export interface TimelineView {
-  /** antd Timeline dot colour */
+  /** timeline dot colour (a badge tone name) */
   color: 'blue' | 'green' | 'red' | 'gray' | 'orange';
   title: string;
   detail?: string;

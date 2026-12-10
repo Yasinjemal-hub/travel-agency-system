@@ -6,10 +6,11 @@ import { structuredLog } from '../../common/logging/structured-log';
 import { TelegramProvider } from '../integrations/telegram/telegram.provider';
 import { RegisterCustomerDto } from './dto/register.dto';
 import { portalLoginUrl } from './portal-config';
+import { AGENCY_NAME } from '../integrations/telegram/telegram-templates';
 import { TelegramRegistrationService } from './telegram-registration.service';
 
 export const REGISTRATION_CONFIRMATION = (loginUrl: string) =>
-  `Registration successful!\n\nYour Sky Link Travel Agency customer account has been created and linked to your Telegram account.\n\nYou can now access your customer portal:\n${loginUrl}`;
+  `Registration successful!\n\nYour ${AGENCY_NAME} customer account has been created and linked to your Telegram account.\n\nYou can now access your customer portal:\n${loginUrl}`;
 
 /** Public by design: the unguessable single-use token in the URL is the credential (and it only authorises registering). */
 @ApiExcludeController()

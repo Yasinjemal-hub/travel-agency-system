@@ -6,8 +6,11 @@ import {
   ChangeSupportCaseStatusDto,
   CreateSupportCaseDto,
   CreateSupportCaseNoteDto,
+  CreateSupportCategoryDto,
+  EscalateSupportCaseDto,
   SupportCaseListQueryDto,
   UpdateSupportCaseDto,
+  UpdateSupportCategoryDto,
 } from './dto/support-case.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
@@ -55,6 +58,44 @@ export class SupportCasesController {
   @ApiOperation({ summary: 'Active support categories to choose from when opening a case' })
   categories() {
     return this.service.categories();
+  }
+
+  @Get('categories/all')
+  @RequirePermission('TEMPLATES_SETTINGS', 'READ')
+  @ApiOperation({ summary: 'Every category with its use, for the settings screen (SUP-02)' })
+  allCategories() {
+    return this.service.allCategories();
+  }
+
+  @Post('categories')
+  @SkipAutoAudit()
+  @RequirePermission('TEMPLATES_SETTINGS', 'CREATE')
+  @ApiOperation({ summary: 'Add a support category (administrator, SUP-02)' })
+  createCategory(@Body() dto: CreateSupportCategoryDto, @CurrentUser() user: any, @AuditCtx() audit: AuditContext) {
+    return this.service.createCategory(dto, actorOf(user, audit));
+  }
+
+  @Patch('categories/:categoryId')
+  @SkipAutoAudit()
+  @RequirePermission('TEMPLATES_SETTINGS', 'UPDATE')
+  @ApiOperation({ summary: 'Rename a category or switch it on / off (administrator, SUP-02)' })
+  updateCategory(@Param('categoryId', ParseUUIDPipe) id: string, @Body() dto: UpdateSupportCategoryDto, @CurrentUser() user: any, @AuditCtx() audit: AuditContext) {
+    return this.service.updateCategory(id, dto, actorOf(user, audit));
+  }
+
+  @Get('escalation-targets')
+  @RequirePermission('SUPPORT', 'UPDATE')
+  @ApiOperation({ summary: 'Managers and administrators who can receive an escalation (SUP-05)' })
+  escalationTargets() {
+    return this.service.escalationTargets();
+  }
+
+  @Post(':id/escalate')
+  @SkipAutoAudit()
+  @RequirePermission('SUPPORT', 'UPDATE')
+  @ApiOperation({ summary: 'Escalate a case to a manager or administrator (SUP-05)' })
+  escalate(@Param('id', ParseUUIDPipe) id: string, @Body() dto: EscalateSupportCaseDto, @CurrentUser() user: any, @AuditCtx() audit: AuditContext) {
+    return this.service.escalate(id, dto, actorOf(user, audit));
   }
 
   @Get(':id')

@@ -3,15 +3,13 @@ import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import helmet from 'helmet';
+import * as cookieParser from 'cookie-parser';
+import { json, urlencoded } from 'express';
 import { AppModule } from './app.module';
 import { assertSecureConfig, parseTrustProxy } from './common/config/secure-config';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
+import { BigIntInterceptor } from './common/interceptors/bigint.interceptor';
 import { portIsFree, startMemoryWatch } from './common/runtime/process-guard';
-
-// Allow JSON.stringify on BigInt (Prisma returns BigInt for chat_id, telegram_user_id, etc.)
-(BigInt.prototype as any).toJSON = function () {
-  return this.toString();
-};
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
@@ -35,23 +33,12 @@ async function bootstrap() {
   // Security headers (SEC-04)
   app.use(helmet());
 
+  // Request size limits (prevent oversized payload DoS)
+  app.use(json({ limit: '2mb' }));
+  app.use(urlencoded({ extended: true, limit: '2mb' }));
+
   // Cookie parsing middleware for refresh tokens (SEC-02)
-  app.use((req: any, _res: any, next: any) => {
-    req.cookies = req.cookies || {};
-    if (req.headers.cookie) {
-      req.headers.cookie.split(';').forEach((cookie: string) => {
-        const [name, ...rest] = cookie.trim().split('=');
-        if (name) {
-          try {
-            req.cookies[name] = decodeURIComponent(rest.join('='));
-          } catch {
-            // a malformed %-sequence in a cookie we do not control must not crash the request: ignore that cookie
-          }
-        }
-      });
-    }
-    next();
-  });
+  app.use(cookieParser());
 
   // CORS - limited to portal domain (SEC-04)
   app.enableCors({
@@ -74,6 +61,7 @@ async function bootstrap() {
 
   // Global exception filter for consistent error JSON (SRS §5.2)
   app.useGlobalFilters(new HttpExceptionFilter());
+  app.useGlobalInterceptors(new BigIntInterceptor());
 
   // Swagger/OpenAPI (non-production)
   if (config.get('NODE_ENV') !== 'production') {

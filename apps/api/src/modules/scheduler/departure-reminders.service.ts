@@ -1,30 +1,36 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { SettingsService } from '../settings/settings.service';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { structuredLog } from '../../common/logging/structured-log';
 import { recordEvent } from '../events/record-event';
 import { EVENT } from '../events/event-types';
 import { departureReminderKey } from '../events/customer-messages.rules';
-import { dueDepartureReminderHours, parseReminderHours } from './departure-reminder-rules';
+import { dueDepartureReminderHours } from './departure-reminder-rules';
+import { reminderIntervals } from './departure-schedule';
 
 const BATCH = 200;
 
 /**
- * Pre-departure reminders (TG-06). For every ticketed sale whose FIRST departure is inside a reminder window, records
+ * Pre-departure reminders (TG-06). Reminders are stored when the ticket is issued (departure-schedule.ts); this job is the
+ * safety net for sales issued before that existed or while reminders were off. For every ticketed sale whose FIRST departure is inside a reminder window, records
  * one `sale.departure_reminder` event. The key contains the departure time, so a rescheduled flight (SAL-08) gets a new
  * reminder and a repeated run gets none. Cancelled / refunded sales are never selected, and the delivery worker
  * re-checks the sale and departure right before sending, which covers cancellation after queueing.
- * Interval(s) come from DEPARTURE_REMINDER_HOURS (default "24"); set it to "off" to disable.
+ * Interval(s) and the on/off switch come from the Settings screen (TG-06, TPL-04). DEPARTURE_REMINDER_HOURS in the
+ * environment still overrides them ("72,24,3", or "off" to disable) for operators.
  */
 @Injectable()
 export class DepartureRemindersService {
   private readonly log = new Logger(DepartureRemindersService.name);
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly settings?: SettingsService,
+  ) {}
 
   async runDue(now = new Date(), limit = BATCH): Promise<{ checked: number; scheduled: number }> {
-    const raw = process.env.DEPARTURE_REMINDER_HOURS;
-    if (raw?.trim().toLowerCase() === 'off') return { checked: 0, scheduled: 0 };
-    const intervals = parseReminderHours(raw);
+    const intervals = reminderIntervals(this.settings ? await this.settings.get() : null);
+    if (!intervals.length) return { checked: 0, scheduled: 0 };
     const horizon = new Date(now.getTime() + Math.max(...intervals) * 3_600_000);
 
     const rows = await this.prisma.$queryRaw<Array<{ id: string; depart_at: Date }>>(Prisma.sql`
@@ -45,7 +51,7 @@ export class DepartureRemindersService {
         if (await this.prisma.domainEvent.count({ where: { dedupeKey } })) continue;
         const sale = await this.prisma.sale.findUnique({
           where: { id: r.id },
-          select: { id: true, reference: true, customerId: true, segments: { orderBy: { departAt: 'asc' }, take: 1, select: { origin: true, destination: true } } },
+          select: { id: true, reference: true, customerId: true, pnr: true, segments: { orderBy: { departAt: 'asc' }, take: 1, select: { origin: true, destination: true, airline: true, flightNo: true } } },
         });
         if (!sale) continue;
         const seg = sale.segments[0];
@@ -62,6 +68,9 @@ export class DepartureRemindersService {
             departAt: r.depart_at.toISOString(),
             route: seg ? `${seg.origin}-${seg.destination}` : '',
             hoursBefore: hours,
+            airline: seg?.airline,
+            flightNo: seg?.flightNo,
+            pnr: sale.pnr ?? null,
           },
         });
         scheduled++;
