@@ -3,11 +3,11 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Check, CheckCheck, Headset, Loader2, MessageSquare, Plus, Send } from 'lucide-react';
+import { ArrowLeft, Check, CheckCheck, Headset, Loader2, MessageSquare, Plane, Plus, Send, Ticket } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { EmptyState, ErrorState } from '@/components/app/States';
-import { toneClass } from '@/components/app/StatusBadge';
+import { CHAT_BACKDROP, ChatAvatar, Composer, DaySeparator, TOPIC_ICONS, TopicIcon, bubbleClass, layoutMessages, relativeStamp } from '@/components/chat/ChatKit';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
@@ -34,6 +34,7 @@ const STATUSES: Record<string, { label: string; color: string }> = {
   RESOLVED: { label: 'Resolved', color: 'green' },
   CLOSED: { label: 'Closed', color: 'default' },
 };
+const STATUS_DOT: Record<string, string> = { OPEN: 'bg-sky-500', PENDING: 'bg-amber-400', RESOLVED: 'bg-emerald-500', CLOSED: 'bg-slate-400' };
 const NONE = '__none';
 
 interface ConversationItem {
@@ -72,9 +73,6 @@ interface TripOption {
   pnr: string | null;
 }
 
-function Pill({ meta }: { meta: { label: string; color: string } }) {
-  return <span className={cn('inline-flex rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset', toneClass(meta.color))}>{meta.label}</span>;
-}
 const topicOf = (t: string) => TOPICS[t] ?? { label: t, long: t, color: 'blue' };
 const statusOf = (s: string) => STATUSES[s] ?? { label: s, color: 'default' };
 const timeOf = (iso: string) => isoToEatParts(iso).time;
@@ -84,9 +82,9 @@ export default function PortalMessagesPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [selectedId, setSelectedId] = useState<string | null>(paramId ?? null);
-  const [starting, setStarting] = useState(false);
+  const [starting, setStarting] = useState<string | null>(null);
   const [messageText, setMessageText] = useState('');
-  const endRef = useRef<HTMLDivElement>(null);
+  const endRef = useRef<HTMLLIElement>(null);
 
   useEffect(() => {
     if (paramId) setSelectedId(paramId);
@@ -172,31 +170,43 @@ export default function PortalMessagesPage() {
   };
 
   const showThreadOnPhone = !!paramId;
+  const startWith = (t?: string) => setStarting(t ?? 'GENERAL_INQUIRY');
+  const agentsInThread = active ? [...new Map(active.messages.filter((m) => m.senderType === 'AGENT' && m.user).map((m) => [m.user!.id, m.user!.name])).values()] : [];
+  const unreadTotal = (conversations ?? []).reduce((n, c) => n + c.customerUnreadCount, 0);
 
   return (
     <>
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-navy">Messages</h1>
-          <p className="text-sm text-muted-foreground">Chat with your travel agents and get help with your trips.</p>
+          <h1 className="flex items-center gap-2 text-xl font-semibold text-navy">
+            Messages
+            {unreadTotal > 0 && <span className="rounded-full bg-gradient-to-br from-rose-500 to-pink-500 px-2 py-0.5 text-xs font-bold text-white tabular-nums">{unreadTotal} new</span>}
+          </h1>
+          <p className="text-sm text-muted-foreground">Chat with your travel team: bookings, visas, payments and anything about your trip.</p>
         </div>
-        <Button onClick={() => setStarting(true)}>
+        <Button onClick={() => startWith()} className="rounded-full bg-gradient-to-br from-sky-500 via-primary to-indigo-600 shadow-lg shadow-sky-500/25 hover:opacity-95">
           <Plus className="size-4" /> New conversation
         </Button>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+      <div className="grid overflow-hidden rounded-3xl border bg-card shadow-[0_10px_40px_-12px_rgb(15_40_80/0.18)] md:h-[calc(100svh-14rem)] md:min-h-[30rem] md:grid-cols-[minmax(16rem,21rem)_minmax(0,1fr)]">
         {/* Conversations */}
-        <section aria-label="Conversations" className={cn('flex min-h-[28rem] flex-col overflow-hidden rounded-xl border bg-card shadow-card md:h-[calc(100svh-15rem)]', showThreadOnPhone && 'hidden md:flex')}>
-          <div className="flex items-center justify-between border-b bg-surface-muted px-4 py-3 text-sm font-semibold">
-            Recent conversations
-            <span className="rounded-full bg-slate-200 px-2 py-0.5 text-xs text-slate-700 tabular-nums">{conversations?.length ?? 0}</span>
+        <section aria-label="Conversations" className={cn('flex min-h-[28rem] flex-col border-r bg-slate-50/60 md:min-h-0', showThreadOnPhone && 'hidden md:flex')}>
+          <div className="flex items-center justify-between border-b bg-white/70 px-4 py-3 text-sm font-semibold text-navy backdrop-blur">
+            Your conversations
+            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600 tabular-nums">{conversations?.length ?? 0}</span>
           </div>
           <div className="flex-1 overflow-y-auto p-2">
             {list.isLoading ? (
-              <div aria-busy className="space-y-2 p-2">
+              <div aria-busy className="space-y-2 p-1">
                 {[0, 1, 2].map((i) => (
-                  <Skeleton key={i} className="h-16 w-full" />
+                  <div key={i} className="flex gap-3 p-2">
+                    <Skeleton className="size-10 rounded-2xl" />
+                    <div className="flex-1 space-y-2">
+                      <Skeleton className="h-3.5 w-1/2" />
+                      <Skeleton className="h-3 w-full" />
+                    </div>
+                  </div>
                 ))}
               </div>
             ) : list.isError ? (
@@ -206,38 +216,47 @@ export default function PortalMessagesPage() {
                 icon={<MessageSquare className="size-6" />}
                 title="No conversations yet"
                 action={
-                  <Button size="sm" onClick={() => setStarting(true)}>
+                  <Button size="sm" className="rounded-full" onClick={() => startWith()}>
                     Start your first chat
                   </Button>
                 }
               />
             ) : (
-              <ul className="space-y-1.5">
+              <ul className="space-y-1">
                 {conversations.map((c) => {
                   const selected = c.id === selectedId;
+                  const unread = c.customerUnreadCount > 0;
                   return (
                     <li key={c.id}>
                       <button
                         type="button"
                         onClick={() => open(c.id)}
                         aria-current={selected || undefined}
-                        className={cn('w-full rounded-lg border p-3 text-left transition-colors hover:bg-accent', selected ? 'border-blue-200 bg-blue-50' : 'border-transparent')}
+                        className={cn('relative flex w-full gap-3 rounded-2xl p-2.5 text-left transition-all', selected ? 'bg-white shadow-md ring-1 ring-sky-200' : 'hover:bg-white hover:shadow-sm')}
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className={cn('text-sm font-semibold', selected && 'text-primary')}>{c.reference}</span>
-                          <span className="text-xs text-muted-foreground">{formatCalendarDate(c.lastMessageAt)}</span>
-                        </div>
-                        <div className="mt-1 flex flex-wrap gap-1.5">
-                          <Pill meta={topicOf(c.topic)} />
-                          <Pill meta={statusOf(c.status)} />
-                        </div>
-                        <div className="mt-1.5 flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                          <span className="truncate">{c.lastMessagePreview || c.subject || 'No messages'}</span>
-                          {c.customerUnreadCount > 0 && (
-                            <span className="shrink-0 rounded-full bg-primary px-1.5 text-xs font-semibold text-primary-foreground tabular-nums" aria-label={`${c.customerUnreadCount} unread`}>
-                              {c.customerUnreadCount}
+                        {selected && <span className="absolute top-3 bottom-3 left-0 w-1 rounded-r-full bg-gradient-to-b from-sky-400 to-indigo-500" aria-hidden />}
+                        <TopicIcon topic={c.topic} />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span className={cn('truncate text-sm', unread ? 'font-bold text-slate-900' : 'font-semibold text-slate-800', selected && 'text-primary')}>{c.subject || topicOf(c.topic).long}</span>
+                            <span className={cn('shrink-0 text-[0.7rem] tabular-nums', unread ? 'font-semibold text-primary' : 'text-slate-400')} title={formatDateTime(c.lastMessageAt)}>
+                              {relativeStamp(c.lastMessageAt)}
                             </span>
-                          )}
+                          </div>
+                          <div className="mt-0.5 flex items-center justify-between gap-2">
+                            <span className={cn('truncate text-xs', unread ? 'font-medium text-slate-700' : 'text-slate-500')}>{c.lastMessagePreview || 'No messages'}</span>
+                            {unread && (
+                              <span className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-gradient-to-br from-sky-500 to-indigo-500 px-1.5 text-[0.65rem] font-bold text-white tabular-nums" aria-label={`${c.customerUnreadCount} unread`}>
+                                {c.customerUnreadCount}
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1.5 flex items-center gap-1.5 text-[0.7rem] text-slate-500">
+                            <span className={cn('size-1.5 rounded-full', STATUS_DOT[c.status] ?? 'bg-slate-400')} aria-hidden />
+                            {statusOf(c.status).label}
+                            <span aria-hidden>·</span>
+                            <span className="truncate">{c.reference}</span>
+                          </div>
                         </div>
                       </button>
                     </li>
@@ -249,102 +268,134 @@ export default function PortalMessagesPage() {
         </section>
 
         {/* Thread */}
-        <section aria-label="Conversation" className={cn('flex min-h-[28rem] flex-col overflow-hidden rounded-xl border bg-card shadow-card md:h-[calc(100svh-15rem)]', !showThreadOnPhone && 'hidden md:flex')}>
-          <div className="flex flex-wrap items-start justify-between gap-2 border-b px-4 py-3">
+        <section aria-label="Conversation" className={cn('flex min-h-[30rem] min-w-0 flex-col md:min-h-0', !showThreadOnPhone && 'hidden md:flex')}>
+          <header className="flex flex-wrap items-center justify-between gap-3 border-b bg-white/90 px-4 py-3 backdrop-blur">
             {active ? (
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button variant="ghost" size="icon" className="-ml-2 md:hidden" aria-label="Back to conversations" onClick={() => navigate('/portal/messages', { replace: true })}>
-                    <ArrowLeft className="size-4" />
-                  </Button>
-                  <span className="font-semibold">{active.reference}</span>
-                  <Pill meta={topicOf(active.topic)} />
-                  <Pill meta={statusOf(active.status)} />
+              <div className="flex min-w-0 items-center gap-3">
+                <Button variant="ghost" size="icon" className="-ml-2 rounded-full md:hidden" aria-label="Back to conversations" onClick={() => navigate('/portal/messages', { replace: true })}>
+                  <ArrowLeft className="size-4" />
+                </Button>
+                <div className="flex -space-x-2">
+                  {agentsInThread.length ? (
+                    agentsInThread.slice(0, 3).map((n) => <ChatAvatar key={n} name={n} className="ring-2 ring-white" />)
+                  ) : (
+                    <ChatAvatar name="Travel team" className="ring-2 ring-white">
+                      <Headset className="size-4" />
+                    </ChatAvatar>
+                  )}
                 </div>
-                {active.subject && <p className="mt-0.5 text-sm text-muted-foreground">{active.subject}</p>}
-                {active.sale && <p className="mt-0.5 text-xs text-primary">Linked booking: {active.sale.reference}</p>}
+                <div className="min-w-0">
+                  <p className="truncate font-semibold text-navy">{active.subject || topicOf(active.topic).long}</p>
+                  <p className="flex items-center gap-1.5 truncate text-xs text-muted-foreground">
+                    <span className={cn('size-1.5 rounded-full', STATUS_DOT[active.status] ?? 'bg-slate-400')} aria-hidden />
+                    {statusOf(active.status).label} · {active.reference}
+                    {agentsInThread.length ? ` · with ${agentsInThread.join(', ')}` : ''}
+                  </p>
+                </div>
               </div>
             ) : (
               <span className="text-sm text-muted-foreground">{detail.isLoading ? 'Loading…' : 'Select a conversation'}</span>
             )}
-            {active && <span className="text-xs text-muted-foreground">Started {formatCalendarDate(active.createdAt)}</span>}
-          </div>
-
-          <div className="flex flex-1 flex-col gap-3 overflow-y-auto bg-surface-muted p-4">
-            {detail.isLoading && (
-              <div aria-busy className="space-y-3">
-                <Skeleton className="h-12 w-2/3" />
-                <Skeleton className="ml-auto h-12 w-1/2" />
+            {active && (
+              <div className="flex items-center gap-2">
+                {active.sale && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-sky-50 px-2.5 py-1 text-xs font-semibold text-sky-700 ring-1 ring-sky-100">
+                    <Ticket className="size-3.5" aria-hidden /> {active.sale.reference}
+                  </span>
+                )}
+                <span className="hidden text-xs text-muted-foreground sm:inline">Started {formatCalendarDate(active.createdAt)}</span>
               </div>
             )}
-            {detail.isError && <ErrorState title="Could not load this conversation" error={detail.error} onRetry={() => detail.refetch()} />}
-            {!detail.isLoading && active && active.messages.length === 0 && <p className="m-auto text-sm text-muted-foreground">No messages in this conversation</p>}
-            {active?.messages.map((m) => {
-              const mine = m.senderType === 'CUSTOMER';
-              return (
-                <div key={m.id} className={cn('flex max-w-full flex-col', mine ? 'items-end' : 'items-start')}>
-                  {m.senderType === 'AGENT' && (
-                    <span className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-slate-600">
-                      <span className="grid size-5 place-items-center rounded-full bg-primary text-primary-foreground">
-                        <Headset className="size-3" aria-hidden />
-                      </span>
-                      {m.user?.name ?? 'Travel agent'}
-                    </span>
-                  )}
-                  <div
-                    className={cn(
-                      'max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm break-words whitespace-pre-wrap shadow-sm sm:max-w-[78%]',
-                      mine ? 'rounded-br-sm bg-primary text-primary-foreground' : m.senderType === 'SYSTEM' ? 'self-center bg-slate-100 text-slate-700' : 'rounded-bl-sm border bg-card',
-                    )}
-                  >
-                    {m.body}
-                  </div>
-                  <span className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <time dateTime={m.createdAt} title={formatDateTime(m.createdAt)}>
-                      {timeOf(m.createdAt)}
-                    </time>
-                    {m.channel === 'TELEGRAM' && <span className="rounded bg-cyan-50 px-1 text-cyan-800">via Telegram</span>}
-                    {mine &&
-                      (m.readAt ? (
-                        <CheckCheck className="size-3.5 text-primary" aria-label={`Read ${formatDateTime(m.readAt)}`} />
-                      ) : (
-                        <Check className="size-3.5" aria-label="Delivered" />
-                      ))}
-                  </span>
+          </header>
+
+          <ol aria-label="Messages" className={cn('flex flex-1 flex-col gap-0.5 overflow-y-auto px-3 py-4 sm:px-6', CHAT_BACKDROP)}>
+            {detail.isLoading && (
+              <li aria-busy className="space-y-3">
+                <Skeleton className="h-12 w-2/3 rounded-3xl" />
+                <Skeleton className="ml-auto h-12 w-1/2 rounded-3xl" />
+              </li>
+            )}
+            {detail.isError && (
+              <li>
+                <ErrorState title="Could not load this conversation" error={detail.error} onRetry={() => detail.refetch()} />
+              </li>
+            )}
+            {!detail.isLoading && !active && !detail.isError && (
+              <li className="m-auto flex flex-col items-center gap-4 p-6 text-center">
+                <span className="grid size-16 place-items-center rounded-3xl bg-gradient-to-br from-sky-400 to-indigo-500 text-white shadow-lg shadow-sky-500/30">
+                  <Plane className="size-7 -rotate-12" aria-hidden />
+                </span>
+                <div>
+                  <p className="text-base font-semibold text-navy">How can we help with your trip?</p>
+                  <p className="text-sm text-muted-foreground">Pick a topic to start a chat with a travel agent.</p>
                 </div>
-              );
-            })}
-            <div ref={endRef} />
-          </div>
+                <div className="flex max-w-md flex-wrap justify-center gap-2">
+                  {Object.entries(TOPICS).map(([k, t]) => {
+                    const Icon = TOPIC_ICONS[k];
+                    return (
+                      <button key={k} type="button" onClick={() => startWith(k)} className="inline-flex items-center gap-1.5 rounded-full border bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-sm transition hover:-translate-y-px hover:border-sky-200 hover:text-primary hover:shadow-md">
+                        {Icon && <Icon className="size-3.5" aria-hidden />} {t.long}
+                      </button>
+                    );
+                  })}
+                </div>
+              </li>
+            )}
+            {!detail.isLoading && active && active.messages.length === 0 && <li className="m-auto text-sm text-muted-foreground">No messages in this conversation</li>}
+            {active &&
+              layoutMessages(active.messages).map(({ m, day, first, last }) => {
+                const mine = m.senderType === 'CUSTOMER';
+                const agentName = m.user?.name ?? 'Travel agent';
+                return [
+                  day && <DaySeparator key={`d_${m.id}`} label={day} />,
+                  m.senderType === 'SYSTEM' ? (
+                    <li key={m.id} className="my-2 flex justify-center">
+                      <span className="max-w-[85%] rounded-full bg-slate-200/70 px-3 py-1 text-center text-xs text-slate-600">{m.body}</span>
+                    </li>
+                  ) : (
+                    <li key={m.id} className={cn('flex max-w-full items-end gap-2', mine ? 'flex-row-reverse' : 'flex-row', last && 'mb-3')}>
+                      {!mine && <span className="w-7 shrink-0">{last && <ChatAvatar name={agentName} size="sm" />}</span>}
+                      <div className={cn('flex min-w-0 flex-1 flex-col', mine ? 'items-end' : 'items-start')}>
+                        {!mine && first && (
+                          <span className="mb-1 flex items-center gap-1.5 px-1 text-[0.7rem] font-semibold text-slate-500">
+                            {agentName}
+                            <span className="rounded-full bg-sky-50 px-1.5 py-px font-medium text-sky-700">Travel agent</span>
+                          </span>
+                        )}
+                        <div className={bubbleClass(mine, first, last)}>{m.body}</div>
+                        {last && (
+                          <span className="mt-1 flex items-center gap-1.5 px-1 text-[0.7rem] text-slate-400">
+                            <time dateTime={m.createdAt} title={formatDateTime(m.createdAt)}>
+                              {timeOf(m.createdAt)}
+                            </time>
+                            {m.channel === 'TELEGRAM' && <span className="rounded-full bg-[#229ED9]/10 px-1.5 text-[#1b7fb0]">via Telegram</span>}
+                            {mine && (m.readAt ? <CheckCheck className="size-3.5 text-sky-500" aria-label={`Read ${formatDateTime(m.readAt)}`} /> : <Check className="size-3.5" aria-label="Delivered" />)}
+                          </span>
+                        )}
+                      </div>
+                    </li>
+                  ),
+                ];
+              })}
+            <li ref={endRef} aria-hidden />
+          </ol>
 
           {active && (
-            <div className="border-t bg-card p-3">
-              <div className="flex items-end gap-2">
-                <Textarea
-                  aria-label="Your message"
-                  rows={1}
-                  value={messageText}
-                  onChange={(e) => setMessageText(e.target.value)}
-                  placeholder="Type your message (Ctrl+Enter to send)"
-                  className="max-h-32 min-h-10 resize-none"
-                  onKeyDown={(e) => {
-                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                      e.preventDefault();
-                      sendNow();
-                    }
-                  }}
-                />
-                <Button onClick={sendNow} disabled={!messageText.trim() || send.isPending}>
-                  {send.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Send className="size-4" />} Send
-                </Button>
-              </div>
-            </div>
+            <Composer
+              value={messageText}
+              onChange={setMessageText}
+              onSend={sendNow}
+              pending={send.isPending}
+              label="Your message"
+              sendLabel="Send"
+              placeholder="Write a message to your travel team…"
+              footer="Times are Addis Ababa time (EAT)"
+            />
           )}
         </section>
       </div>
-      <p className="mt-3 text-xs text-muted-foreground">Times are Addis Ababa time (EAT).</p>
 
-      {starting && <NewConversationDialog trips={trips.data ?? []} onClose={() => setStarting(false)} onCreated={(id) => open(id)} />}
+      {starting && <NewConversationDialog initialTopic={starting} trips={trips.data ?? []} onClose={() => setStarting(null)} onCreated={(id) => open(id)} />}
     </>
   );
 }
@@ -357,9 +408,9 @@ const newSchema = z.object({
 });
 type NewValues = z.infer<typeof newSchema>;
 
-function NewConversationDialog({ trips, onClose, onCreated }: { trips: TripOption[]; onClose: () => void; onCreated: (id: string) => void }) {
+function NewConversationDialog({ initialTopic, trips, onClose, onCreated }: { initialTopic: string; trips: TripOption[]; onClose: () => void; onCreated: (id: string) => void }) {
   const qc = useQueryClient();
-  const form = useForm<NewValues>({ resolver: zodResolver(newSchema), defaultValues: { topic: 'GENERAL_INQUIRY', subject: '', message: '' } });
+  const form = useForm<NewValues>({ resolver: zodResolver(newSchema), defaultValues: { topic: initialTopic, subject: '', message: '' } });
   const create = useMutation({
     mutationFn: (v: NewValues) =>
       portalFetch<ConversationDetail>('/portal/conversations', {

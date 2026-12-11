@@ -32,8 +32,9 @@ export interface AgencySettings {
   /** The e-mail to a customer whose inquiry is still unanswered. */
   inquiryFollowUpsEnabled: boolean;
   /**
-   * TG-02: the SRS links a chat only through a staff-issued link, so a bare /start answers "ask the agency for a link".
-   * Switched on, it offers customer-portal self-registration instead.
+   * On (the default): a new customer's bare /start gets a personal customer-portal registration link.
+   * Switched off by an admin (TG-02 strict mode): a chat is linked only through a staff-issued link, and a bare /start
+   * answers "ask the agency for a link".
    */
   telegramSelfRegistrationEnabled: boolean;
   /** SUP-05: escalate an unresolved case after this many hours, per priority. */
@@ -59,7 +60,7 @@ export const SETTING_DEFAULTS: AgencySettings = {
   paymentRemindersEnabled: true,
   supportConfirmationsEnabled: true,
   inquiryFollowUpsEnabled: true,
-  telegramSelfRegistrationEnabled: false,
+  telegramSelfRegistrationEnabled: true,
   supportEscalationHours: { LOW: 72, MEDIUM: 24, HIGH: 8, URGENT: 2 },
   supportAutoCloseDays: 7,
   travelCompletedAfterDays: 1,
