@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { eatDayEnd, eatDayStart, formatCalendarDate, formatDate, formatDateTime, formatReportValue } from './format';
+import { eatDayEnd, eatDayStart, formatCalendarDate, formatDate, formatDateTime, formatReportValue, formatSignedMoney } from './format';
 
 describe('SRS date/time formatting (DD/MM/YYYY, 24h, EAT)', () => {
   it('converts UTC timestamps to East Africa Time (UTC+3)', () => {
@@ -80,5 +80,22 @@ describe('formatReportValue', () => {
     expect(formatReportValue('12.5%')).toBe('12.5%');
     expect(formatReportValue('ET 302')).toBe('ET 302');
     expect(formatReportValue(null)).toBe('');
+  });
+});
+
+describe('signed payment amounts (SAL-04: the API sends refunds as negative entries)', () => {
+  it('shows a refund with exactly one minus sign', () => {
+    expect(formatSignedMoney('-5000.00', 'ETB')).toBe('−5,000.00 ETB');
+    expect(formatSignedMoney('-5000.00', 'ETB', { plus: true })).toBe('−5,000.00 ETB');
+  });
+
+  it('shows a payment plain, or with one plus sign when asked', () => {
+    expect(formatSignedMoney('20000.00', 'ETB')).toBe('20,000.00 ETB');
+    expect(formatSignedMoney('20000.00', 'ETB', { plus: true })).toBe('+20,000.00 ETB');
+  });
+
+  it('never signs zero or a missing amount', () => {
+    expect(formatSignedMoney('0.00', 'ETB', { plus: true })).toBe('0.00 ETB');
+    expect(formatSignedMoney(null, 'ETB', { plus: true })).toBe('—');
   });
 });

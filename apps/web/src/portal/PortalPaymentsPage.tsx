@@ -14,7 +14,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { formatDateTime, formatMoney } from '@/lib/format';
+import { formatDateTime, formatMoney, formatSignedMoney } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { portalFetch } from './portalApi';
 import type { PortalPaymentSummary } from './portalTypes';
@@ -184,8 +184,7 @@ export function PortalPaymentsPage() {
                   </span>
                   <span className="flex shrink-0 flex-col items-end gap-1">
                     <span className={cn('text-sm font-bold', p.isRefund ? 'text-rose-600' : 'text-slate-900')}>
-                      {p.isRefund ? '-' : ''}
-                      {formatMoney(p.amount, p.currency)}
+                      {formatSignedMoney(p.amount, p.currency)}
                     </span>
                     <PaymentStatus status={p.status} />
                   </span>
@@ -222,7 +221,7 @@ export function PortalPaymentsPage() {
                       {formatDateTime(p.paidAt)}
                     </TableCell>
                     <TableCell className={cn('text-xs font-bold text-right', p.isRefund ? 'text-rose-600' : 'text-slate-900')}>
-                      {formatMoney(p.amount, p.currency)}
+                      {formatSignedMoney(p.amount, p.currency)}
                     </TableCell>
                     <TableCell className="text-center">
                       <PaymentStatus status={p.status} />

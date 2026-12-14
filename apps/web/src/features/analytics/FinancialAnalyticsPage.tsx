@@ -23,7 +23,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { StatusBadge } from '@/components/app/StatusBadge';
-import { formatMoney, formatDateTime } from '@/lib/format';
+import { formatMoney, formatSignedMoney, formatDateTime } from '@/lib/format';
 import { PAYMENT_STATUS, type PaymentStatus } from '@/lib/workflow';
 import { apiFetch } from '@/lib/api';
 import { toPaymentReport } from '../reports/adapters';
@@ -430,8 +430,7 @@ export default function FinancialAnalyticsPage() {
                       </TableCell>
                       <TableCell className="text-right font-semibold tabular-nums">
                         <span className={isRefund ? 'text-destructive' : 'text-success'}>
-                          {isRefund ? '-' : '+'}
-                          {formatMoney(p.amount, p.currency)}
+                          {formatSignedMoney(p.amount, p.currency, { plus: true })}
                         </span>
                       </TableCell>
                     </TableRow>

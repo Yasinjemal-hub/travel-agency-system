@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { StatusBadge } from '@/components/app/StatusBadge';
 import { ExportDropdown } from './ExportDropdown';
 import { PAYMENT_STATUS, type PaymentStatus } from '@/lib/workflow';
-import { formatMoney, formatDateTime } from '@/lib/format';
+import { formatSignedMoney, formatDateTime } from '@/lib/format';
 import { fromSortParam } from '@/lib/listQuery';
 import { apiFetch } from '@/lib/api';
 import { toPaymentReport } from './adapters';
@@ -122,8 +122,7 @@ export default function PaymentReportsPage() {
         const isRefund = row.original.isRefund;
         return (
           <span className={`font-bold tabular-nums ${isRefund ? 'text-destructive' : 'text-success'}`}>
-            {isRefund ? '-' : '+'}
-            {formatMoney(row.original.amount, row.original.currency)}
+            {formatSignedMoney(row.original.amount, row.original.currency, { plus: true })}
           </span>
         );
       },
@@ -274,8 +273,7 @@ export default function PaymentReportsPage() {
             <div className="flex items-center justify-between pt-1">
               <span className="text-muted-foreground">{item.method.replace('_', ' ')}</span>
               <span className={`font-bold tabular-nums ${item.isRefund ? 'text-destructive' : 'text-success'}`}>
-                {item.isRefund ? '-' : '+'}
-                {formatMoney(item.amount, item.currency)}
+                {formatSignedMoney(item.amount, item.currency, { plus: true })}
               </span>
             </div>
           </div>

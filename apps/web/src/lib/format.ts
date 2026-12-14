@@ -61,6 +61,16 @@ export function formatMoney(amount: string | number | null | undefined, currency
   return currency ? `${s} ${currency}` : s;
 }
 
+/**
+ * A ledger amount with one sign. The API already sends refunds as negative entries (SAL-04), so the sign comes from the
+ * amount itself: never put another one in front. `plus` also marks money received.
+ */
+export function formatSignedMoney(amount: string | number | null | undefined, currency?: string | null, { plus = false } = {}): string {
+  const n = Number(amount);
+  if (!n) return formatMoney(amount, currency); // zero, missing or not a number
+  return `${n < 0 ? '−' : plus ? '+' : ''}${formatMoney(Math.abs(n), currency)}`;
+}
+
 /** Addis Ababa is UTC+3 all year (no daylight saving), so conversions are exact arithmetic. */
 const EAT_OFFSET_MS = 3 * 60 * 60 * 1000;
 

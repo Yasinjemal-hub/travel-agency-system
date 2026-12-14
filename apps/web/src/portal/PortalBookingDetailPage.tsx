@@ -19,7 +19,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
-import { formatCalendarDate, formatDateTime, formatMoney } from '@/lib/format';
+import { formatCalendarDate, formatDateTime, formatMoney, formatSignedMoney } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { PaymentStatusPill } from './PaymentStatusPill';
 import { portalFetch } from './portalApi';
@@ -450,7 +450,7 @@ export function PortalBookingDetailPage() {
                     </div>
                     <div className="text-right">
                       <div className={cn('font-bold', pm.isRefund ? 'text-rose-600' : 'text-slate-900')}>
-                        {pm.isRefund ? '-' : ''}{formatMoney(pm.amount, pm.currency)}
+                        {formatSignedMoney(pm.amount, pm.currency)}
                       </div>
                       <span className="text-[10px] font-semibold text-emerald-700">{pm.status}</span>
                     </div>

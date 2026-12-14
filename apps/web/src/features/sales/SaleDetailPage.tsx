@@ -23,7 +23,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { ApiError } from '@/lib/api';
 import { applyApiErrors, errorText } from '@/lib/errors';
-import { formatCalendarDate, formatDateTime, formatMoney, isoToEatParts } from '@/lib/format';
+import { formatCalendarDate, formatDateTime, formatMoney, formatSignedMoney, isoToEatParts } from '@/lib/format';
 import { SALES_ROLES, can, isManagerial } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 import { PAYMENT_METHODS, PAYMENT_METHOD_LABEL, PAYMENT_STATUS, TICKET_STATUS, isSaleClosed, saleStatusChoices, type PaymentMethod, type TicketStatus } from '@/lib/workflow';
@@ -147,8 +147,9 @@ export default function SaleDetailPage() {
         </div>
         <div className="min-w-0 space-y-4">
           {b && (
-            <section aria-label="Balance" className="grid gap-4 sm:grid-cols-3">
+            <section aria-label="Balance" className={cn('grid gap-4', Number(b.refunded) > 0 ? 'sm:grid-cols-2 2xl:grid-cols-4' : 'sm:grid-cols-3')}>
               <StatCard label="Paid (confirmed)" value={formatMoney(b.netPaid, b.currency)} tone="success" icon={<Wallet className="size-5" />} hint={state && <span className={cn('mt-1 inline-flex rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset', toneClass(state.color))}>{state.label}</span>} />
+              {Number(b.refunded) > 0 && <StatCard label="Refunded" value={formatMoney(b.refunded, b.currency)} icon={<Undo2 className="size-5" />} hint="Already taken off the paid amount" />}
               <StatCard label="Awaiting confirmation" value={formatMoney(b.pending, b.currency)} tone="warning" icon={<Clock className="size-5" />} />
               <StatCard label="Outstanding" value={<span className={Number(b.outstanding) > 0 ? 'text-destructive' : 'text-success'}>{formatMoney(b.outstanding, b.currency)}</span>} tone="accent" icon={<CircleDollarSign className="size-5" />} />
             </section>
@@ -932,8 +933,7 @@ function PaymentsTab({ sale, payments, available, loading, error, onRetry }: { s
               </div>
               <div className="flex flex-wrap items-center gap-2 sm:flex-col sm:items-end">
                 <span className={cn('text-base font-semibold tabular-nums', p.isRefund && 'text-pink-700')}>
-                  {p.isRefund ? '− ' : ''}
-                  {formatMoney(p.amount, p.currency)}
+                  {formatSignedMoney(p.amount, p.currency)}
                 </span>
                 {can(user?.role, 'PAYMENTS', 'CREATE') && <UploadButton owner="payments" id={p.id} label="Add receipt" size="sm" />}
                 {canManage && p.status === 'PENDING' && (
