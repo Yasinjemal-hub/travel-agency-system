@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { TicketStatus as T, UserRole } from '@prisma/client';
 import { ALLOWED_TICKET_TRANSITIONS, calculatePaymentStatus, computeSaleTotals, validateTicketTransition } from './sale-status-machine';
 
@@ -74,7 +74,7 @@ describe('Ticket status machine (SRS Table 3.3a, SAL-06)', () => {
 
   it('same status is a no-op; REFUNDED is final', () => {
     for (const s of ALL) expect(() => validateTicketTransition(s, s)).not.toThrow();
-    for (const to of ALL.filter((s) => s !== T.REFUNDED)) expect(() => validateTicketTransition(T.REFUNDED, to, true, true, UserRole.ADMIN)).toThrow(BadRequestException);
+    for (const to of ALL.filter((s) => s !== T.REFUNDED)) expect(() => validateTicketTransition(T.REFUNDED, to, true, true, UserRole.ADMIN)).toThrow(ConflictException);
   });
 
   it('refund evidence rules', () => {

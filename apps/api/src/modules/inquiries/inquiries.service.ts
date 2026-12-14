@@ -172,10 +172,10 @@ export class InquiriesService {
     return hasPermission(role, 'INQUIRIES', 'UPDATE');
   }
 
-  /** USR-04: a sales agent sees own and unassigned inquiries only. 404, so others' inquiries are not revealed. */
+  /** USR-04: a sales agent sees own and unassigned inquiries only; another agent's inquiry is a forbidden call (403). */
   private assertCanView(inquiry: { id: string; assignedTo: string | null }, actor: InquiryActor) {
     if (actor.role === UserRole.SALES_AGENT && inquiry.assignedTo && inquiry.assignedTo !== actor.id) {
-      throw new NotFoundException(`Inquiry with ID ${inquiry.id} not found`);
+      throw new ForbiddenException({ code: 'NOT_YOUR_INQUIRY', message: 'This inquiry is assigned to another agent (USR-04)' });
     }
   }
 

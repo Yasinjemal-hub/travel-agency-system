@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Calendar } from '@/components/ui/calendar';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { eatLocalToIso, formatCalendarDate, isoToEatParts } from '@/lib/format';
+import { eatLocalToIso, formatCalendarDate, isoToEatParts, parseTime24 } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 /** "2026-12-24" ⇄ a local Date that only carries the calendar day (no time-zone shift). */
@@ -71,6 +71,8 @@ export function DateTimePicker({ value, onChange, id, placeholder = 'Pick date a
   const [open, setOpen] = useState(false);
   const parts = value ? isoToEatParts(value) : undefined;
   const [time, setTime] = useState(parts?.time ?? '09:00');
+  /** What is being typed; `time` keeps the last valid time. */
+  const [typed, setTyped] = useState(time);
   const day = toDay(parts?.date);
 
   const commit = (d: string | undefined, t: string) => onChange(d ? eatLocalToIso(d, t) : undefined);
@@ -98,13 +100,28 @@ export function DateTimePicker({ value, onChange, id, placeholder = 'Pick date a
           </label>
           <Input
             id={`${id ?? 'dt'}-time`}
-            type="time"
-            step={300}
-            value={time}
-            className="w-28"
+            // Not type="time": the browser shows that as AM/PM in some languages, and the SRS asks for 24-hour time.
+            inputMode="numeric"
+            placeholder="HH:mm"
+            maxLength={5}
+            autoComplete="off"
+            value={typed}
+            aria-invalid={(typed.length >= 4 && !parseTime24(typed)) || undefined}
+            className="w-24 tabular-nums"
+            onFocus={(e) => e.target.select()}
             onChange={(e) => {
-              setTime(e.target.value);
-              if (parts?.date && e.target.value) commit(parts.date, e.target.value);
+              setTyped(e.target.value);
+              // "0815" and "08:15" are complete; "815" may still become "8150", so it waits for blur.
+              const t = e.target.value.length >= 4 ? parseTime24(e.target.value) : undefined;
+              if (!t) return;
+              setTime(t);
+              if (parts?.date) commit(parts.date, t);
+            }}
+            onBlur={() => {
+              const t = parseTime24(typed) ?? time;
+              setTime(t);
+              setTyped(t);
+              if (parts?.date && t !== parts.time) commit(parts.date, t);
             }}
           />
           <Button type="button" size="sm" className="ml-auto" onClick={() => setOpen(false)}>

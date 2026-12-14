@@ -6,6 +6,7 @@ import {
   EMPTY_SEGMENT,
   duplicatePassenger,
   editSaleBody,
+  overpaidBy,
   passengerSchema,
   paymentSchema,
   refundSchema,
@@ -115,6 +116,13 @@ describe('payments', () => {
     expect(issues(paymentSchema.safeParse(base))).toEqual({});
     expect(issues(paymentSchema.safeParse({ ...base, amount: '0' }))).toHaveProperty('amount');
     expect(issues(paymentSchema.safeParse({ ...base, transactionReference: 'TX' }))).toHaveProperty('transactionReference', 'At least 3 characters');
+  });
+  it('a payment above what is still to be paid is allowed, and the extra is named', () => {
+    expect(overpaidBy('500', '0.00')).toBe(500);
+    expect(overpaidBy('21000.10', '21000.00')).toBe(0.1);
+    expect(overpaidBy('21000', '21000.00')).toBe(0);
+    expect(overpaidBy('', '0.00')).toBe(0);
+    expect(overpaidBy('500', undefined)).toBe(0); // the balance has not loaded
   });
   it('a refund cannot exceed the original payment and needs a reason', () => {
     const s = refundSchema(20000);

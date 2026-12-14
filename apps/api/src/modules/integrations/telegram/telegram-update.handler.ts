@@ -26,7 +26,8 @@ export const REPLIES = {
   throttled: 'You have requested several registration links recently. Please wait a while and try again.',
   linkedWithoutPortal: 'Your Telegram is linked to a customer profile created by the agency. To get customer portal access, please contact your travel agent.',
   error: 'Sorry, something went wrong. Please try again in a moment.',
-  help: `This is the ${AGENCY_NAME} assistant.\n\nSend a message here to reach our travel team.\n/stop - stop announcements and offers (trip messages still arrive)\n/start - turn them back on\n/help - this message`,
+  /** Sent after the agency's name and contact details (see onHelp). */
+  help: `Send a message here to reach our travel team.\n/stop - stop announcements and offers (trip messages still arrive)\n/start - turn them back on\n/help - this message`,
   stopped: 'You will no longer receive announcements and offers here. Messages about your own trips will still arrive. Send /start at any time to turn announcements back on.',
   resumed: 'Welcome back! Announcements are switched on again for this chat.',
   askAgency: `Welcome to ${AGENCY_NAME}. To link this chat, please contact the agency for a new link.`,
@@ -90,7 +91,7 @@ export class TelegramUpdateHandler {
 
     const start = /^\/start(?:@\w+)?(?:\s+(\S+))?\s*$/.exec(text);
     if (start) return this.onStart(m, chatId, start[1]);
-    if (/^\/help(?:@\w+)?\s*$/.test(text)) return this.reply(chatId, REPLIES.help);
+    if (/^\/help(?:@\w+)?\s*$/.test(text)) return this.onHelp(chatId);
     if (/^\/stop(?:@\w+)?\s*$/.test(text)) return this.onStop(chatId);
     if (!text) return; // stickers, photos...: not handled in this phase
 
@@ -173,6 +174,14 @@ export class TelegramUpdateHandler {
       structuredLog(this.log, 'error', 'registration start failed', { chat: shortHash(chatId), message: (e as Error).message });
       return this.reply(chatId, REPLIES.error);
     }
+  }
+
+  /** /help: the agency's contact details (SRS 5.3) and what the bot understands. */
+  private async onHelp(chatId: bigint) {
+    const cfg = await this.settings?.get().catch(() => null);
+    const phone = cfg?.agencyPhone?.trim();
+    const contact = [`This is the ${cfg?.agencyName?.trim() || AGENCY_NAME} assistant.`, ...(phone ? [`Phone: ${phone}`] : [])].join('\n');
+    return this.reply(chatId, `${contact}\n\n${REPLIES.help}`);
   }
 
   /** /stop: no more broadcasts in this chat (also those already queued); messages about the customer's own trips go on. */

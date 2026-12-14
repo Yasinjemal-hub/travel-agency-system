@@ -114,7 +114,7 @@ describe('balance (confirmed money only, calculated by the server)', () => {
       currency: 'ETB',
     });
   });
-  it('overpaid data (should never occur) still reports a zero outstanding amount', () => {
+  it('an overpaid sale (SAL-03) reports a zero outstanding amount', () => {
     const b = bal(100, 150);
     expect(b.paymentStatus).toBe('OVERPAID');
     expect(b.outstanding.toString()).toBe('0');

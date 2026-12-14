@@ -42,6 +42,17 @@ describe('formatMoney', () => {
   });
 });
 
+describe('24-hour time typed by hand (SRS UI rules)', () => {
+  it('reads 24-hour times, with or without the colon', async () => {
+    const { parseTime24 } = await import('./format');
+    expect(['08:15', '8:15', '0815', '815', ' 20:05 ', '00:00', '23:59'].map(parseTime24)).toEqual(['08:15', '08:15', '08:15', '08:15', '20:05', '00:00', '23:59']);
+  });
+  it('refuses anything that is not a time', async () => {
+    const { parseTime24 } = await import('./format');
+    for (const v of ['', '24:00', '12:60', '8', '08:1', '8:15 PM', 'abc', '12345']) expect(parseTime24(v)).toBeUndefined();
+  });
+});
+
 describe('EAT date-time conversion (independent of the browser time zone)', () => {
   it('a time picked in Addis Ababa is sent as the right UTC instant', async () => {
     const { eatLocalToIso } = await import('./format');

@@ -1,5 +1,5 @@
 import { InquiryStatus, UserRole } from '@prisma/client';
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 
 /**
  * Table 3.2a – Inquiry status transitions
@@ -68,7 +68,7 @@ export function validateInquiryTransition(
 
   const allowed = ALLOWED_TRANSITIONS[currentStatus];
   if (!allowed || !allowed.includes(targetStatus)) {
-    throw new BadRequestException({
+    throw new ConflictException({
       code: 'INVALID_STATUS_TRANSITION',
       message: `Invalid inquiry status transition from ${currentStatus} to ${targetStatus} (INQ-06)`,
       fields: { from: currentStatus, to: targetStatus, allowed: allowed ?? [] },

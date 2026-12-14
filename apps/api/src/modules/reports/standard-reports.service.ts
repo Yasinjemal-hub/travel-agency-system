@@ -427,10 +427,14 @@ export class StandardReportsService {
     };
   }
 
-  // RPT-08: by the day the ticket was cancelled (without one, the day of the last refund)
+  // RPT-08: by the day the ticket was cancelled (without one, the day of the last refund).
+  // SAL-04: a part refund on a sale that goes ahead is listed too, under the sale's current status.
   private async cancelledRefunded(q: StandardReportQueryDto, actor: Actor): Promise<Built> {
     const list = await this.prisma.sale.findMany({
-      where: { ticketStatus: { in: CANCELLED }, ...this.own(actor) },
+      where: {
+        OR: [{ ticketStatus: { in: CANCELLED } }, { payments: { some: { isRefund: true, status: PaymentStatus.CONFIRMED } } }],
+        ...this.own(actor),
+      },
       select: {
         reference: true, cancelledAt: true, updatedAt: true, cancellationReason: true, amountDue: true, currency: true, ticketStatus: true,
         customer: { select: { fullName: true } },

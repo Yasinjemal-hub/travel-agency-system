@@ -218,7 +218,10 @@ export class PaymentsService {
 
   // ───────────────────────── record ─────────────────────────
 
-  /** POST /sales/:saleId/payments: records a PENDING payment. It is not money until Finance confirms it. */
+  /**
+   * POST /sales/:saleId/payments: records a PENDING payment. It is not money until Finance confirms it.
+   * More than is owed is allowed: the sale then shows as Overpaid (SAL-03) until the extra is refunded.
+   */
   async record(saleId: string, dto: CreatePaymentDto, actor: PaymentsActor) {
     const amount = parsePositiveAmount(dto.amount);
     assertMethodEnabled(dto.method);
@@ -245,16 +248,6 @@ export class PaymentsService {
             select: { id: true },
           });
           if (dup) throw this.duplicateTransaction(txRef);
-        }
-
-        // Pending payments are reserved, so two of them can never add up to more than is owed.
-        const balance = await this.balanceOf(tx, sale);
-        if (amount.gt(balance.available)) {
-          throw conflict(
-            'OVERPAYMENT',
-            `Payment of ${money(amount)} ${sale.currency} exceeds the ${money(balance.available)} still payable on ${sale.reference}`,
-            { amountDue: money(balance.amountDue), outstanding: money(balance.outstanding), pending: money(balance.pending), maxAllowed: money(balance.available) },
-          );
         }
 
         const created = await tx.payment.create({
@@ -326,15 +319,6 @@ export class PaymentsService {
       const data: Prisma.PaymentUncheckedUpdateInput = { status: dto.status };
       if (dto.status === PaymentStatus.CONFIRMED) {
         this.assertSalePayable(sale);
-        // Re-check against confirmed money only: refunds and other confirmations since recording count.
-        const balance = await this.balanceOf(tx, sale);
-        if (before.amount.gt(balance.outstanding)) {
-          throw conflict(
-            'OVERPAYMENT',
-            `Confirming ${money(before.amount)} ${sale.currency} would exceed the ${money(balance.outstanding)} still outstanding on ${sale.reference}`,
-            { amountDue: money(balance.amountDue), outstanding: money(balance.outstanding) },
-          );
-        }
         data.confirmedAt = new Date();
         data.confirmedBy = actor.id;
       } else {

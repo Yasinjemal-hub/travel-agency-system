@@ -19,7 +19,7 @@
 
 ## 4. Sales & Payment Workflows
 - **TC-SAL-01**: Create sale (`POST /api/v1/sales`), update permitted fields (`PATCH /api/v1/sales/:id`), and transition status (`PATCH /api/v1/sales/:id/status`).
-- **TC-SAL-02**: Record payment (`POST /api/v1/sales/:saleId/payments`) creates a `PENDING` payment; overpayment beyond available balance is rejected (`409 OVERPAYMENT`).
+- **TC-SAL-02**: Record payment (`POST /api/v1/sales/:saleId/payments`) creates a `PENDING` payment; a payment above the amount due is accepted and, once confirmed, the payment status is `OVERPAID` (SRS SAL-03).
 - **TC-SAL-03**: Confirm payment (`PATCH /api/v1/payments/:id/status` -> `CONFIRMED`) updates confirmed balance; refund (`POST /api/v1/payments/:id/refund`) creates a negative entry and rejects over-refunds (`409 REFUND_EXCEEDS_PAYMENT`).
 - **TC-SAL-04**: Issue tickets (`POST /api/v1/sales/:id/issue-tickets`) on a Paid sale and reschedule flights (`POST /api/v1/sales/:id/reschedule`).
 

@@ -374,6 +374,18 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
       expect((await call('GET', `/reports/customer-history?${q}`, 'manager')).body.error.code).toBe('CUSTOMER_REQUIRED');
     });
 
+    it('SAL-04 / RPT-08: a part refund on a sale that goes ahead is in the refund report, on the day of the refund', async () => {
+      const s = await newSale(customerId, { ticketStatus: 'PAID', saleDate: new Date(`${year}-06-01`) });
+      const row = (over: { paidAt: Date; [key: string]: unknown }) => prisma.payment.create({ data: { saleId: s.id, currency: 'ETB', method: 'CASH', status: 'CONFIRMED', confirmedAt: over.paidAt, ...over } as any });
+      const original = await row({ paymentReference: `P3-${TAG}`, amount: 1000, paidAt: new Date(`${year}-06-02T08:00:00Z`) });
+      await row({ paymentReference: `P4-${TAG}`, amount: -50, isRefund: true, refundOfId: original.id, statusReason: 'Date change penalty', paidAt: new Date(`${year}-06-10T08:00:00Z`) });
+      const get = async (from: string, to: string) => (await call('GET', `/reports/cancelled-refunded?from=${year}-${from}&to=${year}-${to}`, 'finance')).body;
+      const june = await get('06-01', '06-30');
+      expect(june.rows).toHaveLength(1);
+      expect(june.rows[0]).toMatchObject({ date: `10/06/${year}`, reference: s.reference, status: 'PAID', reason: 'Date change penalty', amountDue: '1000.00', refunded: '50.00' });
+      expect((await get('06-01', '06-09')).rows).toHaveLength(0);
+    });
+
     it('RPT-07: departures list every passenger with the reminder state', async () => {
       const s = await newSale(customerId, { ticketStatus: 'TICKET_ISSUED', issuedAt: new Date() }, new Date(Date.now() + 2 * 864e5));
       const rows = (await call('GET', '/reports/upcoming-departures', 'manager')).body.rows.filter((r: any) => r.reference === s.reference);
@@ -490,6 +502,29 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
     expect(log.after).toContain('Airline changed the time');
   });
 
+  it('SAL-07: a sale that owes money again after a part refund cannot be issued until it is paid', async () => {
+    const c = await newCustomer('Part refund');
+    const s = await newSale(c.id, { pnr: 'ABC123' });
+    const pay = async (amount: number) => {
+      const p = await call('POST', `/sales/${s.id}/payments`, 'finance', { amount, method: 'CASH' });
+      expect(p.status).toBe(201);
+      expect((await call('PATCH', `/payments/${p.body.payment.id}/status`, 'finance', { status: 'CONFIRMED' })).status).toBe(200);
+      return p.body.payment.id as string;
+    };
+    const paid = await pay(1000);
+    expect((await call('POST', `/payments/${paid}/refund`, 'finance', { amount: 50, reason: 'Date change penalty' })).status).toBe(201);
+    const issue = async () => {
+      const now = (await call('GET', `/sales/${s.id}`, 'agent')).body;
+      const tickets = now.passengers.map((p: any, i: number) => ({ passengerId: p.id, ticketNumber: String(BigInt(Date.now()) + BigInt(i)).padStart(13, '7') }));
+      return call('POST', `/sales/${s.id}/issue-tickets`, 'agent', { version: now.version, tickets });
+    };
+    const refused = await issue();
+    expect([refused.status, refused.body.error?.code]).toEqual([400, 'ISSUE_REQUIRES_PAID']);
+    expect((await prisma.sale.findUniqueOrThrow({ where: { id: s.id } })).ticketStatus).toBe('PAID');
+    await pay(50);
+    expect((await issue()).status).toBeLessThan(300);
+  });
+
   // ───────────── INQ-04, INQ-05 ─────────────
 
   it('INQ-04 / INQ-05: options are corrected, removed and sent one by one', async () => {
@@ -503,7 +538,7 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
     const x = (await call('POST', `/inquiries/${inq.id}/options`, 'agent', option('Flydubai', 400))).body;
     const fixed = await call('PATCH', `/inquiries/${inq.id}/options/${a.id}`, 'agent', option('Ethiopian Airlines', 150));
     expect([fixed.status, Number(fixed.body.totalPrice)]).toEqual([200, 300]); // 2 adults, calculated by the server
-    expect((await call('PATCH', `/inquiries/${inq.id}/options/${a.id}`, 'agent2', option('X', 1))).status).toBe(404);
+    expect((await call('PATCH', `/inquiries/${inq.id}/options/${a.id}`, 'agent2', option('X', 1))).status).toBe(403);
     expect((await call('DELETE', `/inquiries/${inq.id}/options/${x.id}`, 'agent')).status).toBe(200);
     const sent = await call('POST', `/inquiries/${inq.id}/send-options`, 'agent', { optionIds: [b.id] });
     expect(sent.status).toBe(200);

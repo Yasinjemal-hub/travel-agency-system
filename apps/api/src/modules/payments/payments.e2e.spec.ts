@@ -355,35 +355,45 @@ d('Payment Management API (real PostgreSQL)', () => {
 
   // ───────────────────────── overpayment ─────────────────────────
 
-  describe('overpayment', () => {
-    it('refuses a payment above the amount due, and states what is still payable', async () => {
+  describe('overpayment (SRS SAL-03: Unpaid, Partially Paid, Paid, Overpaid)', () => {
+    it('TC-SAL-005: 10,000 then 21,000 then 500 on a sale of 31,000 goes Unpaid, Partially Paid, Paid, Overpaid', async () => {
+      const sale = await newSale({ amountDue: 31000 });
+      const seen = [await balanceOf(sale.id)];
+      for (const amount of [10000, 21000, 500]) {
+        await pay(sale.id, amount);
+        seen.push(await balanceOf(sale.id));
+      }
+      expect(seen.map((b) => [b.paymentStatus, b.netPaid, b.outstanding])).toEqual([
+        ['UNPAID', '0.00', '31000.00'],
+        ['PARTIALLY_PAID', '10000.00', '21000.00'],
+        ['PAID', '31000.00', '0.00'],
+        ['OVERPAID', '31500.00', '0.00'],
+      ]);
+      expect((await saleRow(sale.id)).ticketStatus).toBe('PAID'); // the booking itself is simply paid
+    });
+
+    it('one payment above the amount due is accepted, and confirming it makes the sale Paid with the status Overpaid', async () => {
       const sale = await newSale();
       const r = await record(sale.id, { amount: 10000.01 });
-      expect(r.status).toBe(409);
-      expect(r.body.error.code).toBe('OVERPAYMENT');
-      expect(r.body.error.fields).toMatchObject({ amountDue: '10000.00', maxAllowed: '10000.00' });
-      expect((await record(sale.id, { amount: 10000 })).status).toBe(201);
+      expect(r.status).toBe(201);
+      expect(r.body.balance).toMatchObject({ pending: '10000.01', outstanding: '10000.00', available: '0.00', paymentStatus: 'UNPAID' });
+      expect((await setStatus(r.body.payment.id, 'CONFIRMED')).status).toBe(200);
+      expect(await balanceOf(sale.id)).toMatchObject({ netPaid: '10000.01', outstanding: '0.00', paymentStatus: 'OVERPAID' });
+      expect((await saleRow(sale.id)).ticketStatus).toBe('PAID');
     });
 
-    it('refuses a payment that exceeds what is left after confirmed payments', async () => {
-      const sale = await newSale();
-      await pay(sale.id, 7000);
-      expect((await record(sale.id, { amount: 3000.01 })).body.error.code).toBe('OVERPAYMENT');
-      expect((await record(sale.id, { amount: 3000 })).status).toBe(201);
-    });
-
-    it('pending payments are reserved: they cannot stack past the amount due, and failing one frees the amount', async () => {
-      const sale = await newSale();
-      const first = await record(sale.id, { amount: 6000 });
-      expect((await record(sale.id, { amount: 5000 })).body.error.code).toBe('OVERPAYMENT');
-      expect((await setStatus(first.body.payment.id, 'FAILED', 'Bank rejected the transfer')).status).toBe(200);
-      expect((await record(sale.id, { amount: 5000 })).status).toBe(201);
-    });
-
-    it('a fully paid sale accepts no more money', async () => {
+    it('refunding the extra money brings the sale back to Paid', async () => {
       const sale = await newSale();
       await pay(sale.id, 10000);
-      expect((await record(sale.id, { amount: 0.01 })).body.error.code).toBe('OVERPAYMENT');
+      const extra = await pay(sale.id, 500);
+      expect((await refund(extra, { amount: 500 })).status).toBe(201);
+      expect(await balanceOf(sale.id)).toMatchObject({ netPaid: '10000.00', outstanding: '0.00', paymentStatus: 'PAID' });
+    });
+
+    it('a cancelled sale still accepts no money', async () => {
+      const sale = await newSale();
+      await prisma.sale.update({ where: { id: sale.id }, data: { ticketStatus: 'CANCELLED', cancelledAt: new Date(), cancellationReason: 'x' } });
+      expect((await record(sale.id, { amount: 1 })).body.error.code).toBe('SALE_NOT_PAYABLE');
     });
   });
 
@@ -636,7 +646,7 @@ d('Payment Management API (real PostgreSQL)', () => {
       const pendingOnly = await record(sale.id, { amount: 1000 });
       const v1 = (await saleRow(sale.id)).version;
       const no = await call('PATCH', `/sales/${sale.id}/status`, users.admin, { status: 'REFUNDED', version: v1 });
-      expect(no.status).toBe(400); // RESERVED -> REFUNDED is not even a legal move
+      expect(no.status).toBe(409); // RESERVED -> REFUNDED is not even a legal move
       await setStatus(pendingOnly.body.payment.id, 'FAILED', 'declined');
 
       const sale2 = await newSale();
@@ -750,7 +760,7 @@ d('Payment Management API (real PostgreSQL)', () => {
 
     it('nothing is audited when a request is rejected', async () => {
       const sale = await newSale();
-      await record(sale.id, { amount: 99999 }); // overpayment
+      await record(sale.id, { amount: 1, currency: 'USD' }); // the sale is in ETB
       await record(sale.id, { amount: -1 });
       expect(await prisma.auditLog.count({ where: { entityType: 'payments', userId: users.agentA.id, after: { contains: sale.id } } })).toBe(0);
     });
@@ -909,14 +919,15 @@ d('Payment Management API (real PostgreSQL)', () => {
   // ───────────────────────── concurrency ─────────────────────────
 
   describe('concurrent payment operations', () => {
-    it('parallel payments that together exceed the amount due: exactly the ones that fit are accepted', async () => {
+    it('parallel payments that together exceed the amount due are all kept, and once confirmed the sum is exact', async () => {
       const sale = await newSale({ amountDue: 10000 });
       const rs = await Promise.all(Array.from({ length: 6 }, () => record(sale.id, { amount: 6000 })));
-      const ok = rs.filter((r) => r.status === 201);
-      expect(ok).toHaveLength(1);
-      expect(rs.filter((r) => r.status === 409).every((r) => r.body.error.code === 'OVERPAYMENT')).toBe(true);
-      expect((await balanceOf(sale.id)).pending).toBe('6000.00');
-      expect(await prisma.payment.count({ where: { saleId: sale.id } })).toBe(1);
+      expect(rs.every((r) => r.status === 201)).toBe(true);
+      expect((await balanceOf(sale.id)).pending).toBe('36000.00');
+      const done = await Promise.all(rs.map((r) => setStatus(r.body.payment.id, 'CONFIRMED')));
+      expect(done.every((r) => r.status === 200)).toBe(true);
+      expect(await balanceOf(sale.id)).toMatchObject({ netPaid: '36000.00', outstanding: '0.00', paymentStatus: 'OVERPAID' });
+      expect((await saleRow(sale.id)).ticketStatus).toBe('PAID');
     });
 
     it('parallel payments that fit together are all accepted and sum exactly', async () => {
@@ -924,7 +935,6 @@ d('Payment Management API (real PostgreSQL)', () => {
       const rs = await Promise.all(Array.from({ length: 10 }, () => record(sale.id, { amount: 1000 })));
       expect(rs.every((r) => r.status === 201)).toBe(true);
       expect((await balanceOf(sale.id)).pending).toBe('10000.00');
-      expect((await record(sale.id, { amount: 0.01 })).body.error.code).toBe('OVERPAYMENT');
     });
 
     it('parallel payments with the same transaction reference: one wins, the rest get 409', async () => {
@@ -994,13 +1004,12 @@ d('Payment Management API (real PostgreSQL)', () => {
       expect(extra.body.error.code).toBe('PAYMENT_NOT_REFUNDABLE');
     });
 
-    it('refund racing with a new payment never leaves the sale overpaid', async () => {
+    it('a refund racing with new payments: all succeed and the balance is exact', async () => {
       const sale = await newSale({ amountDue: 10000 });
       const id = await pay(sale.id, 10000);
       const rs = await Promise.all([refund(id, { amount: 10000 }), record(sale.id, { amount: 10000 }), record(sale.id, { amount: 10000 })]);
-      const b = await balanceOf(sale.id);
-      expect(Number(b.netPaid) + Number(b.pending)).toBeLessThanOrEqual(10000);
-      expect(rs.filter((r) => r.status >= 500)).toHaveLength(0);
+      expect(rs.map((r) => r.status)).toEqual([201, 201, 201]);
+      expect(await balanceOf(sale.id)).toMatchObject({ netPaid: '0.00', pending: '20000.00', outstanding: '10000.00' });
     });
 
     it('mixed load on one sale ends in a consistent ledger (no 5xx, balance equals the sum of confirmed rows)', async () => {
@@ -1022,8 +1031,8 @@ d('Payment Management API (real PostgreSQL)', () => {
         .reduce((s, p) => s + Number(p.amount), 0);
       const b = await balanceOf(sale.id);
       expect(Number(b.netPaid)).toBe(counted);
-      expect(counted).toBeLessThanOrEqual(20000);
-      expect(Number(b.netPaid) + Number(b.outstanding)).toBe(20000);
+      expect(counted).toBe(21000); // 5,000 - 2 x 1,000 refunded + 6 x 3,000
+      expect(b).toMatchObject({ outstanding: '0.00', paymentStatus: 'OVERPAID' });
     });
   });
 });

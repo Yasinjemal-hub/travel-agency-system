@@ -416,9 +416,12 @@ d('Phase 3 critical workflow (real app, real JWT, real PostgreSQL)', () => {
     const b = bal.body.balance;
     const outstanding = Number(b.outstanding ?? b.balance ?? b);
     expect(outstanding).toBeCloseTo(amountDue - 20000, 2);
-    // over-payment is refused
+    // paying more than is owed is allowed (SAL-03), but unconfirmed money changes nothing; this one was a mistake and is cancelled
     const over = await call('POST', `/sales/${saleId}/payments`, 'agent', { amount: amountDue, method: 'CASH' });
-    expect([400, 409, 422]).toContain(over.status);
+    expect(over.status).toBe(201);
+    expect(Number(over.body.balance.outstanding)).toBeCloseTo(amountDue - 20000, 2);
+    const cancelled = await call('PATCH', `/payments/${over.body.payment.id}/status`, 'finance', { status: 'CANCELLED', reason: 'Recorded by mistake' });
+    expect(cancelled.status).toBe(200);
   });
 
   // ───────────── 13 ─────────────

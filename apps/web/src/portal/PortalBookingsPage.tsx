@@ -15,7 +15,9 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { formatCalendarDate, formatDateTime, formatMoney } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { PaymentStatusPill } from './PaymentStatusPill';
 import { portalFetch } from './portalApi';
+import { overpaidAmount } from './portalDashboard';
 import type { PortalBooking } from './portalTypes';
 
 function TicketStatusPill({ status }: { status: string }) {
@@ -31,16 +33,6 @@ function TicketStatusPill({ status }: { status: string }) {
       {status.replace('_', ' ')}
     </span>
   );
-}
-
-function PaymentStatusPill({ status }: { status: string }) {
-  if (status === 'PAID') {
-    return <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700 ring-1 ring-emerald-600/20">PAID</span>;
-  }
-  if (status === 'PARTIAL') {
-    return <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-700 ring-1 ring-amber-600/20">PARTIAL</span>;
-  }
-  return <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-700 ring-1 ring-rose-600/20">UNPAID</span>;
 }
 
 export function PortalBookingsPage() {
@@ -232,6 +224,8 @@ export function PortalBookingsPage() {
                           <div className="mt-1 text-xs text-amber-600 font-medium">
                             Balance Due: {formatMoney(b.outstandingBalance, b.currency)}
                           </div>
+                        ) : b.paymentStatus === 'OVERPAID' ? (
+                          <div className="mt-1 text-xs text-purple-700 font-medium">Overpaid by: {formatMoney(overpaidAmount(b), b.currency)}</div>
                         ) : (
                           <div className="mt-1 text-xs text-emerald-600 font-medium flex items-center gap-1">
                             <CheckCircle2 className="size-3.5" />

@@ -463,11 +463,11 @@ d('Sales Management API (real PostgreSQL)', () => {
       expect((await call('POST', '/sales', users.agentA, { inquiryId: randomUUID() })).status).toBe(400);
     });
 
-    it('only from RESPONSE_SENT (Table 3.2a): other statuses -> 400, no sale', async () => {
+    it('only from RESPONSE_SENT (Table 3.2a): other statuses -> 409, no sale', async () => {
       const inq = await readyInquiry();
       await call('POST', `/inquiries/${inq.id}/options`, users.agentA, option()); // back to PRICE_CONFIRMED
       const res = await call('POST', '/sales', users.agentA, { inquiryId: inq.id, optionId: inq.options[0].id });
-      expect([res.status, res.body.error.code]).toEqual([400, 'INVALID_STATUS_TRANSITION']);
+      expect([res.status, res.body.error.code]).toEqual([409, 'INVALID_STATUS_TRANSITION']);
       expect(await prisma.sale.count({ where: { inquiryId: inq.id } })).toBe(0);
     });
 
@@ -529,10 +529,11 @@ d('Sales Management API (real PostgreSQL)', () => {
       expect(actions.filter((a) => a === 'CONVERTED')).toHaveLength(1);
     });
 
-    it('a sales agent cannot convert another agent\'s inquiry (404) or an unassigned one (403)', async () => {
+    it('a sales agent cannot convert another agent\'s inquiry or an unassigned one (403)', async () => {
       const inq = await readyInquiry();
       const body = { inquiryId: inq.id, optionId: inq.options[0].id };
-      expect((await call('POST', '/sales', users.agentB, body)).status).toBe(404);
+      const others = await call('POST', '/sales', users.agentB, body);
+      expect([others.status, others.body.error.code]).toEqual([403, 'NOT_YOUR_INQUIRY']);
       const un = await call('POST', '/inquiries', users.agentA, { customerId: customerA, tripType: 'ONE_WAY', origin: 'ADD', destination: 'NBO', travelDate: future(20), channel: 'phone' });
       const r = await call('POST', '/sales', users.agentA, { inquiryId: un.body.id, optionId: randomUUID() });
       expect([r.status, r.body.error.code]).toEqual([403, 'NOT_ASSIGNED_TO_YOU']);
@@ -714,16 +715,16 @@ d('Sales Management API (real PostgreSQL)', () => {
     it('statuses tied to evidence cannot be set by hand: PAID, TICKET_ISSUED', async () => {
       const sale = (await newSale()).body;
       const paid = await call('PATCH', `/sales/${sale.id}/status`, users.manager, { version: 1, status: 'PAID' });
-      expect([paid.status, paid.body.error.code]).toEqual([400, 'PAID_IS_AUTOMATIC']);
+      expect([paid.status, paid.body.error.code]).toEqual([409, 'PAID_IS_AUTOMATIC']);
       const issued = await call('PATCH', `/sales/${sale.id}/status`, users.manager, { version: 1, status: 'TICKET_ISSUED' });
-      expect(issued.body.error.code).toBe('ISSUE_REQUIRES_TICKETS');
+      expect([issued.status, issued.body.error.code]).toEqual([409, 'ISSUE_REQUIRES_TICKETS']); // TC-SAL-012
     });
 
-    it('400 INVALID_STATUS_TRANSITION outside Table 3.3a; nothing is written', async () => {
+    it('409 INVALID_STATUS_TRANSITION outside Table 3.3a; nothing is written', async () => {
       const sale = (await newSale()).body;
       for (const status of ['TRAVEL_COMPLETED', 'REFUNDED']) {
         const r = await call('PATCH', `/sales/${sale.id}/status`, users.manager, { version: 1, status });
-        expect([status, r.status]).toEqual([status, 400]);
+        expect([status, r.status]).toEqual([status, 409]);
       }
       expect(await auditActions(sale.id)).toEqual(['CREATE']);
       expect((await call('PATCH', `/sales/${sale.id}/status`, users.manager, { version: 1, status: 'OPEN' })).status).toBe(400);
@@ -756,7 +757,8 @@ d('Sales Management API (real PostgreSQL)', () => {
     it('CANCELLED -> REFUNDED needs a payment and a refund entry (SAL-04)', async () => {
       const noPay = (await newSale()).body;
       await call('PATCH', `/sales/${noPay.id}/status`, users.agentA, { version: 1, status: 'CANCELLED', reason: 'x' });
-      expect((await call('PATCH', `/sales/${noPay.id}/status`, users.manager, { version: 2, status: 'REFUNDED' })).body.error.code).toBe('REFUND_WITHOUT_PAYMENT');
+      const refused = await call('PATCH', `/sales/${noPay.id}/status`, users.manager, { version: 2, status: 'REFUNDED' });
+      expect([refused.status, refused.body.error.code]).toEqual([409, 'REFUND_WITHOUT_PAYMENT']); // TC-SAL-012
 
       const sale = (await newSale()).body;
       await addPayment(sale.id, 500);

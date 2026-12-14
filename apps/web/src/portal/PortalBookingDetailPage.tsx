@@ -21,7 +21,9 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 import { formatCalendarDate, formatDateTime, formatMoney } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { PaymentStatusPill } from './PaymentStatusPill';
 import { portalFetch } from './portalApi';
+import { overpaidAmount } from './portalDashboard';
 import type { PortalBookingDetail } from './portalTypes';
 
 function TicketTimeline({ status }: { status: string }) {
@@ -265,9 +267,7 @@ export function PortalBookingDetailPage() {
                 <span className="rounded-full bg-blue-50 px-3 py-0.5 text-xs font-bold text-[#1769AA] ring-1 ring-blue-700/10">
                   {booking.ticketStatus.replace('_', ' ')}
                 </span>
-                <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-600/20">
-                  {booking.paymentStatus}
-                </span>
+                <PaymentStatusPill status={booking.paymentStatus} />
               </div>
               <p className="mt-1 text-xs text-slate-500">
                 Booked on {formatCalendarDate(booking.saleDate)}
@@ -288,6 +288,8 @@ export function PortalBookingDetailPage() {
                 <div className="text-xs font-bold text-amber-600">
                   Pending Balance: {formatMoney(booking.outstandingBalance, booking.currency)}
                 </div>
+              ) : booking.paymentStatus === 'OVERPAID' ? (
+                <div className="text-xs font-bold text-purple-700">Overpaid by: {formatMoney(overpaidAmount(booking), booking.currency)}</div>
               ) : (
                 <div className="text-xs font-bold text-emerald-600 flex items-center justify-end gap-1">
                   <CheckCircle2 className="size-3.5" /> Fully Reconciled

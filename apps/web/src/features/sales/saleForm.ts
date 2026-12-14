@@ -250,6 +250,12 @@ export const paymentSchema = z.object({
 });
 export type PaymentValues = z.infer<typeof paymentSchema>;
 
+/** How much of a typed amount is more than what is still to be paid (0 = none). Allowed (SAL-03), but worth a second look. */
+export function overpaidBy(amount: string, available: string | undefined): number {
+  if (available === undefined || blank(amount) || !amountOk(amount)) return 0;
+  return Math.max(0, Math.round((Number(amount) - Number(available)) * 100) / 100);
+}
+
 export const refundSchema = (max: number) =>
   z.object({
     amount: z

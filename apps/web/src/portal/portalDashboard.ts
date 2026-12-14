@@ -26,6 +26,11 @@ export function tripDate(iso: string) {
   };
 }
 
+/** How much more than the amount due was paid for a booking; 0 when it is not overpaid. Counted in cents. */
+export function overpaidAmount(b: { amountDue: string; totalPaid: string }): number {
+  return Math.max(0, Math.round(Number(b.totalPaid) * 100) - Math.round(Number(b.amountDue) * 100)) / 100;
+}
+
 /** Balances still owed, summed per currency (never across currencies), largest first. */
 export function balancesByCurrency(pending: PortalPendingPayment[]): { currency: string; amount: number }[] {
   const by = new Map<string, number>();

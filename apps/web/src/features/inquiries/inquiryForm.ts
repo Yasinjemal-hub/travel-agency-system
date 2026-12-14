@@ -141,6 +141,9 @@ export interface OptionFormValues {
   fareAdult: string;
   fareChild: string;
   fareInfant: string;
+  /** INQ-04: replaces the calculated total; needs a reason. */
+  overrideTotalPrice: string;
+  overrideReason: string;
   currency: string;
   baggage: string;
   conditions: string;
@@ -155,6 +158,8 @@ export const EMPTY_OPTION: OptionFormValues = {
   fareAdult: '',
   fareChild: '',
   fareInfant: '',
+  overrideTotalPrice: '',
+  overrideReason: '',
   currency: 'ETB',
   baggage: '',
   conditions: '',
@@ -174,6 +179,8 @@ export const optionSchema = z
     fareAdult: money(true),
     fareChild: money(false),
     fareInfant: money(false),
+    overrideTotalPrice: money(false),
+    overrideReason: z.string().max(500),
     currency: z.string().trim().regex(/^[A-Za-z]{3}$/, '3 letters'),
     baggage: z.string().max(255),
     conditions: z.string().max(5000),
@@ -181,6 +188,8 @@ export const optionSchema = z
   })
   .superRefine((v, ctx) => {
     if (v.departAt && v.arriveAt && new Date(v.arriveAt) <= new Date(v.departAt)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['arriveAt'], message: 'Must be after departure' });
+    if (v.overrideTotalPrice.trim() && !v.overrideReason.trim()) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['overrideReason'], message: 'Give the reason for the changed total' });
+    if (v.overrideReason.trim() && !v.overrideTotalPrice.trim()) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['overrideTotalPrice'], message: 'Enter the new total, or clear the reason' });
   });
 
 const amount = (v: string) => (v.trim() === '' || !Number.isFinite(Number(v)) ? 0 : Number(v));
@@ -200,6 +209,8 @@ export function toOptionPayload(v: OptionFormValues): OptionPayload {
     fareAdult: Number(v.fareAdult),
     fareChild: v.fareChild.trim() ? Number(v.fareChild) : undefined,
     fareInfant: v.fareInfant.trim() ? Number(v.fareInfant) : undefined,
+    overrideTotalPrice: v.overrideTotalPrice.trim() ? Number(v.overrideTotalPrice) : undefined,
+    overrideReason: v.overrideTotalPrice.trim() ? v.overrideReason.trim() : undefined,
     currency: v.currency.trim().toUpperCase(),
     baggage: v.baggage.trim() || undefined,
     conditions: v.conditions.trim() || undefined,
@@ -209,7 +220,10 @@ export function toOptionPayload(v: OptionFormValues): OptionPayload {
   return body;
 }
 
-/** A saved option back in the form, for corrections. */
+/** The API keeps an override's reason as a staff-only last line of the conditions. */
+const OVERRIDE_NOTE = /\n?\[Price override: calculated [^;\n]*; reason: ([^\n]*)\]$/;
+
+/** A saved option back in the form, for corrections. An override is shown in its own fields, not inside the conditions. */
 export const fromOption = (o: InquiryOption): OptionFormValues => ({
   airline: o.airline,
   flightNumbers: o.flightNumbers,
@@ -222,6 +236,8 @@ export const fromOption = (o: InquiryOption): OptionFormValues => ({
   fareInfant: Number(o.fareInfant) ? String(Number(o.fareInfant)) : '',
   currency: o.currency,
   baggage: o.baggage ?? '',
-  conditions: o.conditions ?? '',
+  conditions: (o.conditions ?? '').replace(OVERRIDE_NOTE, ''),
+  overrideTotalPrice: OVERRIDE_NOTE.test(o.conditions ?? '') ? String(Number(o.totalPrice)) : '',
+  overrideReason: OVERRIDE_NOTE.exec(o.conditions ?? '')?.[1] ?? '',
   expiresAt: o.expiresAt ?? undefined,
 });

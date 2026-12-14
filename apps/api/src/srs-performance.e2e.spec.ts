@@ -12,7 +12,9 @@ import { randomBytes } from 'crypto';
  */
 const url = process.env.BENCH_DATABASE_URL;
 const d = url && process.env.PERF === '1' ? describe : describe.skip;
-jest.setTimeout(600_000);
+/** How long the 20 users keep working. TC-NFR-009 asks for 15 minutes: PERF_MINUTES=15 JWT_ACCESS_EXPIRY=60m. Default: 15 pages each. */
+const MINUTES = Number(process.env.PERF_MINUTES) || 0;
+jest.setTimeout(600_000 + MINUTES * 60_000);
 const TAG = `perf${Date.now().toString(36)}`;
 
 d('performance and capacity (PER-01, PER-02)', () => {
@@ -108,11 +110,12 @@ d('performance and capacity (PER-01, PER-02)', () => {
   });
 
   it('PER-02: 20 staff users at the same time, no errors, lists still under 1 second (95th percentile)', async () => {
+    const until = Date.now() + MINUTES * 60_000;
     const all = (
       await Promise.all(
         tokens.map(async (_t, user) => {
           const mine = [];
-          for (let i = 0; i < 15; i++) {
+          for (let i = 0; MINUTES ? Date.now() < until : i < 15; i++) {
             mine.push(await get(LISTS[(i + user) % LISTS.length], user));
             await new Promise((r) => setTimeout(r, 500 + Math.random() * 1000)); // a person reads the page
           }

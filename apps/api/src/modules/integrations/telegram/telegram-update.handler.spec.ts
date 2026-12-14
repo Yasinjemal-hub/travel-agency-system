@@ -4,7 +4,7 @@ import { TelegramWebhookGuard } from './telegram-webhook.controller';
 const TOKEN43 = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNO12'; // 43 chars: a customer token
 const STAFF_TOKEN = `staff_${TOKEN43}`;
 
-function setup(over: { chat?: any; verify?: jest.Mock; staffVerify?: jest.Mock; onStart?: jest.Mock; conversations?: any; selfRegistration?: boolean } = {}) {
+function setup(over: { chat?: any; verify?: jest.Mock; staffVerify?: jest.Mock; onStart?: jest.Mock; conversations?: any; selfRegistration?: boolean; agency?: { agencyName?: string; agencyPhone?: string } } = {}) {
   const sent: Array<[string, string]> = [];
   const prisma: any = {
     telegramChat: { findUnique: jest.fn().mockResolvedValue(over.chat ?? null), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
@@ -14,7 +14,7 @@ function setup(over: { chat?: any; verify?: jest.Mock; staffVerify?: jest.Mock; 
   const staffLinks: any = { verify: over.staffVerify ?? jest.fn().mockResolvedValue({ userId: 'u1' }), forgetChat: jest.fn().mockResolvedValue({ count: 1 }) };
   const telegram: any = { api: { sendMessage: jest.fn(async (chat: string, text: string) => sent.push([chat, text])) } };
   const registration: any = { onStart: over.onStart ?? jest.fn().mockResolvedValue({ kind: 'link', url: 'https://x.test/register/telegram/T', expiresAt: new Date(Date.now() + 30 * 60_000) }) };
-  const handler = new TelegramUpdateHandler(prisma, chats, staffLinks, telegram, {} as any, registration, over.conversations, { get: async () => ({ telegramSelfRegistrationEnabled: over.selfRegistration ?? true }) } as any);
+  const handler = new TelegramUpdateHandler(prisma, chats, staffLinks, telegram, {} as any, registration, over.conversations, { get: async () => ({ telegramSelfRegistrationEnabled: over.selfRegistration ?? true, ...over.agency }) } as any);
   return { handler, prisma, chats, staffLinks, sent, registration };
 }
 
@@ -231,6 +231,22 @@ describe('bot commands /help and /stop (TG)', () => {
     await handler.handle(msg('/help'));
     expect(sent[0][1]).toContain('/stop');
     expect(sent[0][1]).toContain('/start');
+  });
+
+  it('TC-TG-017: /help gives the agency contact details from Settings (SRS 5.3)', async () => {
+    const { handler, sent } = setup({ agency: { agencyName: 'Blue Nile Travel', agencyPhone: '+251 11 555 0000' } });
+    await handler.handle(msg('/help'));
+    expect(sent[0][1]).toContain('Blue Nile Travel');
+    expect(sent[0][1]).toContain('Phone: +251 11 555 0000');
+  });
+
+  it('/help still answers when no phone is set or the settings cannot be read', async () => {
+    const { handler, sent } = setup();
+    await handler.handle(msg('/help'));
+    expect(sent[0][1]).not.toContain('Phone:');
+    (handler as any).settings = { get: async () => { throw new Error('db down'); } };
+    await handler.handle(msg('/help'));
+    expect(sent[1][1]).toContain('/stop');
   });
 
   it('/stop opts the chat out of broadcasts only (TG-07) and confirms', async () => {

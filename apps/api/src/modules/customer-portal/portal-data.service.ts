@@ -12,6 +12,15 @@ import { BookingChangeRequestDto } from './dto/portal-requests.dto';
 
 const DEFAULT_CATEGORY = 'General';
 
+/** What the customer still owes on one booking, worked out exactly as staff see it. Pass only the payments that count as money received. */
+function bookingBalance(amountDue: Prisma.Decimal, counted: { amount: Prisma.Decimal; isRefund: boolean }[]) {
+  const sum = (refunds: boolean) => counted.filter((p) => p.isRefund === refunds).reduce((t, p) => t.add(p.amount.abs()), new Prisma.Decimal(0));
+  const b = computeBalance({ amountDue, received: sum(false), refunded: sum(true), pending: 0 });
+  // The portal has always called a part payment PARTIAL; the other names are the same as for staff.
+  const paymentStatus = b.paymentStatus === 'PARTIALLY_PAID' ? ('PARTIAL' as const) : b.paymentStatus;
+  return { totalPaid: money(b.netPaid), outstandingBalance: money(b.outstanding), paymentStatus };
+}
+
 /**
  * Data and actions for the signed-in customer in the customer portal.
  * EVERY query is strictly scoped by the customerId from the verified session token.
@@ -375,16 +384,7 @@ export class PortalDataService {
     });
 
     return sales.map((s) => {
-      const paid = s.payments.reduce((acc, p) => {
-        const val = Number(p.amount);
-        return p.isRefund ? acc - Math.abs(val) : acc + Math.abs(val);
-      }, 0);
-      const due = Number(s.amountDue);
-      const balance = Math.max(0, due - paid);
-
-      let paymentStatus = 'UNPAID';
-      if (paid >= due && due > 0) paymentStatus = 'PAID';
-      else if (paid > 0) paymentStatus = 'PARTIAL';
+      const balance = bookingBalance(s.amountDue, s.payments);
 
       return {
         id: s.id,
@@ -395,9 +395,7 @@ export class PortalDataService {
         paymentDueDate: s.paymentDueDate,
         amountDue: s.amountDue.toString(),
         currency: s.currency,
-        totalPaid: paid.toFixed(2),
-        outstandingBalance: balance.toFixed(2),
-        paymentStatus,
+        ...balance,
         issuedAt: s.issuedAt,
         cancelledAt: s.cancelledAt,
         salesAgent: s.salesAgent ?? null,
@@ -450,18 +448,10 @@ export class PortalDataService {
 
     if (!s) throw new NotFoundException('Booking not found');
 
-    const paid = s.payments
-      .filter((p) => p.status === PaymentStatus.CONFIRMED || (!p.isRefund && p.status === PaymentStatus.REFUNDED)) // COUNTED_PAYMENTS_WHERE
-      .reduce((acc, p) => {
-        const val = Number(p.amount);
-        return p.isRefund ? acc - Math.abs(val) : acc + Math.abs(val);
-      }, 0);
-    const due = Number(s.amountDue);
-    const balance = Math.max(0, due - paid);
-
-    let paymentStatus = 'UNPAID';
-    if (paid >= due && due > 0) paymentStatus = 'PAID';
-    else if (paid > 0) paymentStatus = 'PARTIAL';
+    const balance = bookingBalance(
+      s.amountDue,
+      s.payments.filter((p) => p.status === PaymentStatus.CONFIRMED || (!p.isRefund && p.status === PaymentStatus.REFUNDED)), // COUNTED_PAYMENTS_WHERE
+    );
 
     // Mask sensitive passport numbers
     const safePassengers = s.passengers.map((p) => ({
@@ -489,9 +479,7 @@ export class PortalDataService {
       discount: s.discount.toString(),
       amountDue: s.amountDue.toString(),
       currency: s.currency,
-      totalPaid: paid.toFixed(2),
-      outstandingBalance: balance.toFixed(2),
-      paymentStatus,
+      ...balance,
       issuedAt: s.issuedAt,
       cancelledAt: s.cancelledAt,
       salesAgent: s.salesAgent ?? null,

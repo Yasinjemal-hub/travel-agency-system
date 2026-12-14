@@ -31,6 +31,15 @@ describe('refresh tokens', () => {
     expect(stored).toMatch(/^[0-9a-f]{64}$/);
   });
 
+  it('SEC-01: an account that was locked before is locked again after 5 more wrong passwords', async () => {
+    const row = { ...user, lockedUntil: new Date(Date.now() - 60_000) }; // an earlier lock that has run out
+    prisma.user.findUnique.mockImplementation(async () => ({ ...row }));
+    prisma.user.update.mockImplementation(async ({ data }: any) => Object.assign(row, data));
+    for (let i = 0; i < 5; i++) await expect(svc.login({ email: 'a@x.co', password: 'Wrong' }, '1.2.3.4')).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(row.lockedUntil!.getTime()).toBeGreaterThan(Date.now() + 14 * 60_000);
+    await expect(svc.login({ email: 'a@x.co', password: 'OldPass123' }, '1.2.3.4')).rejects.toThrow('Account locked');
+  });
+
   it('refresh and logout look the token up by its hash, never by the raw value', async () => {
     prisma.refreshToken.findUnique.mockResolvedValue({ id: 't1', expiresAt: new Date(Date.now() + 60_000), user });
     await svc.refresh('raw-token-value');

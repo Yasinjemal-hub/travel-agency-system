@@ -22,6 +22,7 @@ import { isoToEatParts } from '@/lib/format';
 import { SALES_ROLES } from '@/lib/permissions';
 import { CHANNELS, CHANNEL_LABEL } from '@/lib/workflow';
 import CustomerPicker from '../customers/CustomerPicker';
+import AirportPicker from '../shared/AirportPicker';
 import { StaffCombobox, useStaff } from '../shared/records';
 import { TRAVEL_CLASS_LABEL, TRIP_TYPE_LABEL, useCreateInquiry, useInquiry, useUpdateInquiry, type TravelClass, type TripType } from './api';
 import { EMPTY_INQUIRY, fromInquiry, inquirySchema, toInquiryPayload, type InquiryFormValues } from './inquiryForm';
@@ -65,10 +66,10 @@ export default function InquiryFormPage() {
       </div>
     );
   if (editing && existing.isError) {
-    const notFound = (existing.error as ApiError).status === 404;
+    const notFound = [403, 404].includes((existing.error as ApiError).status);
     return (
       <div className="rounded-xl border bg-card shadow-card">
-        <ErrorState title={notFound ? 'Inquiry not found' : 'Could not load this inquiry'} error={existing.error} onRetry={notFound ? undefined : () => existing.refetch()} />
+        <ErrorState title={notFound ? 'Inquiry not available' : 'Could not load this inquiry'} error={existing.error} onRetry={notFound ? undefined : () => existing.refetch()} />
       </div>
     );
   }
@@ -183,15 +184,13 @@ export default function InquiryFormPage() {
                 key={name}
                 control={form.control}
                 name={name}
-                render={({ field }) => (
+                render={({ field, fieldState }) => (
                   <FormItem>
-                    <FormLabel>
+                    <FormLabel htmlFor={name}>
                       {name === 'origin' ? 'From' : 'To'} <Req />
                     </FormLabel>
-                    <FormControl>
-                      <Input maxLength={3} autoComplete="off" placeholder={name === 'origin' ? 'ADD' : 'DXB'} className="font-mono uppercase" {...field} onChange={(e) => field.onChange(e.target.value.toUpperCase())} />
-                    </FormControl>
-                    <FormDescription>3-letter airport code</FormDescription>
+                    <AirportPicker id={name} value={field.value} onChange={field.onChange} invalid={!!fieldState.error} placeholder={name === 'origin' ? 'Departure airport or city' : 'Destination airport or city'} />
+                    <FormDescription>Search by airport code or city, e.g. ADD or Addis</FormDescription>
                     <FormMessage />
                   </FormItem>
                 )}

@@ -1,5 +1,5 @@
 import { Prisma, TicketStatus, UserRole } from '@prisma/client';
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 
 const D = Prisma.Decimal;
 type Dec = Prisma.Decimal;
@@ -9,6 +9,10 @@ export const MAX_MONEY = new D('9999999999.99');
 
 const bad = (code: string, message: string, fields?: Record<string, unknown>) =>
   new BadRequestException({ code, message, ...(fields ? { fields } : {}) });
+
+/** A well-formed request that the sale's present state does not allow. */
+const conflict = (code: string, message: string, fields?: Record<string, unknown>) =>
+  new ConflictException({ code, message, ...(fields ? { fields } : {}) });
 
 // ───────────────────────── money (SAL-01, SAL-10) ─────────────────────────
 
@@ -123,7 +127,7 @@ export function validateTicketTransition(
 
   const allowed = ALLOWED_TICKET_TRANSITIONS[currentStatus];
   if (!allowed || !allowed.includes(targetStatus)) {
-    throw bad('INVALID_STATUS_TRANSITION', `Invalid ticket status transition from ${currentStatus} to ${targetStatus} (SAL-06)`, {
+    throw conflict('INVALID_STATUS_TRANSITION', `Invalid ticket status transition from ${currentStatus} to ${targetStatus} (SAL-06)`, {
       from: currentStatus,
       to: targetStatus,
       allowed: allowed ?? [],
@@ -132,7 +136,7 @@ export function validateTicketTransition(
 
   // CANCELLED -> REFUNDED only allowed if a payment exists
   if (currentStatus === TicketStatus.CANCELLED && targetStatus === TicketStatus.REFUNDED && !hasPayment) {
-    throw bad('REFUND_WITHOUT_PAYMENT', 'Cannot mark a cancelled sale Refunded: it has no payment (SAL-04)');
+    throw conflict('REFUND_WITHOUT_PAYMENT', 'Cannot mark a cancelled sale Refunded: it has no payment (SAL-04)');
   }
 
   // Moving to REFUNDED requires a refund entry (SAL-04)

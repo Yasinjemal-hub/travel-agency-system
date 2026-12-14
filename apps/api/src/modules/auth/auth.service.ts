@@ -62,6 +62,8 @@ export class AuthService {
       const isLockoutExpired = user.lockedUntil && user.lockedUntil <= new Date();
       const attempts = isLockoutExpired ? 1 : user.failedLoginAttempts + 1;
       const updateData: any = { failedLoginAttempts: attempts };
+      // Without this the old lock would reset the count on every failure, and the account could never lock again.
+      if (isLockoutExpired) updateData.lockedUntil = null;
 
       // Lock after 5 failed attempts for 15 minutes (SEC-01)
       if (attempts >= 5) {

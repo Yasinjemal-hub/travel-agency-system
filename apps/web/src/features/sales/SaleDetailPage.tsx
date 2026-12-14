@@ -57,6 +57,7 @@ import {
   editSaleBody,
   editSaleSchema,
   fromSale,
+  overpaidBy,
   passengerSchema,
   paymentSchema,
   refundSchema,
@@ -163,7 +164,7 @@ export default function SaleDetailPage() {
               </TabsList>
             </div>
             <TabsContent value="payments" className="pt-4">
-              <PaymentsTab sale={sale} payments={payments.data?.data} loading={payments.isLoading} error={payments.isError ? payments.error : undefined} onRetry={() => payments.refetch()} />
+              <PaymentsTab sale={sale} payments={payments.data?.data} available={b?.available} loading={payments.isLoading} error={payments.isError ? payments.error : undefined} onRetry={() => payments.refetch()} />
             </TabsContent>
             <TabsContent value="flights" className="pt-4">
               <FlightsTab sale={sale} canUpdate={can(user?.role, 'SALES', 'UPDATE') && !isSaleClosed(sale.ticketStatus)} />
@@ -337,12 +338,13 @@ function SaleActions({ sale, canUpdate }: { sale: SaleDetail; canUpdate: boolean
   );
 }
 
-/** SAL-07: enter the e-ticket number (13 digits) for every passenger; the sale then becomes Ticket issued. */
+/** SAL-07: enter the e-ticket number (13 digits) for every passenger and the issue date (empty = now); the sale then becomes Ticket issued. */
 function IssueTicketsDialog({ sale, onClose }: { sale: SaleDetail; onClose: () => void }) {
   const issue = useIssueTickets(sale.id);
   const [numbers, setNumbers] = useState<Record<string, string>>(() =>
     Object.fromEntries(sale.passengers.map((p) => [p.id, p.ticketNumber ?? ''])),
   );
+  const [issuedAt, setIssuedAt] = useState<string>();
   const clean = (v: string) => v.replace(/[\s-]/g, '');
   const invalid = sale.passengers.filter((p) => !/^[0-9]{13}$/.test(clean(numbers[p.id] ?? '')));
   const noPnr = !sale.pnr;
@@ -353,6 +355,7 @@ function IssueTicketsDialog({ sale, onClose }: { sale: SaleDetail; onClose: () =
       await issue.mutateAsync({
         version: sale.version,
         tickets: sale.passengers.map((p) => ({ passengerId: p.id, ticketNumber: clean(numbers[p.id] ?? '') })),
+        issuedAt,
       });
       toast.success(`Tickets issued for ${sale.reference}`);
       onClose();
@@ -409,6 +412,9 @@ function IssueTicketsDialog({ sale, onClose }: { sale: SaleDetail; onClose: () =
               </Field>
             );
           })}
+          <Field label="Issue date" hint="Leave empty to use the current time">
+            {(fid) => <DateTimePicker id={fid} value={issuedAt} onChange={setIssuedAt} disabled={(d) => d > endOfTodayEat()} placeholder="Now" />}
+          </Field>
         </div>
 
         <DialogFooter>
@@ -863,7 +869,7 @@ function PassengerDialog({ sale, passenger, onClose }: { sale: SaleDetail; passe
 
 // ───────────────────────── payments ─────────────────────────
 
-function PaymentsTab({ sale, payments, loading, error, onRetry }: { sale: SaleDetail; payments?: Payment[]; loading: boolean; error?: unknown; onRetry: () => void }) {
+function PaymentsTab({ sale, payments, available, loading, error, onRetry }: { sale: SaleDetail; payments?: Payment[]; available?: string; loading: boolean; error?: unknown; onRetry: () => void }) {
   const { user } = useAuth();
   const canRecord = can(user?.role, 'PAYMENTS', 'CREATE') && !isSaleClosed(sale.ticketStatus);
   const canManage = can(user?.role, 'PAYMENTS', 'UPDATE');
@@ -962,7 +968,7 @@ function PaymentsTab({ sale, payments, loading, error, onRetry }: { sale: SaleDe
           ))}
         </ul>
       )}
-      {recording && <RecordPaymentDialog sale={sale} onClose={() => setRecording(false)} />}
+      {recording && <RecordPaymentDialog sale={sale} available={available} onClose={() => setRecording(false)} />}
       {refunding && <RefundDialog payment={refunding} onClose={() => setRefunding(null)} />}
       {rejecting && (
         <ReasonDialog
@@ -997,10 +1003,11 @@ function MethodSelect({ value, onChange }: { value: PaymentMethod; onChange: (m:
   );
 }
 
-function RecordPaymentDialog({ sale, onClose }: { sale: SaleDetail; onClose: () => void }) {
+function RecordPaymentDialog({ sale, available, onClose }: { sale: SaleDetail; available?: string; onClose: () => void }) {
   const record = useRecordPayment(sale.id);
   const inFlight = useRef(false);
   const form = useForm<PaymentValues>({ resolver: zodResolver(paymentSchema), defaultValues: { amount: '', method: 'MOBILE_MONEY', channel: '', transactionReference: '', note: '' } });
+  const extra = overpaidBy(useWatch({ control: form.control, name: 'amount' }), available);
   const submit = async (v: PaymentValues) => {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -1095,6 +1102,11 @@ function RecordPaymentDialog({ sale, onClose }: { sale: SaleDetail; onClose: () 
             />
           </form>
         </Form>
+        {extra > 0 && (
+          <p role="status" className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden /> This is {formatMoney(extra, sale.currency)} more than is still to be paid. The sale will show as Overpaid once it is confirmed.
+          </p>
+        )}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             Cancel

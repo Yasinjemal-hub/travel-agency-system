@@ -135,7 +135,7 @@ async function main() {
     }
     await pop.locator(`[data-day="${iso}"] button`).first().click();
     if (hh) {
-      await pop.locator('input[type="time"]').fill(`${hh}:${mm}`);
+      await pop.getByLabel('Time (EAT)').fill(`${hh}:${mm}`);
       await pop.getByRole('button', { name: 'Done' }).click();
     }
     await pop.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
@@ -297,8 +297,8 @@ async function main() {
   await nav.getByRole('link', { name: 'Inquiries' }).click();
   await page.getByRole('button', { name: 'New inquiry' }).click();
   await selectOpt(item('Customer'), `${TAG} Hanna`, TAG);
-  await fillIn(item('From'), 'ADD');
-  await fillIn(item('To'), 'DXB');
+  await selectOpt(item('From'), 'ADD ·', 'Addis');
+  await selectOpt(item('To'), 'DXB ·', 'DXB');
   await pickDate(item('Departure date'), day(30));
   await pickDate(item('Return date'), day(40));
   await fillIn(item('Children'), 1);
@@ -548,7 +548,7 @@ async function main() {
   ok('direct sale has both flights in order', (await page.locator('main ol[aria-label="Flights"] > li').allTextContents()).map((t) => t.match(/ET 30\d/)?.[0]).join(',') === 'ET 302,ET 303');
 
   // ── A sales agent on an unassigned inquiry: told why they cannot work it yet, offered "Assign to me".
-  // (Another agent's inquiry is not visible to them at all: the API answers 404.)
+  // (Another agent's inquiry is not visible to them at all: the API answers 403.)
   await login('fresh');
   await go(WEB + '/inquiries/' + unassignedInquiry.id);
   ok('sales agent sees an unassigned inquiry is not theirs to work yet', await page.getByText(/unassigned\. Assign it to yourself/i).first().waitFor({ timeout: 15000 }).then(() => true, () => false), unassignedInquiry.reference ?? JSON.stringify(unassignedInquiry).slice(0, 120));

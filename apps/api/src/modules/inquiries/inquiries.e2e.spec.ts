@@ -382,11 +382,11 @@ d('Inquiry Management API (real PostgreSQL)', () => {
       expect(res.body.data.find((r: any) => r.id === old.id).isOverdue).toBe(true);
     });
 
-    it('GET :id: 200 for allowed users; 404 for another agent\'s inquiry; 404 unknown; 400 bad id', async () => {
+    it('GET :id: 200 for allowed users; 403 for another agent\'s inquiry; 404 unknown; 400 bad id', async () => {
       expect((await call('GET', `/inquiries/${others.id}`, users.agentB)).status).toBe(200);
       expect((await call('GET', `/inquiries/${others.id}`, users.support)).status).toBe(200);
       expect((await call('GET', `/inquiries/${others.id}`, users.finance)).status).toBe(200);
-      expect((await call('GET', `/inquiries/${others.id}`, users.agentA)).status).toBe(404);
+      expect((await call('GET', `/inquiries/${others.id}`, users.agentA)).status).toBe(403);
       expect((await call('GET', `/inquiries/${unassigned.id}`, users.agentA)).status).toBe(200);
       expect((await call('GET', `/inquiries/${randomUUID()}`, users.manager)).status).toBe(404);
       expect((await call('GET', '/inquiries/not-a-uuid', users.manager)).status).toBe(400);
@@ -455,9 +455,9 @@ d('Inquiry Management API (real PostgreSQL)', () => {
       expect(past.body.error.code).toBe('FOLLOW_UP_IN_PAST');
     });
 
-    it('authorization: other agent 404, unassigned inquiry 403 for agents, support/finance 403', async () => {
+    it('authorization: other agent 403, unassigned inquiry 403 for agents, support/finance 403', async () => {
       const inq = await inquiryIn('ASSIGNED');
-      expect((await call('PATCH', `/inquiries/${inq.id}`, users.agentB, { adults: 1 })).status).toBe(404);
+      expect((await call('PATCH', `/inquiries/${inq.id}`, users.agentB, { adults: 1 })).status).toBe(403);
       expect((await call('PATCH', `/inquiries/${inq.id}`, users.support, { adults: 1 })).status).toBe(403);
       expect((await call('PATCH', `/inquiries/${inq.id}`, users.finance, { adults: 1 })).status).toBe(403);
       expect((await call('PATCH', `/inquiries/${inq.id}`, users.manager, { adults: 1 })).status).toBe(200);
@@ -492,7 +492,7 @@ d('Inquiry Management API (real PostgreSQL)', () => {
       const r1 = await call('PATCH', `/inquiries/${inq.id}/assign`, users.agentA, { assignedTo: users.agentB.id });
       expect(r1.status).toBe(403);
       const taken = await inquiryIn('ASSIGNED');
-      expect((await call('PATCH', `/inquiries/${taken.id}/assign`, users.agentB, {})).status).toBe(404);
+      expect((await call('PATCH', `/inquiries/${taken.id}/assign`, users.agentB, {})).status).toBe(403);
     });
 
     it('manager reassigns, status is kept, REASSIGN logged with from/to; old agent loses access', async () => {
@@ -508,7 +508,7 @@ d('Inquiry Management API (real PostgreSQL)', () => {
         before: { assignedTo: users.agentA.id },
         after: { assignedTo: users.agentB.id },
       });
-      expect((await call('GET', `/inquiries/${inq.id}`, users.agentA)).status).toBe(404);
+      expect((await call('GET', `/inquiries/${inq.id}`, users.agentA)).status).toBe(403);
       expect((await call('GET', `/inquiries/${inq.id}`, users.agentB)).status).toBe(200);
     });
 
@@ -564,13 +564,21 @@ d('Inquiry Management API (real PostgreSQL)', () => {
       expect(typeof h.at(-1).at).toBe('string');
     });
 
-    it('400 INVALID_STATUS_TRANSITION for transitions outside Table 3.2a; nothing is written', async () => {
+    it('409 INVALID_STATUS_TRANSITION for transitions outside Table 3.2a; nothing is written', async () => {
       const inq = await inquiryIn('ASSIGNED');
       for (const status of ['NEW', 'PRICE_CONFIRMED', 'RESPONSE_SENT', 'CLOSED']) {
         const r = await call('PATCH', `/inquiries/${inq.id}/status`, users.agentA, { status });
-        expect([status, r.status, r.body.error.code]).toEqual([status, 400, 'INVALID_STATUS_TRANSITION']);
+        expect([status, r.status, r.body.error.code]).toEqual([status, 409, 'INVALID_STATUS_TRANSITION']);
       }
       expect(await auditActions(inq.id)).toEqual(['CREATE']);
+    });
+
+    it('TC-INQ-014: New -> Response Sent is refused with 409 and the status stays New', async () => {
+      const inq = (await newInquiry({}, users.manager)).body;
+      expect(inq.status).toBe('NEW');
+      const r = await call('PATCH', `/inquiries/${inq.id}/status`, users.manager, { status: 'RESPONSE_SENT' });
+      expect([r.status, r.body.error.code]).toEqual([409, 'INVALID_STATUS_TRANSITION']);
+      expect((await call('GET', `/inquiries/${inq.id}`, users.manager)).body.status).toBe('NEW');
     });
 
     it('CONVERTED_TO_SALE only through the convert endpoint', async () => {
@@ -597,11 +605,11 @@ d('Inquiry Management API (real PostgreSQL)', () => {
       expect(r2.body.status).toBe('IN_PROGRESS');
     });
 
-    it('authorization: support/finance 403; other agent 404', async () => {
+    it('authorization: support/finance 403; other agent 403', async () => {
       const inq = await inquiryIn('ASSIGNED');
       expect((await call('PATCH', `/inquiries/${inq.id}/status`, users.support, { status: 'IN_PROGRESS' })).status).toBe(403);
       expect((await call('PATCH', `/inquiries/${inq.id}/status`, users.finance, { status: 'IN_PROGRESS' })).status).toBe(403);
-      expect((await call('PATCH', `/inquiries/${inq.id}/status`, users.agentB, { status: 'IN_PROGRESS' })).status).toBe(404);
+      expect((await call('PATCH', `/inquiries/${inq.id}/status`, users.agentB, { status: 'IN_PROGRESS' })).status).toBe(403);
     });
 
     it('concurrent changes are serialised by the row lock (exactly one wins)', async () => {
@@ -612,7 +620,7 @@ d('Inquiry Management API (real PostgreSQL)', () => {
         call('PATCH', `/inquiries/${inq.id}/status`, users.agentA, { status: 'CLOSED' }),
         call('PATCH', `/inquiries/${inq.id}/status`, users.agentA, { status: 'CANCELLED' }),
       ]);
-      expect([a.status, b.status].sort()).toEqual([200, 400]);
+      expect([a.status, b.status].sort()).toEqual([200, 409]);
       expect(await auditActions(inq.id)).toHaveLength(before + 1);
     });
   });
@@ -659,10 +667,10 @@ d('Inquiry Management API (real PostgreSQL)', () => {
       expect((await call('POST', `/inquiries/${inq.id}/options`, users.manager, option())).status).toBe(409);
     });
 
-    it('authorization: support 403, other agent 404', async () => {
+    it('authorization: support 403, other agent 403', async () => {
       const inq = await inquiryIn('IN_PROGRESS');
       expect((await call('POST', `/inquiries/${inq.id}/options`, users.support, option())).status).toBe(403);
-      expect((await call('POST', `/inquiries/${inq.id}/options`, users.agentB, option())).status).toBe(404);
+      expect((await call('POST', `/inquiries/${inq.id}/options`, users.agentB, option())).status).toBe(403);
     });
   });
 
@@ -703,10 +711,10 @@ d('Inquiry Management API (real PostgreSQL)', () => {
       expect(h.body.data.map((e: any) => e.action)).toContain('NOTE_ADDED');
     });
 
-    it('cannot be added by support/finance (403) or another agent (404); empty note 400', async () => {
+    it('cannot be added by support/finance (403) or another agent (403); empty note 400', async () => {
       expect((await call('POST', `/inquiries/${inq.id}/notes`, users.support, { body: 'x' })).status).toBe(403);
       expect((await call('POST', `/inquiries/${inq.id}/notes`, users.finance, { body: 'x' })).status).toBe(403);
-      expect((await call('POST', `/inquiries/${inq.id}/notes`, users.agentB, { body: 'x' })).status).toBe(404);
+      expect((await call('POST', `/inquiries/${inq.id}/notes`, users.agentB, { body: 'x' })).status).toBe(403);
       expect((await call('POST', `/inquiries/${inq.id}/notes`, users.agentA, { body: '   ' })).status).toBe(400);
     });
 
@@ -714,8 +722,8 @@ d('Inquiry Management API (real PostgreSQL)', () => {
       const other = await inquiryIn('ASSIGNED');
       await call('POST', `/inquiries/${other.id}/notes`, users.agentA, { body: 'private' });
       await call('PATCH', `/inquiries/${other.id}/assign`, users.manager, { assignedTo: users.agentB.id });
-      expect((await call('GET', `/inquiries/${other.id}`, users.agentA)).status).toBe(404);
-      expect((await call('GET', `/inquiries/${other.id}/history`, users.agentA)).status).toBe(404);
+      expect((await call('GET', `/inquiries/${other.id}`, users.agentA)).status).toBe(403);
+      expect((await call('GET', `/inquiries/${other.id}/history`, users.agentA)).status).toBe(403);
     });
   });
 
@@ -800,7 +808,7 @@ d('Inquiry Management API (real PostgreSQL)', () => {
     it('only from RESPONSE_SENT (Table 3.2a)', async () => {
       const inq = await inquiryIn('PRICE_CONFIRMED');
       const res = await call('POST', `/inquiries/${inq.id}/convert`, users.agentA, { optionId: inq.options[0].id });
-      expect(res.status).toBe(400);
+      expect(res.status).toBe(409);
       expect(res.body.error.code).toBe('INVALID_STATUS_TRANSITION');
       expect(await prisma.sale.count({ where: { inquiryId: inq.id } })).toBe(0);
     });
@@ -826,12 +834,12 @@ d('Inquiry Management API (real PostgreSQL)', () => {
       }
     });
 
-    it('authorization: support/finance 403, other agent 404', async () => {
+    it('authorization: support/finance 403, other agent 403', async () => {
       const inq = await inquiryIn('RESPONSE_SENT');
       const body = { optionId: inq.options[0].id };
       expect((await call('POST', `/inquiries/${inq.id}/convert`, users.support, body)).status).toBe(403);
       expect((await call('POST', `/inquiries/${inq.id}/convert`, users.finance, body)).status).toBe(403);
-      expect((await call('POST', `/inquiries/${inq.id}/convert`, users.agentB, body)).status).toBe(404);
+      expect((await call('POST', `/inquiries/${inq.id}/convert`, users.agentB, body)).status).toBe(403);
     });
 
     it('a converted inquiry is final: no edits, options, reassignment or status changes', async () => {
@@ -840,7 +848,7 @@ d('Inquiry Management API (real PostgreSQL)', () => {
       expect((await call('PATCH', `/inquiries/${inq.id}`, users.manager, { adults: 1 })).status).toBe(409);
       expect((await call('POST', `/inquiries/${inq.id}/options`, users.manager, option())).status).toBe(409);
       expect((await call('PATCH', `/inquiries/${inq.id}/assign`, users.manager, { assignedTo: users.agentB.id })).status).toBe(409);
-      expect((await call('PATCH', `/inquiries/${inq.id}/status`, users.admin, { status: 'IN_PROGRESS' })).status).toBe(400);
+      expect((await call('PATCH', `/inquiries/${inq.id}/status`, users.admin, { status: 'IN_PROGRESS' })).status).toBe(409);
     });
 
     it('database refuses a CONVERTED_TO_SALE inquiry without a sale (deferred trigger)', async () => {

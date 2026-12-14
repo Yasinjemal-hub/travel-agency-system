@@ -227,6 +227,29 @@ d('Customer portal records: inquiries, bookings, payments, notifications (real P
       await prisma.sale.delete({ where: { id: s.id } });
     });
 
+    it.each([
+      ['paid above the amount due', [400, 700], '1100.00', 'OVERPAID'],
+      ['paid exactly', [400, 600], '1000.00', 'PAID'],
+      ['paid exactly in cents that do not add up in floating point', [0.1, 0.2, 999.7], '1000.00', 'PAID'],
+    ])('a booking %s says so in the list and in the detail (SAL-03)', async (_name, amounts, totalPaid, paymentStatus) => {
+      const s = await mkSale(a.id, `S-${TAG}-O`);
+      for (const [i, amount] of amounts.entries()) await pay(s.id, `P-${TAG}-O${i}`, amount, 'CONFIRMED');
+      const expected = { amountDue: '1000', totalPaid, outstandingBalance: '0.00', paymentStatus };
+      expect((await call('GET', `/portal/bookings/${s.id}`, a.token)).body).toMatchObject(expected);
+      expect((await call('GET', '/portal/bookings', a.token)).body.find((x: any) => x.id === s.id)).toMatchObject(expected);
+      await purgePayments(prisma, [s.id]);
+      await prisma.sale.delete({ where: { id: s.id } });
+    });
+
+    it('a pending payment above the amount due does not make a booking overpaid', async () => {
+      const s = await mkSale(a.id, `S-${TAG}-Q`);
+      await pay(s.id, `P-${TAG}-Q1`, 1000, 'CONFIRMED');
+      await pay(s.id, `P-${TAG}-Q2`, 500, 'PENDING');
+      expect((await call('GET', `/portal/bookings/${s.id}`, a.token)).body).toMatchObject({ totalPaid: '1000.00', paymentStatus: 'PAID' });
+      await purgePayments(prisma, [s.id]);
+      await prisma.sale.delete({ where: { id: s.id } });
+    });
+
     it("another customer's booking is not found (404)", async () => {
       expect((await call('GET', `/portal/bookings/${saleB.id}`, a.token)).status).toBe(404);
     });

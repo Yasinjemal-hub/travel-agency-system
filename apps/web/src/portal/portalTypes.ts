@@ -120,7 +120,7 @@ export interface PortalBooking {
   currency: string;
   totalPaid: string;
   outstandingBalance: string;
-  paymentStatus: 'PAID' | 'PARTIAL' | 'UNPAID';
+  paymentStatus: 'PAID' | 'PARTIAL' | 'UNPAID' | 'OVERPAID';
   issuedAt: string | null;
   cancelledAt: string | null;
   salesAgent: { id: string; name: string } | null;

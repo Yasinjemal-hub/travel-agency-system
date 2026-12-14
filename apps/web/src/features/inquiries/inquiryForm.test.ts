@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { EMPTY_INQUIRY, EMPTY_OPTION, fromInquiry, inquirySchema, optionSchema, optionTotal, toInquiryPayload, toOptionPayload, type InquiryFormValues, type OptionFormValues } from './inquiryForm';
-import type { InquiryDetail } from './api';
+import { EMPTY_INQUIRY, EMPTY_OPTION, fromInquiry, fromOption, inquirySchema, optionSchema, optionTotal, toInquiryPayload, toOptionPayload, type InquiryFormValues, type OptionFormValues } from './inquiryForm';
+import type { InquiryDetail, InquiryOption } from './api';
 
 const TODAY = '2026-11-25';
 const base: InquiryFormValues = { ...EMPTY_INQUIRY, customerId: 'c1', origin: 'add', destination: 'dxb', travelDate: '2026-12-20', returnDate: '2026-12-30' };
@@ -99,5 +99,25 @@ describe('price option form', () => {
   it('payload trims, converts numbers, upper-cases the currency and leaves empty optionals out', () => {
     const p = toOptionPayload(opt);
     expect(p).toEqual({ airline: 'Ethiopian Airlines', flightNumbers: 'ET 600', departAt: opt.departAt, arriveAt: opt.arriveAt, stops: 0, travelClass: 'Economy', fareAdult: 30000, fareChild: 22500, currency: 'ETB' });
+  });
+  // INQ-04: "Total is calculated from fares and passenger counts and can be overridden with a reason".
+  it('an overridden total needs a reason, and a reason needs a total', () => {
+    expect(optErrors({ overrideTotalPrice: '65000' })).toHaveProperty('overrideReason', 'Give the reason for the changed total');
+    expect(optErrors({ overrideTotalPrice: '65000', overrideReason: '   ' })).toHaveProperty('overrideReason');
+    expect(optErrors({ overrideReason: 'Agreed discount' })).toHaveProperty('overrideTotalPrice');
+    expect(optErrors({ overrideTotalPrice: '-1', overrideReason: 'Agreed discount' })).toHaveProperty('overrideTotalPrice');
+    expect(optErrors({ overrideTotalPrice: '65000', overrideReason: 'Agreed discount' })).toEqual({});
+  });
+  it('sends the override only when one was entered', () => {
+    expect(toOptionPayload({ ...opt, overrideTotalPrice: '65000', overrideReason: ' Agreed discount ' })).toMatchObject({ overrideTotalPrice: 65000, overrideReason: 'Agreed discount' });
+    expect(toOptionPayload(opt)).not.toHaveProperty('overrideTotalPrice');
+    expect(toOptionPayload(opt)).not.toHaveProperty('overrideReason');
+  });
+  it('editing an overridden option keeps its total and reason, and leaves the staff note out of the conditions', () => {
+    const stored = { ...opt, stops: 0, fareInfant: null, baggage: null, expiresAt: null, totalPrice: '65000.00' } as unknown as InquiryOption;
+    const note = '[Price override: calculated 68750.00; reason: Agreed discount]';
+    expect(fromOption({ ...stored, conditions: `Non-refundable\n${note}` })).toMatchObject({ conditions: 'Non-refundable', overrideTotalPrice: '65000', overrideReason: 'Agreed discount' });
+    expect(fromOption({ ...stored, conditions: note })).toMatchObject({ conditions: '', overrideTotalPrice: '65000', overrideReason: 'Agreed discount' });
+    expect(fromOption({ ...stored, conditions: 'Non-refundable' })).toMatchObject({ conditions: 'Non-refundable', overrideTotalPrice: '', overrideReason: '' });
   });
 });

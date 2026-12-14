@@ -22,7 +22,7 @@ export const STANDARD_REPORTS: readonly StandardReportDef[] = [
   { key: 'customer-history', title: 'Customer purchase history', about: 'One customer’s sales and payments.', roles: MONEY, customer: true },
   { key: 'upcoming-departures', title: 'Upcoming departures', about: 'Passengers leaving soon and whether their reminder was sent.', roles: SALES, ahead: true },
   { key: 'pending-payments', title: 'Pending payments', about: 'Sales that still have a balance to pay. Only confirmed payments count.', roles: MONEY },
-  { key: 'cancelled-refunded', title: 'Cancelled and refunded tickets', about: 'By the day the ticket was cancelled.', roles: MONEY },
+  { key: 'cancelled-refunded', title: 'Cancelled and refunded tickets', about: 'By the day the ticket was cancelled, or of the refund when the sale goes ahead.', roles: MONEY },
   {
     key: 'support-performance',
     title: 'Support performance',

@@ -71,6 +71,13 @@ export function eatLocalToIso(date: string, time: string): string {
   return new Date(Date.UTC(y, m - 1, d, h, min) - EAT_OFFSET_MS).toISOString();
 }
 
+/** A 24-hour time typed by hand ("08:15", "8:15" or "0815") → "HH:mm"; undefined when it is not a time. */
+export function parseTime24(text: string): string | undefined {
+  const m = /^(\d{1,2}):?(\d{2})$/.exec(text.trim());
+  if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return undefined;
+  return `${m[1].padStart(2, '0')}:${m[2]}`;
+}
+
 /** A stored UTC instant → the Addis Ababa day ("YYYY-MM-DD") and time ("HH:mm") to show in pickers. */
 export function isoToEatParts(iso: string): { date: string; time: string } {
   const s = new Date(new Date(iso).getTime() + EAT_OFFSET_MS).toISOString();

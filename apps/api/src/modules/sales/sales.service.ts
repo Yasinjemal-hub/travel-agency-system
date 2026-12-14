@@ -19,6 +19,7 @@ import { changedFields } from '../customers/customers.service';
 import { PassengersService, PASSENGER_SELECT } from '../passengers/passengers.service';
 import { SettingsService } from '../settings/settings.service';
 import { syncDepartureReminders } from '../scheduler/departure-schedule';
+import { ledgerBalance } from '../payments/sale-balance';
 import { randomUUID } from 'crypto';
 import { validateInquiryTransition } from '../inquiries/inquiry-status-machine';
 import {
@@ -456,8 +457,9 @@ export class SalesService {
         // 1. inquiry
         await tx.$queryRaw`SELECT id FROM inquiries WHERE id = ${inquiryId}::uuid FOR UPDATE`;
         const inquiry = await tx.inquiry.findUnique({ where: { id: inquiryId } });
-        if (!inquiry || (actor.role === UserRole.SALES_AGENT && inquiry.assignedTo && inquiry.assignedTo !== actor.id)) {
-          throw new NotFoundException({ code: 'INQUIRY_NOT_FOUND', message: `Inquiry with ID ${inquiryId} not found` });
+        if (!inquiry) throw new NotFoundException({ code: 'INQUIRY_NOT_FOUND', message: `Inquiry with ID ${inquiryId} not found` });
+        if (actor.role === UserRole.SALES_AGENT && inquiry.assignedTo && inquiry.assignedTo !== actor.id) {
+          throw new ForbiddenException({ code: 'NOT_YOUR_INQUIRY', message: 'This inquiry is assigned to another agent (USR-04)' });
         }
         if (actor.role === UserRole.SALES_AGENT && inquiry.assignedTo !== actor.id) {
           throw new ForbiddenException({ code: 'NOT_ASSIGNED_TO_YOU', message: 'Assign this inquiry to yourself before converting it (INQ-03)' });
@@ -698,7 +700,7 @@ export class SalesService {
       if (before.ticketStatus === dto.status) return; // no-op
 
       const evidence = EVIDENCE_REQUIRED[dto.status];
-      if (evidence) throw bad(evidence.code, evidence.message);
+      if (evidence) throw new ConflictException({ code: evidence.code, message: evidence.message });
 
       // Only money that really moved counts: a PENDING / FAILED / CANCELLED row is neither a payment nor a refund.
       const payments = await tx.payment.findMany({
@@ -753,6 +755,14 @@ export class SalesService {
       if (before.ticketStatus !== TicketStatus.PAID) {
         throw bad('ISSUE_REQUIRES_PAID', `Sale ${before.reference} is ${before.ticketStatus}; tickets can be issued only once it is Paid`, {
           status: before.ticketStatus,
+        });
+      }
+      // A refund leaves the ticket status alone, so "Paid" can be out of date: the ledger decides.
+      const balance = await ledgerBalance(tx, before);
+      if (balance.outstanding.gt(0)) {
+        throw bad('ISSUE_REQUIRES_PAID', `Sale ${before.reference} still has ${balance.outstanding.toFixed(2)} ${before.currency} to pay; tickets can be issued only once it is fully paid`, {
+          status: before.ticketStatus,
+          outstanding: balance.outstanding.toFixed(2),
         });
       }
       if (!before.pnr) throw bad('PNR_REQUIRED', 'Add the booking PNR to the sale before issuing tickets');

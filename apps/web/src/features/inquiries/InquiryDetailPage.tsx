@@ -70,13 +70,13 @@ export default function InquiryDetailPage() {
       </div>
     );
   if (isError || !inq) {
-    const notFound = (error as { status?: number })?.status === 404;
+    const notFound = [403, 404].includes((error as { status?: number })?.status ?? 0); // 403: another agent's inquiry
     return (
       <div className="rounded-xl border bg-card shadow-card">
         {notFound ? (
           <EmptyState
-            title="Inquiry not found"
-            description="It may not exist, or it is not visible to you."
+            title="Inquiry not available"
+            description="It may not exist, or it belongs to another agent."
             action={
               <Button asChild>
                 <Link to="/inquiries">Back to inquiries</Link>
@@ -602,6 +602,8 @@ function OptionDialog({ inq, option, onClose }: { inq: InquiryDetail; option?: I
               <div className="text-xs text-muted-foreground">Estimated total</div>
               <div className="text-lg font-semibold tabular-nums">{formatMoney(total || 0, (fares[3] ?? '').toUpperCase() || undefined)}</div>
             </div>
+            {text('overrideTotalPrice', 'Change total to (optional)', { ...fare, placeholder: 'Keep the calculated total' })}
+            {text('overrideReason', 'Reason for the changed total', { maxLength: 500, placeholder: 'e.g. Agreed discount' })}
             <FormField
               control={form.control}
               name="conditions"
@@ -642,8 +644,8 @@ function SendOptionsDialog({ inq, onClose }: { inq: InquiryDetail; onClose: () =
 
   const viaTelegram = async () => {
     try {
-      await send.mutateAsync(chosen);
-      toast.success('Options queued for the customer on Telegram');
+      const { message } = await send.mutateAsync(chosen);
+      toast.success(message); // says so when the same options were already queued and nothing new is sent
       onClose();
     } catch (e) {
       toast.error(errorText(e, 'Could not send the options.'));

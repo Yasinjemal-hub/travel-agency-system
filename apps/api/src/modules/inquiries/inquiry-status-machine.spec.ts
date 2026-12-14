@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { InquiryStatus as S, TripType, UserRole } from '@prisma/client';
 import {
   ALLOWED_TRANSITIONS,
@@ -34,7 +34,7 @@ describe('Inquiry status machine (SRS Table 3.2a, INQ-06)', () => {
       it(`${from} -> ${to} is ${ok ? 'allowed' : 'rejected'}`, () => {
         const run = () => validateInquiryTransition(from, to, UserRole.MANAGER);
         if (ok) expect(run).not.toThrow();
-        else expect(run).toThrow(BadRequestException);
+        else expect(run).toThrow(ConflictException);
       });
     }
   }
@@ -65,7 +65,7 @@ describe('Inquiry status machine (SRS Table 3.2a, INQ-06)', () => {
 
   it('CONVERTED_TO_SALE is final, even for an admin', () => {
     for (const to of ALL.filter((s) => s !== S.CONVERTED_TO_SALE)) {
-      expect(() => validateInquiryTransition(S.CONVERTED_TO_SALE, to, UserRole.ADMIN)).toThrow(BadRequestException);
+      expect(() => validateInquiryTransition(S.CONVERTED_TO_SALE, to, UserRole.ADMIN)).toThrow(ConflictException);
     }
   });
 

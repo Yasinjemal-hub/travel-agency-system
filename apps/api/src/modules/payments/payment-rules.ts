@@ -128,7 +128,7 @@ export interface SaleBalance {
   pending: Dec;
   /** amountDue - netPaid, never below zero. Confirmed payments only. */
   outstanding: Dec;
-  /** What a new payment may still add: outstanding minus the pending payments already promised. */
+  /** Still to be paid once the pending payments are confirmed: outstanding minus pending. More than this makes the sale Overpaid. */
   available: Dec;
   paymentStatus: DerivedPaymentStatus;
 }
