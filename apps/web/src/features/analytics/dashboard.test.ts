@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { change, dashboardCards, fillDays, previousPeriod, type DashboardData } from './dashboard';
+import { change, dashboardCards, fillDays, hoursText, isOverdueLimit, previousPeriod, type DashboardData } from './dashboard';
 
 const cards: DashboardData['cards'] = {
   customers: 9, inquiries: 4, pendingInquiries: 2, overdueInquiries: 1, confirmedSales: 3, ticketsIssued: 2,
@@ -13,6 +13,14 @@ describe('dashboard cards (RPT-01)', () => {
     expect(list.map((c) => c.key)).toEqual(Object.keys(cards));
     expect(list.find((c) => c.key === 'ticketsIssued')!.to).toBe('/sales?issuedFrom=2026-12-01&issuedTo=2026-12-08');
     expect(list.find((c) => c.key === 'upcomingDepartures')!.value).toBe(0);
+  });
+
+  it('says after how long an unanswered inquiry is overdue (INQ-08)', () => {
+    const hint = (inquiryOverdueHours?: number) => dashboardCards({ cards, period, inquiryOverdueHours }).find((c) => c.key === 'overdueInquiries')!.hint;
+    expect(hint(4)).toBe('No response within 4 hours');
+    expect(hint()).toBe('Not answered in time');
+    expect([0.25, 1, 1.5].map(hoursText)).toEqual(['15 minutes', '1 hour', '1.5 hours']);
+    expect([0, 0.25, 4, 336, 337, NaN].map(isOverdueLimit)).toEqual([false, true, true, true, false, false]);
   });
 
   it('leaves out cards whose list the role may not open', () => {

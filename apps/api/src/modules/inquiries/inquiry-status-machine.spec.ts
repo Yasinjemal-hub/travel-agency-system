@@ -55,12 +55,11 @@ describe('Inquiry status machine (SRS Table 3.2a, INQ-06)', () => {
     }
   });
 
-  it.each([S.CLOSED, S.CANCELLED])('reopening %s is manager/admin only', (from) => {
-    for (const role of [UserRole.SALES_AGENT, UserRole.SUPPORT_AGENT, UserRole.FINANCE_OFFICER]) {
+  it.each([S.CLOSED, S.CANCELLED])('reopening %s is manager only', (from) => {
+    for (const role of [UserRole.SALES_AGENT, UserRole.SUPPORT_AGENT, UserRole.FINANCE_OFFICER, UserRole.ADMIN]) {
       expect(() => validateInquiryTransition(from, S.IN_PROGRESS, role)).toThrow(ForbiddenException);
     }
     expect(() => validateInquiryTransition(from, S.IN_PROGRESS, UserRole.MANAGER)).not.toThrow();
-    expect(() => validateInquiryTransition(from, S.IN_PROGRESS, UserRole.ADMIN)).not.toThrow();
   });
 
   it('CONVERTED_TO_SALE is final, even for an admin', () => {

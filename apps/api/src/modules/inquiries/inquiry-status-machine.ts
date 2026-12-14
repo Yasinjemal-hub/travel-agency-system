@@ -21,8 +21,8 @@ export const ALLOWED_TRANSITIONS: Record<InquiryStatus, InquiryStatus[]> = {
     InquiryStatus.CANCELLED,
   ],
   CONVERTED_TO_SALE: [], // Final state
-  CLOSED: [InquiryStatus.IN_PROGRESS],    // Manager / Admin only reopen
-  CANCELLED: [InquiryStatus.IN_PROGRESS], // Manager / Admin only reopen
+  CLOSED: [InquiryStatus.IN_PROGRESS],    // Manager only: reopen
+  CANCELLED: [InquiryStatus.IN_PROGRESS], // Manager only: reopen
 };
 
 /** No further work (edits, options, assignment) until a manager reopens it; CONVERTED_TO_SALE never reopens. */
@@ -54,15 +54,13 @@ export function validateInquiryTransition(
     return;
   }
 
-  // Reopening from CLOSED or CANCELLED requires Manager or Admin
+  // Table 3.2a: reopening a closed or cancelled inquiry is "manager only", so an administrator is refused too
   if (
     (currentStatus === InquiryStatus.CLOSED || currentStatus === InquiryStatus.CANCELLED) &&
     targetStatus === InquiryStatus.IN_PROGRESS
   ) {
-    if (userRole !== UserRole.MANAGER && userRole !== UserRole.ADMIN) {
-      throw new ForbiddenException(
-        'Only a Manager or Administrator can reopen closed or cancelled inquiries',
-      );
+    if (userRole !== UserRole.MANAGER) {
+      throw new ForbiddenException({ code: 'REOPEN_MANAGER_ONLY', message: 'Only a manager can reopen a closed or cancelled inquiry' });
     }
   }
 

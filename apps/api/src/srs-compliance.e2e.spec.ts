@@ -629,6 +629,32 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
     expect((await call('PATCH', '/settings', 'admin', { inquiryOverdueHours: before.inquiryOverdueHours })).status).toBe(200);
   });
 
+  it('INQ-08: an unanswered inquiry is overdue after the limit, and no longer when the limit is raised (TC-INQ-017)', async () => {
+    const c = await newCustomer('Overdue');
+    const limit = (await call('GET', '/settings', 'admin')).body.inquiryOverdueHours;
+    const setLimit = async (hours: number) => expect((await call('PATCH', '/settings', 'admin', { inquiryOverdueHours: hours })).status).toBe(200);
+    const look = async () => {
+      const dash = (await call('GET', '/dashboard', 'manager')).body;
+      const row = (await call('GET', `/inquiries?customerId=${c.id}`, 'manager')).body.data[0];
+      const listed = (await call('GET', `/inquiries?customerId=${c.id}&overdue=true`, 'manager')).body.data.length;
+      return { limit: dash.inquiryOverdueHours, count: dash.cards.overdueInquiries as number, flagged: row.isOverdue, listed };
+    };
+    const made = await call('POST', '/inquiries', 'manager', { customerId: c.id, tripType: 'ONE_WAY', origin: 'ADD', destination: 'NBO', travelDate: new Date(Date.now() + 20 * 864e5).toISOString().slice(0, 10), adults: 1, channel: 'phone' });
+    expect(made.status).toBe(201);
+    await prisma.inquiry.update({ where: { id: made.body.id }, data: { createdAt: new Date(Date.now() - 3 * 3_600_000) } });
+    try {
+      await setLimit(2);
+      const at2 = await look();
+      expect(at2).toMatchObject({ limit: 2, flagged: true, listed: 1 });
+      await setLimit(4);
+      const at4 = await look();
+      expect(at4).toMatchObject({ limit: 4, flagged: false, listed: 0 });
+      expect(at4.count).toBeLessThan(at2.count);
+    } finally {
+      await setLimit(limit);
+    }
+  });
+
   it('TG-08 / TG-09: the message history filters by customer, status, type and day; a failed message goes back to the queue', async () => {
     const c = await newCustomer('History');
     const chat = await link(c.id);

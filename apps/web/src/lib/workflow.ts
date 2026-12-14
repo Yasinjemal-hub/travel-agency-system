@@ -40,10 +40,10 @@ export const INQUIRY_TRANSITIONS: Record<InquiryStatus, InquiryStatus[]> = {
 /**
  * Status changes offered on the inquiry page. Left out on purpose: ASSIGNED (set by assigning someone),
  * PRICE_CONFIRMED (set by adding a price option) and CONVERTED_TO_SALE (set by "Convert to sale").
- * Reopening a closed or cancelled inquiry is for managers and administrators.
+ * Reopening a closed or cancelled inquiry is for managers only (SRS table 3.2a).
  */
 export function manualInquiryTargets(from: InquiryStatus, role: Role | undefined): InquiryStatus[] {
-  if ((from === 'CLOSED' || from === 'CANCELLED') && !isManagerial(role)) return [];
+  if ((from === 'CLOSED' || from === 'CANCELLED') && role !== 'MANAGER') return [];
   return INQUIRY_TRANSITIONS[from].filter((s) => s !== 'ASSIGNED' && s !== 'PRICE_CONFIRMED' && s !== 'CONVERTED_TO_SALE');
 }
 

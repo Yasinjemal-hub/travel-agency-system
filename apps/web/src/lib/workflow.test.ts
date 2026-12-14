@@ -41,8 +41,12 @@ describe('choices offered to staff', () => {
     expect(manualInquiryTargets('RESPONSE_SENT', 'SALES_AGENT')).toEqual(['IN_PROGRESS', 'CLOSED', 'CANCELLED']);
   });
 
-  it('inquiry: only managers and administrators reopen closed or cancelled inquiries', () => {
-    expect(manualInquiryTargets('CLOSED', 'SALES_AGENT')).toEqual([]);
+  it('inquiry: only managers reopen closed or cancelled inquiries', () => {
+    for (const role of ['SALES_AGENT', 'ADMIN'] as const) {
+      expect(manualInquiryTargets('CLOSED', role)).toEqual([]);
+      expect(manualInquiryTargets('CANCELLED', role)).toEqual([]);
+    }
+    expect(manualInquiryTargets('CLOSED', 'MANAGER')).toEqual(['IN_PROGRESS']);
     expect(manualInquiryTargets('CANCELLED', 'MANAGER')).toEqual(['IN_PROGRESS']);
     expect(manualInquiryTargets('CONVERTED_TO_SALE', 'ADMIN')).toEqual([]);
   });

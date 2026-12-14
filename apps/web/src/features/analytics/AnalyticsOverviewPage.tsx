@@ -11,10 +11,12 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { apiFetch } from '@/lib/api';
 import { formatCalendarDate, formatMoney } from '@/lib/format';
+import { can } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 import { TICKET_STATUS, type TicketStatus } from '@/lib/workflow';
 import { useAuth } from '@/auth/AuthProvider';
 import { STANDARD_REPORTS } from '../reports/standardReports';
+import { OverdueLimitDialog } from './OverdueLimitDialog';
 import { change, dashboardCards, fillDays, previousPeriod, type Change, type DashboardCardKey, type DashboardData } from './dashboard';
 
 const ICON: Record<DashboardCardKey, LucideIcon> = {
@@ -34,6 +36,7 @@ const ICON: Record<DashboardCardKey, LucideIcon> = {
 
 /** RPT-01: every figure comes from GET /dashboard and opens the list it was counted from. */
 export default function AnalyticsOverviewPage() {
+  const { user } = useAuth();
   const [sp, setSp] = useSearchParams();
   const query = { from: sp.get('from') ?? undefined, to: sp.get('to') ?? undefined };
   const { data, isPending, isFetching, isError, error, refetch } = useQuery({
@@ -97,7 +100,7 @@ export default function AnalyticsOverviewPage() {
               const alarm = c.alarm && c.value > 0;
               const old = before.data?.cards[c.key];
               const moved = c.perPeriod && typeof old === 'number' ? change(c.value, old, c.alarm) : undefined;
-              return (
+              const card = (
                 <Link key={c.key} to={c.to} className="rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
                   <StatCard
                     label={c.label}
@@ -108,6 +111,13 @@ export default function AnalyticsOverviewPage() {
                     trend={moved && <Trend change={moved} />}
                   />
                 </Link>
+              );
+              if (c.key !== 'overdueInquiries' || !data.inquiryOverdueHours || !can(user?.role, 'TEMPLATES_SETTINGS', 'UPDATE')) return card;
+              return (
+                <div key={c.key} className="relative grid self-start">
+                  {card}
+                  <OverdueLimitDialog hours={data.inquiryOverdueHours} />
+                </div>
               );
             })}
           </section>

@@ -605,6 +605,18 @@ d('Inquiry Management API (real PostgreSQL)', () => {
       expect(r2.body.status).toBe('IN_PROGRESS');
     });
 
+    it('a closed inquiry is reopened by a manager only: agent and administrator 403 (TC-INQ-015)', async () => {
+      const inq = await inquiryIn('RESPONSE_SENT');
+      expect((await call('PATCH', `/inquiries/${inq.id}/status`, users.agentA, { status: 'CLOSED', reason: 'declined' })).body.status).toBe('CLOSED');
+      for (const who of [users.agentA, users.admin]) {
+        const refused = await call('PATCH', `/inquiries/${inq.id}/status`, who, { status: 'IN_PROGRESS' });
+        expect([refused.status, refused.body.error.code]).toEqual([403, 'REOPEN_MANAGER_ONLY']);
+      }
+      expect((await call('GET', `/inquiries/${inq.id}`, users.manager)).body.status).toBe('CLOSED');
+      const ok = await call('PATCH', `/inquiries/${inq.id}/status`, users.manager, { status: 'IN_PROGRESS' });
+      expect([ok.status, ok.body.status]).toEqual([200, 'IN_PROGRESS']);
+    });
+
     it('authorization: support/finance 403; other agent 403', async () => {
       const inq = await inquiryIn('ASSIGNED');
       expect((await call('PATCH', `/inquiries/${inq.id}/status`, users.support, { status: 'IN_PROGRESS' })).status).toBe(403);

@@ -14,6 +14,8 @@ export type DashboardCardKey =
 
 export interface DashboardData<S = string> {
   period: { from: string; to: string; today: string };
+  /** an unanswered inquiry is overdue after this many hours (INQ-08) */
+  inquiryOverdueHours?: number;
   /** null = this role may not open the list behind the card */
   cards: Record<DashboardCardKey, number | null>;
   salesTotals: { currency: string; amount: string }[];
@@ -21,13 +23,22 @@ export interface DashboardData<S = string> {
   recentSales: { id: string; reference: string; customer: string; route: string; ticketStatus: S; amountDue: string | null; currency: string }[];
 }
 
+/** 0.5 -> "30 minutes", 1 -> "1 hour", 2 -> "2 hours" */
+export function hoursText(hours: number): string {
+  if (hours < 1) return `${Math.round(hours * 60)} minutes`;
+  return hours === 1 ? '1 hour' : `${hours} hours`;
+}
+
+/** The limits the API accepts for the overdue threshold: 15 minutes to 14 days. */
+export const isOverdueLimit = (hours: number) => Number.isFinite(hours) && hours >= 0.25 && hours <= 336;
+
 /** The cards this role sees, each with the list whose rows add up to its number. */
-export function dashboardCards({ cards, period: { from, to, today } }: Pick<DashboardData, 'cards' | 'period'>) {
+export function dashboardCards({ cards, period: { from, to, today }, inquiryOverdueHours }: Pick<DashboardData, 'cards' | 'period' | 'inquiryOverdueHours'>) {
   const all: { key: DashboardCardKey; label: string; hint: string; to: string; alarm?: boolean; perPeriod?: boolean }[] = [
     { key: 'customers', label: 'Customers', hint: 'All customers', to: '/customers' },
     { key: 'inquiries', label: 'Inquiries', hint: 'In the period', to: `/inquiries?createdFrom=${from}&createdTo=${to}`, perPeriod: true },
     { key: 'pendingInquiries', label: 'Pending inquiries', hint: 'Waiting for a response', to: '/inquiries?awaiting=true' },
-    { key: 'overdueInquiries', label: 'Overdue inquiries', hint: 'Not answered in time', to: '/inquiries?overdue=true', alarm: true },
+    { key: 'overdueInquiries', label: 'Overdue inquiries', hint: inquiryOverdueHours ? `No response within ${hoursText(inquiryOverdueHours)}` : 'Not answered in time', to: '/inquiries?overdue=true', alarm: true },
     { key: 'confirmedSales', label: 'Confirmed sales', hint: 'Paid, in the period', to: `/sales?confirmed=true&saleDateFrom=${from}&saleDateTo=${to}`, perPeriod: true },
     { key: 'ticketsIssued', label: 'Tickets issued', hint: 'Sales ticketed in the period', to: `/sales?issuedFrom=${from}&issuedTo=${to}`, perPeriod: true },
     { key: 'upcomingDepartures', label: 'Upcoming departures', hint: 'Next 7 days', to: '/reports/upcoming-departures' },

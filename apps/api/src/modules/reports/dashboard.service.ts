@@ -35,7 +35,8 @@ export class DashboardService {
       status: { notIn: [CaseStatus.RESOLVED, CaseStatus.CLOSED] },
       ...(sales ? { createdBy: actor.id } : support ? { OR: [{ assignedTo: actor.id }, { assignedTo: null }] } : {}),
     };
-    const overdueBefore = new Date(now.getTime() - (await this.settings.get()).inquiryOverdueHours * 3_600_000);
+    const { inquiryOverdueHours } = await this.settings.get();
+    const overdueBefore = new Date(now.getTime() - inquiryOverdueHours * 3_600_000);
     const mayOpen = (key: keyof typeof STANDARD_REPORTS) => (STANDARD_REPORTS[key].roles as UserRole[]).includes(actor.role);
     const messages = hasPermission(actor.role, 'INTEGRATIONS', 'READ');
     const telegram = (status: NotificationStatus) => this.prisma.notification.count({ where: { channel: 'TELEGRAM', status, createdAt: timestamps } });
@@ -75,6 +76,7 @@ export class DashboardService {
     }
     return {
       period: { from, to, today },
+      inquiryOverdueHours, // the limit behind the "Overdue inquiries" card (INQ-08)
       cards: { customers, inquiries, pendingInquiries, overdueInquiries, confirmedSales, ticketsIssued, upcomingDepartures, todaysDepartures, pendingPayments: pending, openCases: openCaseCount, telegramSent, telegramFailed },
       salesTotals: money ? [...totals].sort(([a], [b]) => a.localeCompare(b)).map(([currency, v]) => ({ currency, amount: toMoney(v) })) : [],
       salesPerDay: [...counts].map(([date, count]) => ({ date, count })),
