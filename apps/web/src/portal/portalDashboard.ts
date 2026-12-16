@@ -1,4 +1,4 @@
-import type { PortalPendingPayment } from './portalTypes';
+import type { PortalPendingPayment, PortalUpcomingTrip } from './portalTypes';
 
 const EAT = 'Africa/Addis_Ababa';
 
@@ -25,6 +25,31 @@ export function tripDate(iso: string) {
     time: d.toLocaleTimeString('en-GB', { timeZone: EAT, hour: '2-digit', minute: '2-digit' }),
   };
 }
+
+/**
+ * Where the trip goes, for the boarding pass. A return trip ends where it began, so it shows its first flight
+ * ("ADD to DXB", not "ADD to ADD").
+ */
+export function tripRoute({ firstSegment: first, lastSegment: last, segmentsCount: n }: Pick<PortalUpcomingTrip, 'firstSegment' | 'lastSegment' | 'segmentsCount'>) {
+  const returns = n > 1 && first.origin === last.destination;
+  const end = returns ? first : last;
+  const days = Math.round((Date.parse(eatDay(end.arriveAt)) - Date.parse(eatDay(first.departAt))) / 86_400_000);
+  return {
+    from: first.origin,
+    to: end.destination,
+    arriveAt: end.arriveAt,
+    label: n <= 1 ? 'Direct' : !returns ? `${n} flights` : n === 2 ? 'Return trip' : `First of ${n} flights`,
+    /** Days between leaving and landing ("+1 day" beside the arrival time). */
+    daysLater: days > 0 ? days : 0,
+  };
+}
+
+/** Past its due date, in East Africa Time days. */
+export const isOverdue = (p: Pick<PortalPendingPayment, 'balance' | 'dueDate'>, now: Date = new Date()) => Number(p.balance) > 0 && !!p.dueDate && p.dueDate.slice(0, 10) < eatDay(now);
+
+/** Bookings with a balance, the most pressing first: earliest due date, then those without one. */
+export const owingFirst = (pending: PortalPendingPayment[]) =>
+  pending.filter((p) => Number(p.balance) > 0).sort((a, b) => (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999'));
 
 /** How much more than the amount due was paid for a booking; 0 when it is not overpaid. Counted in cents. */
 export function overpaidAmount(b: { amountDue: string; totalPaid: string }): number {
@@ -58,12 +83,13 @@ export function attentionItems(
   const items: AttentionItem[] = [];
   const owed = balancesByCurrency(input.pending);
   if (owed.length) {
-    const today = eatDay(now);
-    const overdue = input.pending.some((p) => Number(p.balance) > 0 && p.dueDate && p.dueDate.slice(0, 10) < today);
+    const late = input.pending.filter((p) => isOverdue(p, now));
+    const overdue = late.length > 0;
     items.push({
       key: 'payment',
       title: overdue ? 'A payment is overdue' : 'Balance to pay',
-      detail: owed.map((o) => money(o.amount, o.currency)).join(' + '),
+      // an overdue alert names only what is late, not balances still to come
+      detail: (overdue ? balancesByCurrency(late) : owed).map((o) => money(o.amount, o.currency)).join(' + '),
       to: '/portal/payments',
       urgent: overdue,
     });
