@@ -341,6 +341,8 @@ function SaleActions({ sale, canUpdate }: { sale: SaleDetail; canUpdate: boolean
 /** SAL-07: enter the e-ticket number (13 digits) for every passenger and the issue date (starts as now); the sale then becomes Ticket issued. */
 function IssueTicketsDialog({ sale, onClose }: { sale: SaleDetail; onClose: () => void }) {
   const issue = useIssueTickets(sale.id);
+  // A refund leaves the status at Paid; the API refuses to issue while money is owed, so say it before the form is filled in.
+  const owed = Number(useSalePayments(sale.id).data?.balance.outstanding ?? 0);
   const [numbers, setNumbers] = useState<Record<string, string>>(() =>
     Object.fromEntries(sale.passengers.map((p) => [p.id, p.ticketNumber ?? ''])),
   );
@@ -374,6 +376,11 @@ function IssueTicketsDialog({ sale, onClose }: { sale: SaleDetail; onClose: () =
           </DialogDescription>
         </DialogHeader>
 
+        {owed > 0 && (
+          <p role="alert" className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden /> {formatMoney(owed, sale.currency)} is still to be paid. Tickets can be issued once the sale is fully paid.
+          </p>
+        )}
         {noPnr && (
           <p role="alert" className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
             <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden /> Add the booking PNR first (Edit → PNR), then issue the tickets.
@@ -421,7 +428,7 @@ function IssueTicketsDialog({ sale, onClose }: { sale: SaleDetail; onClose: () =
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button disabled={noPnr || noPassengers || !issuedAt || invalid.length > 0 || issue.isPending} onClick={submit}>
+          <Button disabled={owed > 0 || noPnr || noPassengers || !issuedAt || invalid.length > 0 || issue.isPending} onClick={submit}>
             {issue.isPending && <Loader2 className="size-4 animate-spin" aria-hidden />} Issue tickets
           </Button>
         </DialogFooter>
