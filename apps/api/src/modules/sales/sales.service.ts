@@ -339,7 +339,9 @@ export class SalesService {
 
   /** POST /sales: a direct sale (SAL-01), or the conversion of an inquiry when inquiryId is given (INQ-07). */
   async create(dto: CreateSaleDto, actor: SalesActor) {
-    await this.assertCurrency(dto.currency);
+    const cfg = await this.agencySettings();
+    const currency = dto.currency ?? cfg?.defaultCurrency ?? 'ETB';
+    await this.assertCurrency(dto.inquiryId ? dto.currency : currency);
     if (dto.inquiryId) {
       const { inquiryId, ...rest } = dto;
       const { sale } = await this.convertInquiry(inquiryId, rest as ConversionInput, actor);
@@ -374,7 +376,7 @@ export class SalesService {
           pnr: dto.pnr ?? null,
           ...totals,
           discountReason: totals.discount.gt(0) ? dto.discountReason! : null,
-          currency: dto.currency ?? 'ETB',
+          currency,
           notes: dto.notes || null,
           segments: { create: segments },
           passengers: { create: rows },

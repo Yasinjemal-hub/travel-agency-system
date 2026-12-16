@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { InquiryStatus, NotificationChannel, NotificationStatus, NotificationType, Prisma, TelegramDeliveryStatus } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { safeErrorMessage, shortHash } from '../../../common/logging/redact';
@@ -13,6 +13,8 @@ import { AWAITING_RESPONSE_STATUSES } from '../../inquiries/inquiry-status-machi
 import { ledgerBalance } from '../../payments/sale-balance';
 import { renderStoredEmail } from '../../integrations/email/email-templates';
 import { portalBaseUrl } from '../../customer-portal/portal-config';
+import { SettingsService } from '../../settings/settings.service';
+import { disabledBySettings } from '../orchestrator/customer-messages.service';
 import { htmlToPlainText } from '../../templates/template-render';
 import { CircuitBreaker, decideRetry, MAX_ATTEMPTS_CUSTOMER, STUCK_CLAIM_MS, Throttle } from './delivery-policy';
 
@@ -51,6 +53,7 @@ export class CustomerDeliveryService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly registry: ProviderRegistry,
+    @Optional() private readonly settings?: SettingsService,
   ) {}
 
   /** Sends what is due on every channel that has an enabled provider (Telegram, then e-mail). */
@@ -148,6 +151,19 @@ export class CustomerDeliveryService {
     const started = Date.now();
     const log = (level: 'log' | 'warn' | 'error', msg: string, f: Record<string, unknown> = {}) =>
       structuredLog(this.log, level, msg, { notificationId: row.id, channel, provider: provider.name, attempt: row.attempts, ...(channel === 'TELEGRAM' ? { chat: shortHash(row.chatId) } : {}), ...f });
+
+    // 0. Switched off in Settings after it was queued (a departure reminder may wait for months): not sent.
+    if (disabledBySettings(row.type, this.settings ? await this.settings.get() : null)) {
+      const reason = 'DISABLED_IN_SETTINGS';
+      await this.finish(row, NotificationStatus.SKIPPED, { error: reason, failureKind: reason });
+      if (row.type === NotificationType.PAYMENT_REMINDER) {
+        await this.prisma.paymentReminder
+          .updateMany({ where: { notificationKey: row.idempotencyKey ?? '', status: 'SCHEDULED' }, data: { status: 'SKIPPED', skipReason: reason } })
+          .catch(() => undefined);
+      }
+      await this.attempt(row, provider.name, started, 'SKIPPED', { errorKind: reason });
+      return 'skipped';
+    }
 
     // 1. Is the recipient still reachable? (The customer may have unlinked, blocked the bot, changed or removed their e-mail,
     // or opted out since the message was queued: preferences are checked again at send time.)
@@ -275,7 +291,7 @@ export class CustomerDeliveryService {
         }
       } else {
         // The template is rendered now, from the stored data; a render problem falls back to the plain text, never loses the message.
-        const mail = renderStoredEmail(row.emailTemplate, row.emailData, { subject: row.subject, body: row.body, portalUrl: `${portalBaseUrl()}/portal/login` });
+        const mail = renderStoredEmail(row.emailTemplate, row.emailData, { subject: row.subject, body: row.body, portalUrl: `${portalBaseUrl()}/portal/login`, agencyName: (await this.settings?.get())?.agencyName });
         outbound = { deliveryId: row.id, correlationId: row.correlationId, channel: NotificationChannel.EMAIL, address, title: mail.subject, body: mail.text, html: mail.html, format: 'html' };
         sent = await provider.send(outbound);
       }

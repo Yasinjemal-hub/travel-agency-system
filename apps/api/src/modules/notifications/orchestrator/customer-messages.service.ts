@@ -99,7 +99,8 @@ export class CustomerMessagesService {
     const c = await tx.customer.findUnique({ where: { id: draft.customerId }, select: { fullName: true, email: true, isActive: true, emailOptOut: true } });
     if (!c) return 'SKIPPED'; // the foreign key would refuse a row for a customer that does not exist
     const provider = this.registry.enabled(NotificationChannel.EMAIL);
-    const off = disabledBySettings(draft.type, this.settings ? await this.settings.get() : null);
+    const cfg = this.settings ? await this.settings.get() : null;
+    const off = disabledBySettings(draft.type, cfg);
     let skip: string | null = off
       ? 'DISABLED_IN_SETTINGS'
       : !provider
@@ -109,7 +110,7 @@ export class CustomerMessagesService {
       : null;
 
     const portalUrl = `${portalBaseUrl()}/portal/${draft.link === 'trips' ? 'trips' : 'login'}`;
-    const data = { ...draft.data, name: c.fullName, portalUrl };
+    const data = { ...draft.data, name: c.fullName, portalUrl, ...(cfg ? { agencyName: cfg.agencyName } : {}) };
     let rendered: { subject: string; text: string };
     try {
       rendered = renderEmail(draft.template, data as never);

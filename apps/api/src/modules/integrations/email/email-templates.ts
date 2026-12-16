@@ -42,6 +42,8 @@ interface Common {
   /** Greeting name. */
   name?: string;
   portalUrl?: string;
+  /** The agency name in Settings when the message was queued; AGENCY_NAME when absent. */
+  agencyName?: string;
 }
 
 export interface EmailData {
@@ -53,7 +55,7 @@ export interface EmailData {
   payment_reminder: Common & { saleReference: string; outstanding: string | number; currency: string; dueDate: string; isUpcoming?: boolean };
   support_confirmation: Common & { caseNumber: string; subject?: string };
   support_update: Common & { caseNumber: string; update: string };
-  admin_alert: { title: string; message: string; linkUrl?: string };
+  admin_alert: { title: string; message: string; linkUrl?: string; agencyName?: string };
   notice: Common & { title: string; message: string };
 }
 
@@ -100,7 +102,7 @@ interface Parts {
   portalUrl?: string;
 }
 
-function layout(p: Parts): RenderedEmail {
+function layout(p: Parts, agency: string): RenderedEmail {
   const btnUrl = safeUrl(p.button?.url);
   const portal = safeUrl(p.portalUrl);
   const factsHtml = p.facts?.length
@@ -130,10 +132,10 @@ function layout(p: Parts): RenderedEmail {
 <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent">${escapeHtml(p.preheader)}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f5f9"><tr><td align="center" style="padding:24px 12px">
 <table role="presentation" class="wrap" width="600" cellpadding="0" cellspacing="0" style="width:600px;max-width:100%;background:#ffffff;border-radius:12px;overflow:hidden">
-<tr><td class="px" style="background:${BRAND};padding:20px 28px;color:#ffffff;font-size:18px;font-weight:700;letter-spacing:.3px">${escapeHtml(AGENCY_NAME)}</td></tr>
+<tr><td class="px" style="background:${BRAND};padding:20px 28px;color:#ffffff;font-size:18px;font-weight:700;letter-spacing:.3px">${escapeHtml(agency)}</td></tr>
 <tr><td class="px" style="padding:28px 28px 8px"><h1 style="margin:0 0 16px;font-size:22px;line-height:1.3;color:${BRAND}">${escapeHtml(p.heading)}</h1>
 <div style="font-size:15px;line-height:1.6">${p.bodyHtml}</div>${factsHtml}${buttonHtml}</td></tr>
-<tr><td class="px" style="padding:16px 28px 26px;border-top:1px solid #e2e8f0;font-size:12px;line-height:1.5;color:#64748b">${footer}${prefs}<p style="margin:0">${escapeHtml(AGENCY_NAME)}. This is an automated message; please do not reply to it.</p></td></tr>
+<tr><td class="px" style="padding:16px 28px 26px;border-top:1px solid #e2e8f0;font-size:12px;line-height:1.5;color:#64748b">${footer}${prefs}<p style="margin:0">${escapeHtml(agency)}. This is an automated message; please do not reply to it.</p></td></tr>
 </table></td></tr></table></body></html>`;
 
   const text = [
@@ -144,7 +146,7 @@ function layout(p: Parts): RenderedEmail {
     ...(p.button && btnUrl ? ['', `${p.button.label}: ${btnUrl}`] : []),
     '',
     '--',
-    AGENCY_NAME,
+    agency,
     ...(p.customer && portal ? [`To turn e-mail notifications off, use your customer portal: ${portal}`] : []),
     'This is an automated message; please do not reply to it.',
   ].join('\n');
@@ -154,23 +156,23 @@ function layout(p: Parts): RenderedEmail {
 
 // ───────────── the templates ─────────────
 
-type Renderer<K extends EmailTemplateKey> = (d: EmailData[K]) => RenderedEmail;
+type Renderer<K extends EmailTemplateKey> = (d: EmailData[K], agency: string) => Parts;
 
 const RENDERERS: { [K in EmailTemplateKey]: Renderer<K> } = {
-  welcome: (d) =>
-    layout({
-      subject: `Welcome to ${AGENCY_NAME}`,
+  welcome: (d, agency) =>
+    ({
+      subject: `Welcome to ${agency}`,
       preheader: 'Your customer account is ready.',
       heading: 'Welcome aboard!',
-      bodyHtml: `<p style="margin:0 0 14px">${greet(d.name)}</p><p style="margin:0 0 14px">Thank you for choosing ${escapeHtml(AGENCY_NAME)}. Your customer profile is set up, and we will keep you informed about your enquiries, bookings and payments.</p>`,
-      bodyText: [greetText(d.name), '', `Thank you for choosing ${AGENCY_NAME}. Your customer profile is set up, and we will keep you informed about your enquiries, bookings and payments.`],
+      bodyHtml: `<p style="margin:0 0 14px">${greet(d.name)}</p><p style="margin:0 0 14px">Thank you for choosing ${escapeHtml(agency)}. Your customer profile is set up, and we will keep you informed about your enquiries, bookings and payments.</p>`,
+      bodyText: [greetText(d.name), '', `Thank you for choosing ${agency}. Your customer profile is set up, and we will keep you informed about your enquiries, bookings and payments.`],
       button: d.portalUrl ? { label: 'Open my customer portal', url: d.portalUrl } : undefined,
       customer: true,
       portalUrl: d.portalUrl,
     }),
 
   inquiry_confirmation: (d) =>
-    layout({
+    ({
       subject: `We received your enquiry ${t(d.reference, 30)}`,
       preheader: 'Our team is working on your request.',
       heading: 'We received your enquiry',
@@ -182,7 +184,7 @@ const RENDERERS: { [K in EmailTemplateKey]: Renderer<K> } = {
     }),
 
   inquiry_follow_up: (d) =>
-    layout({
+    ({
       subject: `Following up on your enquiry ${t(d.reference, 30)}`,
       preheader: 'We would like to hear how we can help.',
       heading: 'Following up on your enquiry',
@@ -194,7 +196,7 @@ const RENDERERS: { [K in EmailTemplateKey]: Renderer<K> } = {
     }),
 
   sale_confirmation: (d) =>
-    layout({
+    ({
       subject: `Booking created ${t(d.reference, 30)}`,
       preheader: `Your booking ${t(d.reference, 30)} has been created.`,
       heading: 'Your booking has been created',
@@ -207,7 +209,7 @@ const RENDERERS: { [K in EmailTemplateKey]: Renderer<K> } = {
     }),
 
   payment_confirmation: (d) =>
-    layout({
+    ({
       subject: `Payment received for booking ${t(d.saleReference, 30)}`,
       preheader: `We received ${formatMoney(d.amount, d.currency).replace(/&[a-z]+;/g, '')}. Thank you!`,
       heading: 'Payment received. Thank you!',
@@ -219,7 +221,7 @@ const RENDERERS: { [K in EmailTemplateKey]: Renderer<K> } = {
     }),
 
   payment_reminder: (d) =>
-    layout({
+    ({
       subject: d.isUpcoming ? `Upcoming payment for booking ${t(d.saleReference, 30)}` : `Payment reminder for booking ${t(d.saleReference, 30)}`,
       preheader: `A balance of ${t(d.outstanding)} ${t(d.currency, 3)} is due${d.isUpcoming ? ` on ${t(d.dueDate, 20)}` : ' (outstanding)'}.`,
       heading: d.isUpcoming ? 'Upcoming payment due' : 'Payment reminder',
@@ -245,7 +247,7 @@ const RENDERERS: { [K in EmailTemplateKey]: Renderer<K> } = {
     }),
 
   support_confirmation: (d) =>
-    layout({
+    ({
       subject: `Support request ${t(d.caseNumber, 30)} received`,
       preheader: 'We have opened your support request.',
       heading: 'We received your support request',
@@ -257,7 +259,7 @@ const RENDERERS: { [K in EmailTemplateKey]: Renderer<K> } = {
     }),
 
   support_update: (d) =>
-    layout({
+    ({
       subject: `Update on support request ${t(d.caseNumber, 30)}`,
       preheader: t(d.update, 90),
       heading: 'Update on your support request',
@@ -270,7 +272,7 @@ const RENDERERS: { [K in EmailTemplateKey]: Renderer<K> } = {
 
   // Staff-facing: no customer footer, a plain "open in the system" button when a link is supplied.
   admin_alert: (d) =>
-    layout({
+    ({
       subject: t(d.title, 150),
       preheader: t(d.message, 90),
       heading: t(d.title, 150),
@@ -281,7 +283,7 @@ const RENDERERS: { [K in EmailTemplateKey]: Renderer<K> } = {
     }),
 
   notice: (d) =>
-    layout({
+    ({
       subject: t(d.title, 150),
       preheader: t(d.message, 90),
       heading: t(d.title, 150),
@@ -296,11 +298,12 @@ const RENDERERS: { [K in EmailTemplateKey]: Renderer<K> } = {
 export function renderEmail<K extends EmailTemplateKey>(key: K, data: EmailData[K]): RenderedEmail {
   const fn = RENDERERS[key] as Renderer<K> | undefined;
   if (!fn) throw new Error(`unknown e-mail template: ${String(key)}`);
-  return fn(data);
+  const agency = (typeof data?.agencyName === 'string' && data.agencyName.trim().slice(0, 120)) || AGENCY_NAME;
+  return layout(fn(data, agency), agency);
 }
 
 /** Used by the delivery worker: renders the stored template, or wraps the plain message text when there is none / it cannot render. */
-export function renderStoredEmail(template: string | null | undefined, data: unknown, fallback: { subject?: string | null; body: string; portalUrl?: string }): RenderedEmail {
+export function renderStoredEmail(template: string | null | undefined, data: unknown, fallback: { subject?: string | null; body: string; portalUrl?: string; agencyName?: string }): RenderedEmail {
   try {
     if (template && (EMAIL_TEMPLATE_KEYS as readonly string[]).includes(template)) {
       return renderEmail(template as EmailTemplateKey, (data ?? {}) as never);
@@ -308,5 +311,5 @@ export function renderStoredEmail(template: string | null | undefined, data: unk
   } catch {
     /* fall through to the generic notice */
   }
-  return renderEmail('notice', { title: fallback.subject || 'Notification', message: fallback.body, portalUrl: fallback.portalUrl });
+  return renderEmail('notice', { title: fallback.subject || 'Notification', message: fallback.body, portalUrl: fallback.portalUrl, agencyName: fallback.agencyName });
 }

@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 import { renderCustomerMessage } from '../notifications/orchestrator/render-customer-message';
 import { htmlToPlainText } from '../templates/template-render';
-import { SettingsService } from '../settings/settings.service';
+import { AgencySettings, SettingsService } from '../settings/settings.service';
 import { InquiryStatus, Prisma, TripType, UserRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { recordEvent } from '../events/record-event';
@@ -623,6 +623,11 @@ export class InquiriesService {
     return this.findOne(id, actor);
   }
 
+  /** SAL-10: an option becomes a sale in its own currency, so it follows the same rule as a sale. */
+  private assertCurrency(currency: string, cfg: AgencySettings | null) {
+    if (cfg && !cfg.currencies.includes(currency)) throw bad('CURRENCY_NOT_ENABLED', `${currency} is not enabled; use ${cfg.currencies.join(', ')}`);
+  }
+
   private assertOption(dto: CreateInquiryOptionDto) {
     if (new Date(dto.arriveAt) < new Date(dto.departAt)) throw bad('ARRIVAL_BEFORE_DEPARTURE', 'Arrival cannot be before departure');
     if (dto.expiresAt && new Date(dto.expiresAt).getTime() <= Date.now()) {
@@ -631,7 +636,7 @@ export class InquiriesService {
   }
 
   /** The stored option, with the total calculated from fares x passengers unless overridden with a reason (INQ-04). */
-  private optionData(dto: CreateInquiryOptionDto, inquiry: { adults: number; children: number; infants: number }) {
+  private optionData(dto: CreateInquiryOptionDto, inquiry: { adults: number; children: number; infants: number }, currency: string) {
     const D = Prisma.Decimal;
     const calculated = new D(dto.fareAdult)
       .mul(inquiry.adults)
@@ -650,7 +655,7 @@ export class InquiriesService {
         fareChild: dto.fareChild ?? 0,
         fareInfant: dto.fareInfant ?? 0,
         totalPrice: overridden ? new D(dto.overrideTotalPrice!) : calculated,
-        currency: dto.currency ?? 'ETB',
+        currency,
         baggage: dto.baggage || null,
         // No override column exists: the reason and the calculated price are kept with the conditions (staff only, see customerConditions).
         conditions: overridden
@@ -674,9 +679,12 @@ export class InquiriesService {
   /** INQ-04: correct an option (the whole option is sent again; the total is recalculated). */
   async updateOption(inquiryId: string, optionId: string, dto: CreateInquiryOptionDto, actor: InquiryActor) {
     this.assertOption(dto);
+    const cfg = this.settings ? await this.settings.get() : null;
     return this.prisma.$transaction(async (tx) => {
       const { inquiry, option } = await this.lockOption(tx, inquiryId, optionId, actor);
-      const { data, override } = this.optionData(dto, inquiry);
+      const currency = dto.currency ?? option.currency;
+      if (currency !== option.currency) this.assertCurrency(currency, cfg);
+      const { data, override } = this.optionData(dto, inquiry, currency);
       const after = await tx.inquiryOption.update({ where: { id: optionId }, data });
       await this.audit(tx, actor, 'OPTION_UPDATED', inquiryId, option, { ...after, ...override });
       return after;
@@ -700,6 +708,9 @@ export class InquiriesService {
   /** INQ-04: record an option; the total is calculated from fares x passengers unless overridden with a reason. */
   async addOption(inquiryId: string, dto: CreateInquiryOptionDto, actor: InquiryActor) {
     this.assertOption(dto);
+    const cfg = this.settings ? await this.settings.get() : null;
+    const currency = dto.currency ?? cfg?.defaultCurrency ?? 'ETB';
+    this.assertCurrency(currency, cfg);
 
     return this.prisma.$transaction(async (tx) => {
       const inquiry = await this.lockInquiry(tx, inquiryId);
@@ -709,7 +720,7 @@ export class InquiriesService {
       const steps = stepsToPriceConfirmed(inquiry.status);
       if (!steps) throw bad('ASSIGNEE_REQUIRED', 'Assign the inquiry before recording options (INQ-03)');
 
-      const { data, override } = this.optionData(dto, inquiry);
+      const { data, override } = this.optionData(dto, inquiry, currency);
       const option = await tx.inquiryOption.create({
         data: { inquiryId, ...data },
       });

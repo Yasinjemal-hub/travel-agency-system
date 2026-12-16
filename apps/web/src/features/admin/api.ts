@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { CURRENCIES_KEY } from '@/features/shared/currencies';
 import { apiFetch } from '@/lib/api';
 
 export type TemplateType =
@@ -84,8 +85,8 @@ export const useDeleteTemplate = () => {
 };
 
 /** TPL-03: the server renders with the same function real messages use. */
-export const previewTemplate = (id: string, customBody: string) =>
-  apiFetch<{ templateId: string; parseMode: string; rendered: string }>(`/templates/${id}/preview`, { method: 'POST', body: { customBody } });
+export const previewTemplate = (body: { type: TemplateType; customBody: string; parseMode: 'HTML' | 'TEXT' }) =>
+  apiFetch<{ parseMode: string; rendered: string }>('/templates/preview', { method: 'POST', body });
 
 export interface SupportCategory {
   id: string;
@@ -111,6 +112,9 @@ export const useSaveSettings = () => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body: Partial<AgencySettings>) => apiFetch<AgencySettings>('/settings', { method: 'PATCH', body }),
-    onSuccess: (data) => qc.setQueryData(keys.settings, data),
+    onSuccess: (data) => {
+      qc.setQueryData(keys.settings, data);
+      return qc.invalidateQueries({ queryKey: CURRENCIES_KEY });
+    },
   });
 };

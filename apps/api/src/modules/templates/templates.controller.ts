@@ -84,6 +84,13 @@ export class TemplatesController {
     return this.templatesService.remove(id, userId);
   }
 
+  @Post('preview')
+  @RequirePermission('TEMPLATES_SETTINGS', 'READ')
+  @ApiOperation({ summary: 'Preview of a template that is not saved yet (TPL-03)' })
+  previewDraft(@Body() dto: PreviewTemplateDto) {
+    return this.templatesService.previewDraft(dto);
+  }
+
   @Post(':id/preview')
   @RequirePermission('TEMPLATES_SETTINGS', 'READ')
   @ApiOperation({ summary: 'Live preview of rendered template with sample record (TPL-03)' })

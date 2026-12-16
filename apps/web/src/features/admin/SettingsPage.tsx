@@ -12,17 +12,8 @@ import { Switch } from '@/components/ui/switch';
 import Forbidden from '@/layout/Forbidden';
 import { errorText } from '@/lib/errors';
 import CategoriesCard from './CategoriesCard';
+import { parseCurrencies, parseHours, settingsProblem } from './adminForm';
 import { useSaveSettings, useSettings, type AgencySettings } from './api';
-
-/** "72, 24, 3" <-> [72, 24, 3] */
-export const parseHours = (s: string): number[] | null => {
-  const list = s
-    .split(',')
-    .map((x) => x.trim())
-    .filter(Boolean)
-    .map(Number);
-  return list.length > 0 && list.length <= 5 && list.every((n) => Number.isFinite(n) && n >= 1 && n <= 720) ? list : null;
-};
 
 function Field({ id, label, hint, children }: { id: string; label: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -57,23 +48,20 @@ export default function SettingsPage() {
   const set = <K extends keyof AgencySettings>(k: K, v: AgencySettings[K]) => setForm({ ...form, [k]: v });
 
   const onSave = async () => {
-    const hours = parseHours(hoursText);
-    if (!hours) return toast.error('Reminder hours: up to 5 numbers between 1 and 720, separated by commas.');
-    const currencies = currenciesText
-      .split(',')
-      .map((c) => c.trim().toUpperCase())
-      .filter(Boolean);
-    if (!currencies.length || currencies.some((c) => !/^[A-Z]{3}$/.test(c))) return toast.error('Currencies: 3-letter codes such as ETB, USD.');
-    const { telegram: _t, ...rest } = form;
+    const problem = settingsProblem(form, hoursText, currenciesText);
+    if (problem) return toast.error(problem);
+    const { telegram: _t, timezone: _tz, ...rest } = form;
     try {
-      await save.mutateAsync({ ...rest, reminderIntervalsHours: hours, currencies });
+      await save.mutateAsync({ ...rest, reminderIntervalsHours: parseHours(hoursText)!, currencies: parseCurrencies(currenciesText)! });
       toast.success('Settings saved');
     } catch (e) {
       toast.error(errorText(e, 'Could not save the settings.'));
     }
   };
 
-  const num = (v: string) => (v === '' ? 0 : Number(v));
+  // an emptied number field stays empty until something is typed; saving asks for it
+  const num = (v: string) => (v === '' ? NaN : Number(v));
+  const shown = (n: number) => (Number.isNaN(n) ? '' : n);
 
   return (
     <div className="max-w-3xl">
@@ -99,13 +87,13 @@ export default function SettingsPage() {
             <Field id="s-phone" label="Phone">
               <Input id="s-phone" value={form.agencyPhone} onChange={(e) => set('agencyPhone', e.target.value)} />
             </Field>
-            <Field id="s-logo" label="Logo URL" hint="https:// address of the logo image">
+            <Field id="s-logo" label="Logo URL" hint="https:// address of a PNG or JPG image, up to 1 MB. Shown on exported reports.">
               <Input id="s-logo" value={form.agencyLogoUrl} onChange={(e) => set('agencyLogoUrl', e.target.value)} />
             </Field>
-            <Field id="s-tz" label="Time zone">
-              <Input id="s-tz" value={form.timezone} onChange={(e) => set('timezone', e.target.value)} />
+            <Field id="s-tz" label="Time zone" hint="All dates, reminders and messages use this time. It cannot be changed here.">
+              <Input id="s-tz" value="Addis Ababa (UTC+3)" readOnly disabled />
             </Field>
-            <Field id="s-cur" label="Default currency">
+            <Field id="s-cur" label="Default currency" hint="Filled in on new sales, inquiries and flight options">
               <Input id="s-cur" value={form.defaultCurrency} maxLength={3} onChange={(e) => set('defaultCurrency', e.target.value.toUpperCase())} />
             </Field>
             <Field id="s-curs" label="Currencies in use" hint="Comma-separated, e.g. ETB, USD">
@@ -150,13 +138,13 @@ export default function SettingsPage() {
           </CardHeader>
           <CardContent className="grid gap-4 sm:grid-cols-2">
             <Field id="s-overdue" label="Inquiry overdue after (hours)" hint="An unanswered inquiry is flagged after this long">
-              <Input id="s-overdue" type="number" min={0.25} step={0.25} value={form.inquiryOverdueHours} onChange={(e) => set('inquiryOverdueHours', num(e.target.value))} />
+              <Input id="s-overdue" type="number" min={0.25} step={0.25} value={shown(form.inquiryOverdueHours)} onChange={(e) => set('inquiryOverdueHours', num(e.target.value))} />
             </Field>
             <Field id="s-close" label="Close resolved support cases after (days)">
-              <Input id="s-close" type="number" min={1} max={90} value={form.supportAutoCloseDays} onChange={(e) => set('supportAutoCloseDays', num(e.target.value))} />
+              <Input id="s-close" type="number" min={1} max={90} value={shown(form.supportAutoCloseDays)} onChange={(e) => set('supportAutoCloseDays', num(e.target.value))} />
             </Field>
             <Field id="s-travel" label="Mark travel completed after arrival (days)">
-              <Input id="s-travel" type="number" min={0} max={30} value={form.travelCompletedAfterDays} onChange={(e) => set('travelCompletedAfterDays', num(e.target.value))} />
+              <Input id="s-travel" type="number" min={0} max={30} value={shown(form.travelCompletedAfterDays)} onChange={(e) => set('travelCompletedAfterDays', num(e.target.value))} />
             </Field>
             {(['URGENT', 'HIGH', 'MEDIUM', 'LOW'] as const).map((p) => (
               <Field key={p} id={`s-esc-${p}`} label={`Escalate ${p === 'MEDIUM' ? 'normal' : p.toLowerCase()} cases after (hours)`}>
@@ -165,7 +153,7 @@ export default function SettingsPage() {
                   type="number"
                   min={0.25}
                   step={0.25}
-                  value={form.supportEscalationHours[p]}
+                  value={shown(form.supportEscalationHours[p])}
                   onChange={(e) => set('supportEscalationHours', { ...form.supportEscalationHours, [p]: num(e.target.value) })}
                 />
               </Field>

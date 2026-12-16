@@ -17,6 +17,7 @@ import { SALES_ROLES } from '@/lib/permissions';
 import CustomerPicker from '../customers/CustomerPicker';
 import { StaffCombobox, useStaff } from '../shared/records';
 import { useCreateSale } from './api';
+import { useDefaultCurrency } from '../shared/currencies';
 import { EMPTY_SALE, EMPTY_SEGMENT, salePreview, saleSchema, toCreateSalePayload, type SaleFormValues } from './saleForm';
 
 const Req = () => <span className="text-destructive">*</span>;
@@ -31,6 +32,7 @@ export default function SaleFormPage() {
   const inFlight = useRef(false);
   const schema = useMemo(() => saleSchema({ today: todayEat() }), []);
   const form = useForm<SaleFormValues>({ resolver: zodResolver(schema) as unknown as Resolver<SaleFormValues>, defaultValues: { ...EMPTY_SALE, saleDate: todayEat() } });
+  useDefaultCurrency(form, 'currency');
   const segments = useFieldArray({ control: form.control, name: 'segments' });
   const [subtotal, serviceFee, discount, taxRate, currency] = useWatch({ control: form.control, name: ['subtotal', 'serviceFee', 'discount', 'taxRate', 'currency'] });
   const preview = salePreview({ subtotal, serviceFee, discount, taxRate });

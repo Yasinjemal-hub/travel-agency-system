@@ -4,6 +4,7 @@ import { structuredLog } from '../../../common/logging/structured-log';
 import { PrismaService } from '../../../prisma/prisma.service';
 import type { CustomerMessageDraft } from '../../events/customer-messages.rules';
 import type { AgencySettings } from '../../settings/settings.service';
+import { AGENCY_NAME } from '../../integrations/telegram/telegram-templates';
 import { renderTemplateBody } from '../../templates/template-render';
 
 export interface RenderedMessage {
@@ -24,7 +25,10 @@ export async function renderCustomerMessage(
   cfg: AgencySettings | null,
   log = new Logger('CustomerMessages'),
 ): Promise<RenderedMessage> {
-  const fallback: RenderedMessage = { body: draft.body, parseMode: 'TEXT', templateId: null };
+  // The plain text is signed with the built-in name; the one in Settings wins.
+  const name = cfg?.agencyName?.trim();
+  const plain = name && draft.body.endsWith(`\n${AGENCY_NAME}`) ? draft.body.slice(0, -AGENCY_NAME.length) + name : draft.body;
+  const fallback: RenderedMessage = { body: plain, parseMode: 'TEXT', templateId: null };
   if (!draft.templateData) return fallback;
   try {
     const tpl = await db.messageTemplate.findFirst({
@@ -42,7 +46,7 @@ export async function renderCustomerMessage(
     ).trim();
     if (!body) return fallback;
     // Cutting HTML could split a tag, so an over-long message falls back to the plain text.
-    if (body.length > 4000) return { ...fallback, body: draft.body.slice(0, 4000) };
+    if (body.length > 4000) return { ...fallback, body: plain.slice(0, 4000) };
     return { body, parseMode: html ? 'HTML' : 'TEXT', templateId: tpl.id };
   } catch (e) {
     structuredLog(log, 'error', 'template render failed; plain text used', { type: draft.type, error: String((e as Error)?.message ?? e).slice(0, 200) });

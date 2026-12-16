@@ -154,7 +154,7 @@ export class TelegramUpdateHandler {
       return this.reply(chatId, REPLIES.resumed);
     }
     // TG-02: an unknown chat is only ever linked through a staff-issued link, unless self-registration is switched on.
-    if (!existing?.isVerified && !(await this.settings?.get())?.telegramSelfRegistrationEnabled) return this.reply(chatId, REPLIES.askAgency);
+    if (!existing?.isVerified && !(await this.settings?.get())?.telegramSelfRegistrationEnabled) return this.reply(chatId, await this.named(REPLIES.askAgency));
     try {
       const out = await this.registration.onStart({
         telegramUserId: BigInt(m.from.id),
@@ -165,15 +165,21 @@ export class TelegramUpdateHandler {
         languageCode: m.from.language_code,
       });
       switch (out.kind) {
-        case 'registered': return this.reply(chatId, ALREADY_REGISTERED(out.portalUrl));
+        case 'registered': return this.reply(chatId, await this.named(ALREADY_REGISTERED(out.portalUrl)));
         case 'linked-without-portal': return this.reply(chatId, REPLIES.linkedWithoutPortal);
         case 'throttled': return this.reply(chatId, REPLIES.throttled);
-        case 'link': return this.reply(chatId, REGISTRATION_INVITE(out.url, out.expiresAt));
+        case 'link': return this.reply(chatId, await this.named(REGISTRATION_INVITE(out.url, out.expiresAt)));
       }
     } catch (e) {
       structuredLog(this.log, 'error', 'registration start failed', { chat: shortHash(chatId), message: (e as Error).message });
       return this.reply(chatId, REPLIES.error);
     }
+  }
+
+  /** A bot text with the agency name from Settings in place of the built-in one. */
+  private async named(text: string) {
+    const name = (await this.settings?.get().catch(() => null))?.agencyName?.trim();
+    return name ? text.replace(AGENCY_NAME, () => name) : text;
   }
 
   /** /help: the agency's contact details (SRS 5.3) and what the bot understands. */

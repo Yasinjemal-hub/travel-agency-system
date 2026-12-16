@@ -51,3 +51,6 @@ export function toAudience(f: AudienceForm): Record<string, unknown> | null {
   };
   return Object.keys(travel).length ? travel : null;
 }
+
+/** A broadcast template with the announcement in its {message} place ({options} is the older name). */
+export const fillBroadcast = (template: string, message: string) => template.split(/\{(?:message|options)\}/).join(message);

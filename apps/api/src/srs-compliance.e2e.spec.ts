@@ -10,6 +10,11 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { eatToday } from './common/utils/eat-date';
 import { ProviderError } from './modules/integrations/common/provider-error';
+import { SettingsService, SETTING_DEFAULTS } from './modules/settings/settings.service';
+import { CustomerMessagesService } from './modules/notifications/orchestrator/customer-messages.service';
+import { CustomerDeliveryService } from './modules/notifications/delivery/customer-delivery.service';
+import { syncDepartureReminders } from './modules/scheduler/departure-schedule';
+import { AGENCY_NAME } from './modules/integrations/telegram/telegram-templates';
 
 /**
  * The requirements added for SRS compliance, through the REAL application module with real logins and a disposable
@@ -628,6 +633,94 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
       await prisma.messageTemplate.deleteMany({ where: { id: { in: own } } });
       await prisma.messageTemplate.updateMany({ where: { id: { in: others } }, data: { isActive: true } });
     }
+  });
+
+  it('TPL: bad template values are refused with a clear message, and the preview follows the same rules as saving', async () => {
+    const made = await call('POST', '/templates', 'admin', { type: 'PAYMENT_RECEIPT', name: `${TAG} receipt`, body: 'Paid {amount}' });
+    expect(made.status).toBe(201);
+    try {
+      const patch = async (body: object) => (await call('PATCH', `/templates/${made.body.id}`, 'admin', body)).status;
+      for (const bad of [{ name: 'x'.repeat(300) }, { name: ' ' }, { body: '  ' }, { body: 'a'.repeat(3501) }, { body: null }, { isActive: null }, { parseMode: null }]) expect([bad, await patch(bad)]).toEqual([bad, 400]);
+      expect((await call('POST', '/templates', 'admin', { type: 'STAFF_EMAIL', name: 'x', body: 'y' })).status).toBe(400);
+      const preview = (body: object) => call('POST', '/templates/preview', 'admin', body);
+      expect((await preview({ type: 'THANK_YOU', customBody: '<b>{nope}</b>' })).status).toBe(400);
+      expect((await preview({ type: 'THANK_YOU', customBody: '<b>never closed' })).status).toBe(400);
+      const agency = (await call('GET', '/settings', 'admin')).body;
+      expect((await preview({ type: 'THANK_YOU', customBody: '{agency_name}|{agency_phone}', parseMode: 'TEXT' })).body.rendered).toBe(`${agency.agencyName}|${agency.agencyPhone}`);
+    } finally {
+      await prisma.messageTemplate.delete({ where: { id: made.body.id } });
+    }
+  });
+
+  it('USR-05: wrong settings are refused; every staff role can read the currencies for its forms', async () => {
+    const before = (await call('GET', '/settings', 'admin')).body;
+    for (const bad of [{ agencyName: '  ' }, { agencyPhone: 'abc' }, { timezone: 'Mars/Base' }, { defaultCurrency: 'EUR', currencies: ['ETB', 'USD'] }, { currencies: ['USD'], defaultCurrency: 'ETB' }, { agencyLogoUrl: 'http://x' }]) {
+      expect([bad, (await call('PATCH', '/settings', 'admin', bad)).status]).toEqual([bad, 400]);
+    }
+    expect((await call('GET', '/settings', 'admin')).body).toEqual(before);
+    for (const who of ['manager', 'agent', 'support', 'finance'] as Who[]) {
+      expect((await call('GET', '/settings/currencies', who)).body).toEqual({ defaultCurrency: before.defaultCurrency, currencies: before.currencies });
+    }
+  });
+
+  it('USR-05: the settings take effect: agency name, default currency, reminder hours and every message switch', async () => {
+    const before = (await call('GET', '/settings', 'admin')).body;
+    const set = async (patch: object) => expect((await call('PATCH', '/settings', 'admin', patch)).status).toBe(200);
+    const { settings, rules } = { settings: app.get(SettingsService), rules: app.get(CustomerMessagesService) };
+    const c = await newCustomer('Settings');
+    try {
+      await set({ agencyName: 'Zebra Tours', defaultCurrency: 'USD', currencies: ['ETB', 'USD'], reminderIntervalsHours: [72, 24, 24, 3] });
+      // default currency
+      const depart = new Date(Date.now() + 30 * 864e5);
+      const sale = await call('POST', '/sales', 'agent', {
+        customerId: c.id, pnr: 'ABC123', subtotal: 100,
+        segments: [{ airline: 'Ethiopian', flightNo: 'ET600', origin: 'ADD', destination: 'DXB', departAt: depart.toISOString(), arriveAt: new Date(depart.getTime() + 4 * 36e5).toISOString(), travelClass: 'Economy' }],
+      });
+      expect([sale.status, sale.body.currency]).toEqual([201, 'USD']);
+      // reminder hours
+      await prisma.sale.update({ where: { id: sale.body.id }, data: { ticketStatus: 'TICKET_ISSUED' } });
+      const reminders = async () => {
+        await prisma.$transaction(async (tx) => syncDepartureReminders(tx, sale.body.id, await settings.get()));
+        const rows = await prisma.notification.findMany({ where: { relatedId: sale.body.id, type: 'PRE_DEPARTURE_REMINDER', status: 'QUEUED' }, orderBy: { scheduledFor: 'asc' } });
+        return rows.map((r) => (depart.getTime() - r.scheduledFor!.getTime()) / 36e5);
+      };
+      expect(await reminders()).toEqual([72, 24, 3]);
+      await set({ departureRemindersEnabled: false });
+      expect(await reminders()).toEqual([]);
+      // switches and name, per message type
+      const switches = { THANK_YOU: 'thankYouEnabled', PAYMENT_RECEIPT: 'paymentReceiptsEnabled', PAYMENT_REMINDER: 'paymentRemindersEnabled', SUPPORT_CONFIRMATION: 'supportConfirmationsEnabled', INQUIRY_FOLLOW_UP: 'inquiryFollowUpsEnabled', PRE_DEPARTURE_REMINDER: 'departureRemindersEnabled' } as const;
+      let n = 0;
+      const send = async (type: keyof typeof switches) => {
+        const idempotencyKey = `${TAG}-set-${++n}`;
+        await rules.enqueue(prisma, { customerId: c.id, type, body: `Plain text\n\n${AGENCY_NAME}`, idempotencyKey, relatedType: 'customers', relatedId: c.id, createdBy: null });
+        return prisma.notification.findFirstOrThrow({ where: { idempotencyKey } });
+      };
+      for (const [type, key] of Object.entries(switches) as Array<[keyof typeof switches, string]>) {
+        await set({ [key]: false });
+        expect([type, (await send(type)).error]).toEqual([type, 'DISABLED_IN_SETTINGS']);
+        await set({ [key]: true });
+        const on = await send(type);
+        expect([type, on.error, on.body]).toEqual([type, 'NO_LINKED_CHAT', 'Plain text\n\nZebra Tours']);
+      }
+      await rules.enqueueEmail(prisma, { customerId: c.id, type: 'WELCOME', template: 'welcome', data: {}, idempotencyKey: `${TAG}-set-mail`, relatedType: 'customers', relatedId: c.id, createdBy: null } as any);
+      const mail = await prisma.notification.findFirstOrThrow({ where: { idempotencyKey: `${TAG}-set-mail` } });
+      expect(mail.subject).toBe('Welcome to Zebra Tours');
+      expect(mail.body).not.toContain(AGENCY_NAME);
+    } finally {
+      const { telegram: _t, ...rest } = before;
+      await set(rest);
+    }
+  });
+
+  it('USR-05: a message switched off while it waits is not sent', async () => {
+    const c = await newCustomer('Switched');
+    const row = await prisma.notification.create({ data: { type: 'THANK_YOU', customerId: c.id, chatId: 987654321n, body: 'x', status: 'QUEUED', idempotencyKey: `${TAG}-waiting` } });
+    const send = jest.fn();
+    const registry: any = { enabled: (ch: string) => (ch === 'TELEGRAM' ? { name: 'fake', channel: ch, send } : undefined) };
+    const worker = new CustomerDeliveryService(prisma as any, registry, { get: async () => ({ ...SETTING_DEFAULTS, thankYouEnabled: false }) } as any);
+    await (worker as any).deliverOne({ ...row, attempts: 1 }, registry.enabled('TELEGRAM'), new Date(), 'TELEGRAM');
+    expect(send).not.toHaveBeenCalled();
+    expect(await prisma.notification.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ status: 'SKIPPED', failureKind: 'DISABLED_IN_SETTINGS' });
   });
 
   it('USR-05: only the administrator opens the settings; a change is audited with both values', async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Eye, Plus, Save, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '@/auth/AuthProvider';
@@ -26,6 +26,8 @@ import {
   type MessageTemplate,
   type TemplateType,
 } from './api';
+import { TelegramText } from './TelegramText';
+import { templatesInUse } from './adminForm';
 
 interface Draft {
   id?: string;
@@ -53,7 +55,9 @@ export default function TemplatesPage() {
   const remove = useDeleteTemplate();
   const confirm = useConfirm();
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [preview, setPreview] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ of: string; text: string; html: boolean } | null>(null);
+  // A preview belongs to the exact text it was made from; it disappears when that changes.
+  const current = draft && JSON.stringify([draft.id, draft.type, draft.body, draft.parseMode]);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
 
   const grouped = useMemo(() => {
@@ -61,8 +65,7 @@ export default function TemplatesPage() {
     for (const t of templates.data ?? []) m.set(t.type, [...(m.get(t.type) ?? []), t]);
     return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
   }, [templates.data]);
-
-  useEffect(() => setPreview(null), [draft?.id]);
+  const used = useMemo(() => templatesInUse(templates.data ?? []), [templates.data]);
 
   if (!can(role, 'TEMPLATES_SETTINGS', 'READ')) return <Forbidden />;
 
@@ -90,9 +93,10 @@ export default function TemplatesPage() {
   };
 
   const onPreview = async () => {
-    if (!draft?.id) return;
+    if (!draft || !current) return;
     try {
-      setPreview((await previewTemplate(draft.id, draft.body)).rendered);
+      const r = await previewTemplate({ type: draft.type, customBody: draft.body, parseMode: draft.parseMode });
+      setPreview({ of: current, text: r.rendered, html: r.parseMode === 'HTML' });
     } catch (e) {
       toast.error(errorText(e, 'Could not render the preview.'));
     }
@@ -147,7 +151,7 @@ export default function TemplatesPage() {
                           )}
                         >
                           <span className="truncate">{t.name}</span>
-                          <Badge variant={t.isActive ? 'secondary' : 'outline'}>{t.isActive ? 'Active' : 'Off'}</Badge>
+                          <Badge variant={used.has(t.id) ? 'secondary' : 'outline'}>{used.has(t.id) ? 'In use' : t.isActive ? 'On, not used' : 'Off'}</Badge>
                         </button>
                       </li>
                     ))}
@@ -163,7 +167,10 @@ export default function TemplatesPage() {
             <Card>
               <CardHeader>
                 <CardTitle>{draft.id ? draft.name || 'Template' : 'New template'}</CardTitle>
-                <CardDescription>{TEMPLATE_TYPE_LABELS[draft.type] ?? draft.type}</CardDescription>
+                <CardDescription>
+                  {TEMPLATE_TYPE_LABELS[draft.type] ?? draft.type}
+                  {draft.type === 'BROADCAST' ? '. A starting point for new broadcasts; {message} is where the announcement goes.' : '. If several are on, the one saved last is used.'}
+                </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
                 {!draft.id && (
@@ -185,7 +192,7 @@ export default function TemplatesPage() {
                 )}
                 <div className="space-y-1.5">
                   <Label htmlFor="tpl-name">Name</Label>
-                  <Input id="tpl-name" value={draft.name} disabled={!canEdit} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+                  <Input id="tpl-name" value={draft.name} disabled={!canEdit} maxLength={255} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="tpl-body">Text</Label>
@@ -193,6 +200,7 @@ export default function TemplatesPage() {
                     id="tpl-body"
                     ref={bodyRef}
                     rows={10}
+                    maxLength={3500}
                     className="font-mono text-sm"
                     value={draft.body}
                     disabled={!canEdit}
@@ -230,7 +238,7 @@ export default function TemplatesPage() {
                       <Save className="size-4" /> Save
                     </Button>
                   )}
-                  {draft.id && (
+                  {draft.body.trim() && (
                     <Button variant="outline" onClick={onPreview}>
                       <Eye className="size-4" /> Preview with sample data
                     </Button>
@@ -241,11 +249,10 @@ export default function TemplatesPage() {
                     </Button>
                   )}
                 </div>
-                {preview !== null && (
+                {preview && preview.of === current && (
                   <div className="rounded-lg border bg-muted/40 p-4">
                     <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Preview</div>
-                    {/* The server escaped every value; only the template's own Telegram tags remain. Shown as text, never as HTML. */}
-                    <pre className="whitespace-pre-wrap break-words font-sans text-sm">{preview}</pre>
+                    <div className="whitespace-pre-wrap break-words text-sm">{preview.html ? <TelegramText html={preview.text} /> : preview.text}</div>
                   </div>
                 )}
               </CardContent>

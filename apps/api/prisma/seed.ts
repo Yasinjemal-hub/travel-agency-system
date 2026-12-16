@@ -118,10 +118,35 @@ async function main() {
     {
       type: NotificationType.BROADCAST,
       name: 'Default Agency Announcement',
-      body: 'Dear valued traveler,\n\n{options}\n\nBest regards,\nYasin Travel',
+      body: 'Dear {customer_name},\n\n{message}\n\nBest regards,\n{agency_name}',
+      parseMode: 'HTML',
+    },
+    {
+      type: NotificationType.PAYMENT_RECEIPT,
+      name: 'Default Payment Receipt',
+      body: 'Payment received: {amount} for booking {reference} (payment {payment_reference}). Thank you!\n\n{agency_name}',
+      parseMode: 'HTML',
+    },
+    {
+      // sent before AND after the due date
+      type: NotificationType.PAYMENT_REMINDER,
+      name: 'Default Payment Reminder',
+      body: 'Reminder: a balance of {amount} for booking {reference} is to be paid. Due date: {due_date}.\n\nPlease complete your payment, or contact us if you have already paid.\n\n{agency_name}',
+      parseMode: 'HTML',
+    },
+    {
+      type: NotificationType.SUPPORT_CONFIRMATION,
+      name: 'Default Support Request Received',
+      body: 'We have received your support request {case_number}. Our support team will attend to your request shortly.\n\n{agency_name}',
       parseMode: 'HTML',
     },
   ];
+
+  // The first version of the announcement could not be used in a broadcast ({options}). Replaced only where nobody edited it.
+  await prisma.messageTemplate.updateMany({
+    where: { type: NotificationType.BROADCAST, body: 'Dear valued traveler,\n\n{options}\n\nBest regards,\nYasin Travel' },
+    data: { body: templates.find((t) => t.type === NotificationType.BROADCAST)!.body },
+  });
 
   for (const tpl of templates) {
     const existing = await prisma.messageTemplate.findFirst({ where: { type: tpl.type } });
@@ -131,7 +156,7 @@ async function main() {
       });
     }
   }
-  console.log(`  ✓ Seeded default templates for all 5 notification types`);
+  console.log(`  ✓ Seeded default templates for ${templates.length} message types`);
 
   // 5. Seed default agency settings (USR-05)
   const settings = [

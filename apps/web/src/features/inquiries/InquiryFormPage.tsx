@@ -25,6 +25,7 @@ import CustomerPicker from '../customers/CustomerPicker';
 import AirportPicker from '../shared/AirportPicker';
 import { StaffCombobox, useStaff } from '../shared/records';
 import { TRAVEL_CLASS_LABEL, TRIP_TYPE_LABEL, useCreateInquiry, useInquiry, useUpdateInquiry, type TravelClass, type TripType } from './api';
+import { useDefaultCurrency } from '../shared/currencies';
 import { EMPTY_INQUIRY, fromInquiry, inquirySchema, toInquiryPayload, type InquiryFormValues } from './inquiryForm';
 
 const Req = () => <span className="text-destructive">*</span>;
@@ -47,6 +48,7 @@ export default function InquiryFormPage() {
 
   const schema = useMemo(() => inquirySchema({ creating: !editing, today: todayEat() }), [editing]);
   const form = useForm<InquiryFormValues>({ resolver: zodResolver(schema) as unknown as Resolver<InquiryFormValues>, defaultValues: EMPTY_INQUIRY });
+  useDefaultCurrency(form, 'budgetCurrency', !editing);
   const tripType = useWatch({ control: form.control, name: 'tripType' });
   const travelDate = useWatch({ control: form.control, name: 'travelDate' });
 

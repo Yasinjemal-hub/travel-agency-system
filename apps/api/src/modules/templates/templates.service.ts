@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { SettingsService } from '../settings/settings.service';
 import {
   CreateTemplateDto,
   UpdateTemplateDto,
@@ -21,6 +22,7 @@ export class TemplatesService {
   constructor(
     private prisma: PrismaService,
     @Optional() private auditService?: AuditService,
+    @Optional() private settings?: SettingsService,
   ) {}
 
   /**
@@ -32,12 +34,12 @@ export class TemplatesService {
     const invalid = unknownPlaceholders(body, allowed);
     if (invalid.length > 0) {
       throw new BadRequestException(
-        `Unknown placeholders rejected: ${invalid.join(', ')}. Allowed for this message type: ${allowed.join(', ')} (TPL-02)`,
+        `${invalid.join(', ')} cannot be used in this message type. Allowed: ${allowed.join(', ')}`,
       );
     }
     if (parseMode.toUpperCase() === 'HTML') {
       const problems = telegramHtmlProblems(body);
-      if (problems.length) throw new BadRequestException(`The template markup would be rejected by Telegram: ${problems.join('; ')} (TPL-05)`);
+      if (problems.length) throw new BadRequestException(`The template markup would be rejected by Telegram: ${problems.join('; ')}`);
     }
   }
 
@@ -107,7 +109,7 @@ export class TemplatesService {
       });
       if (otherActive === 0) {
         throw new BadRequestException(
-          `Cannot deactivate: At least one active template of type ${template.type} is required (TPL-01)`,
+          'This is the only active template for this message type. Switch another one on first.',
         );
       }
     }
@@ -115,10 +117,10 @@ export class TemplatesService {
     const updated = await this.prisma.messageTemplate.update({
       where: { id },
       data: {
-        ...(dto.name && { name: dto.name }),
-        ...(dto.body && { body: dto.body }),
+        ...(dto.name !== undefined && { name: dto.name }),
+        ...(dto.body !== undefined && { body: dto.body }),
         ...(dto.isActive !== undefined && { isActive: dto.isActive }),
-        ...(dto.parseMode && { parseMode: dto.parseMode }),
+        ...(dto.parseMode !== undefined && { parseMode: dto.parseMode }),
       },
     });
 
@@ -142,9 +144,9 @@ export class TemplatesService {
     const otherActive = await this.prisma.messageTemplate.count({
       where: { type: template.type, isActive: true, NOT: { id } },
     });
-    if (otherActive === 0) {
+    if (template.isActive && otherActive === 0) {
       throw new BadRequestException(
-        `Cannot delete: At least one active template of type ${template.type} is required (TPL-01)`,
+        'This is the only active template for this message type. Switch another one on first.',
       );
     }
 
@@ -168,15 +170,28 @@ export class TemplatesService {
    * TPL-03: Preview template before saving or sending
    */
   async preview(id: string, dto: PreviewTemplateDto) {
-    const template = await this.findOne(id);
-    const bodyToRender = dto.customBody || template.body;
+    return this.renderPreview(await this.findOne(id), dto);
+  }
 
-    const data = { ...SAMPLE_TEMPLATE_DATA, ...(dto.sampleData || {}) };
-    const rendered = renderTemplateBody(bodyToRender, data, template.parseMode?.toUpperCase() !== 'TEXT');
+  async previewDraft(dto: PreviewTemplateDto) {
+    if (!dto.type || !dto.customBody?.trim()) throw new BadRequestException('Choose the message type and write the text first');
+    return this.renderPreview({ id: null, type: dto.type, body: dto.customBody, parseMode: 'HTML' }, dto);
+  }
+
+  private async renderPreview(template: { id: string | null; type: NotificationType; body: string; parseMode: string }, dto: PreviewTemplateDto) {
+    const bodyToRender = dto.customBody ?? template.body;
+    const parseMode = dto.parseMode ?? template.parseMode;
+    this.validateBody(template.type, bodyToRender, parseMode); // the preview never shows what saving would refuse
+
+    // the agency's own name and phone, exactly as customers will see them
+    const cfg = await this.settings?.get();
+    const agency = cfg ? { agency_name: cfg.agencyName, agency_phone: cfg.agencyPhone } : {};
+    const data = { ...SAMPLE_TEMPLATE_DATA, ...agency, ...(dto.sampleData || {}) };
+    const rendered = renderTemplateBody(bodyToRender, data, parseMode.toUpperCase() !== 'TEXT');
 
     return {
       templateId: template.id,
-      parseMode: template.parseMode,
+      parseMode,
       rendered,
     };
   }

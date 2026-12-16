@@ -43,6 +43,7 @@ import {
   type InquiryDetail,
   type InquiryOption,
 } from './api';
+import { useDefaultCurrency } from '../shared/currencies';
 import { EMPTY_OPTION, fromOption, optionSchema, optionTotal, toOptionPayload, type OptionFormValues } from './inquiryForm';
 
 /** Statuses that need a short reason from the person changing them. */
@@ -528,6 +529,7 @@ function OptionDialog({ inq, option, onClose }: { inq: InquiryDetail; option?: I
     resolver: zodResolver(optionSchema) as unknown as Resolver<OptionFormValues>,
     defaultValues: option ? fromOption(option) : { ...EMPTY_OPTION, travelClass: inq.travelClass ? TRAVEL_CLASS_LABEL[inq.travelClass] : 'Economy', airline: inq.preferredAirline ?? '' },
   });
+  useDefaultCurrency(form, 'currency', !option);
   const fares = useWatch({ control: form.control, name: ['fareAdult', 'fareChild', 'fareInfant', 'currency'] });
   const total = optionTotal({ fareAdult: fares[0] ?? '', fareChild: fares[1] ?? '', fareInfant: fares[2] ?? '' }, inq);
 

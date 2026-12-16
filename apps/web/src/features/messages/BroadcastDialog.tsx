@@ -14,7 +14,7 @@ import { errorText } from '@/lib/errors';
 import { useTemplates } from '../admin/api';
 import CustomerPicker from '../customers/CustomerPicker';
 import { Field } from '../shared/records';
-import { toAudience, type AudienceForm, type AudienceKind } from './delivery';
+import { fillBroadcast, toAudience, type AudienceForm, type AudienceKind } from './delivery';
 
 interface Preview {
   total: number;
@@ -34,6 +34,8 @@ export default function BroadcastDialog({ onClose }: { onClose: (sent: boolean) 
   const [id] = useState(() => crypto.randomUUID());
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
+  // What the user wrote before choosing a template, so a second template does not wrap the first.
+  const [applied, setApplied] = useState({ body: '', message: '' });
   const [parseMode, setParseMode] = useState<'TEXT' | 'HTML'>('TEXT');
   const [aud, setAud] = useState<AudienceForm>({ kind: 'travel', destination: '', airline: '', upcomingOnly: true, customers: [] });
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -116,7 +118,10 @@ export default function BroadcastDialog({ onClose }: { onClose: (sent: boolean) 
                     size="sm"
                     variant="outline"
                     onClick={() => {
-                      setBody(t.body);
+                      const message = body === applied.body ? applied.message : body;
+                      const next = fillBroadcast(t.body, message || 'Write your announcement here');
+                      setApplied({ body: next, message });
+                      setBody(next);
                       setParseMode(t.parseMode);
                     }}
                   >

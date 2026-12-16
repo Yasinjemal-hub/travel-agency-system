@@ -37,7 +37,7 @@ export const PLACEHOLDERS_BY_TYPE: Partial<Record<NotificationType, string[]>> =
   PAYMENT_REMINDER: [...COMMON, '{reference}', '{amount}', '{due_date}'],
   SUPPORT_CONFIRMATION: [...COMMON, '{case_number}'],
   SUPPORT_RESPONSE: [...COMMON, '{case_number}', '{message}', '{options}'],
-  BROADCAST: [...COMMON, '{message}', '{options}'],
+  BROADCAST: [...COMMON, '{message}'], // {message}: where the new-broadcast screen puts the announcement
 };
 export const placeholdersFor = (type: NotificationType) => PLACEHOLDERS_BY_TYPE[type] ?? COMMON;
 

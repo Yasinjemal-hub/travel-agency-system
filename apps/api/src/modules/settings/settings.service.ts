@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { AGENCY_NAME } from '../integrations/telegram/telegram-templates';
@@ -143,9 +143,19 @@ export class SettingsService {
 
   async update(patch: Partial<AgencySettings>, actor: { id: string }, ip?: string | null) {
     const before = await this.get();
+    patch = { ...patch };
+    if (patch.currencies) patch.currencies = [...new Set(patch.currencies)];
+    if (patch.reminderIntervalsHours) patch.reminderIntervalsHours = [...new Set(patch.reminderIntervalsHours)];
+    if (patch.currencies || patch.defaultCurrency) {
+      const currencies = patch.currencies ?? before.currencies;
+      const main = patch.defaultCurrency ?? before.defaultCurrency;
+      if (!currencies.includes(main)) {
+        throw new BadRequestException({ code: 'DEFAULT_CURRENCY_NOT_ENABLED', message: `The default currency ${main} must be one of the currencies in use (${currencies.join(', ')})` });
+      }
+    }
     const changed: Partial<AgencySettings> = {};
     for (const [field, val] of Object.entries(patch) as Array<[keyof AgencySettings, unknown]>) {
-      if (val === undefined || !(field in SETTING_KEYS)) continue;
+      if (val === undefined || val === null || !(field in SETTING_KEYS)) continue;
       if (JSON.stringify(val) === JSON.stringify(before[field])) continue;
       (changed as any)[field] = val;
     }
