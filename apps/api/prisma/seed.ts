@@ -118,7 +118,7 @@ async function main() {
     {
       type: NotificationType.BROADCAST,
       name: 'Default Agency Announcement',
-      body: 'Dear valued traveler,\n\n{options}\n\nBest regards,\nSky Link Travel Agency',
+      body: 'Dear valued traveler,\n\n{options}\n\nBest regards,\nYasin Travel',
       parseMode: 'HTML',
     },
   ];
@@ -135,7 +135,7 @@ async function main() {
 
   // 5. Seed default agency settings (USR-05)
   const settings = [
-    { key: 'agency_name', value: JSON.stringify('Sky Link Travel') },
+    { key: 'agency_name', value: JSON.stringify('Yasin Travel') },
     { key: 'agency_phone', value: JSON.stringify('+251 11 661 0000') },
     { key: 'default_currency', value: JSON.stringify('ETB') },
     { key: 'timezone', value: JSON.stringify('Africa/Addis_Ababa') },

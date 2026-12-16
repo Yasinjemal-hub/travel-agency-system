@@ -125,7 +125,7 @@ export function loadIntegrationsConfig(env: NodeJS.ProcessEnv = process.env): Lo
     const portRaw = pick('EMAIL_PORT', 'SMTP_PORT');
     const secure = bool(pick('EMAIL_SECURE', 'SMTP_SECURE'), Number(portRaw) === 465);
     const rawFrom = pick('EMAIL_FROM', 'SMTP_FROM');
-    // "Sky Link" + no-reply@x.com  ->  "Sky Link" <no-reply@x.com>.  CR/LF/quotes/angle brackets are removed from the name.
+    // "Yasin Travel" + no-reply@x.com  ->  "Yasin Travel" <no-reply@x.com>.  CR/LF/quotes/angle brackets are removed from the name.
     const fromName = (env.EMAIL_FROM_NAME || '').replace(/[\r\n"<>]+/g, ' ').trim().slice(0, 100);
     const from = rawFrom && fromName && !rawFrom.includes('<') ? `"${fromName}" <${rawFrom.trim()}>` : rawFrom;
     const parsed = smtpSchema.safeParse({

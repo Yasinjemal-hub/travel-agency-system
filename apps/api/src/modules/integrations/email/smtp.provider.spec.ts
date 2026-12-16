@@ -1,7 +1,7 @@
 import { ProviderRegistry } from '../common/provider-registry';
 import { classifySmtpError, MailTransport, SmtpProvider } from './smtp.provider';
 
-const smtpCfg = { enabled: true, host: 'smtp.example.com', port: 587, secure: false, connectionTimeoutMs: 5000, socketTimeoutMs: 15000, from: 'Sky Link <no-reply@skylink.example>' };
+const smtpCfg = { enabled: true, host: 'smtp.example.com', port: 587, secure: false, connectionTimeoutMs: 5000, socketTimeoutMs: 15000, from: 'Yasin Travel <no-reply@yasintravel.example>' };
 const make = (over: Partial<MailTransport> = {}, enabled = true) => {
   const sent: any[] = [];
   const transport: MailTransport = { sendMail: async (m) => (sent.push(m), { messageId: String(m.messageId) }), verify: async () => true, ...over };
@@ -39,7 +39,7 @@ describe('SmtpProvider', () => {
     const { provider, sent } = make();
     await provider.send(msg({ deliveryId: 'abc-123' }));
     await provider.send(msg({ deliveryId: 'abc-123' }));
-    expect(sent[0].messageId).toBe('<abc-123@skylink.example>');
+    expect(sent[0].messageId).toBe('<abc-123@yasintravel.example>');
     expect(sent[1].messageId).toBe(sent[0].messageId);
   });
 

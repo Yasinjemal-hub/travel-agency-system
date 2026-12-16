@@ -62,7 +62,7 @@ describe('integration configuration (validated once, in one place)', () => {
 
   describe('SMTP', () => {
     // production-style settings: outside production e-mail additionally needs an allowlist (tested below)
-    const smtp = { NODE_ENV: 'production', EMAIL_DELIVERY_MODE: 'live', SMTP_HOST: 'smtp.example.com', SMTP_PORT: '587', SMTP_FROM: 'Sky Link <no-reply@example.com>', SMTP_USER: 'u', SMTP_PASSWORD: 'p' };
+    const smtp = { NODE_ENV: 'production', EMAIL_DELIVERY_MODE: 'live', SMTP_HOST: 'smtp.example.com', SMTP_PORT: '587', SMTP_FROM: 'Yasin Travel <no-reply@example.com>', SMTP_USER: 'u', SMTP_PASSWORD: 'p' };
     it('a complete configuration enables e-mail; port 465 implies TLS', () => {
       expect(load(smtp).smtp).toMatchObject({ enabled: true, host: 'smtp.example.com', port: 587, secure: false });
       expect(load({ ...smtp, SMTP_PORT: '465' }).smtp.secure).toBe(true);
@@ -84,9 +84,9 @@ describe('integration configuration (validated once, in one place)', () => {
     });
 
     describe('EMAIL_* names', () => {
-      const email = { NODE_ENV: 'production', EMAIL_DELIVERY_MODE: 'live', EMAIL_PROVIDER: 'smtp', EMAIL_HOST: 'smtp.resend.com', EMAIL_PORT: '465', EMAIL_USERNAME: 'resend', EMAIL_PASSWORD: 're_secret', EMAIL_FROM: 'no-reply@agency.example', EMAIL_FROM_NAME: 'Sky Link Travel Agency' };
+      const email = { NODE_ENV: 'production', EMAIL_DELIVERY_MODE: 'live', EMAIL_PROVIDER: 'smtp', EMAIL_HOST: 'smtp.resend.com', EMAIL_PORT: '465', EMAIL_USERNAME: 'resend', EMAIL_PASSWORD: 're_secret', EMAIL_FROM: 'no-reply@agency.example', EMAIL_FROM_NAME: 'Yasin Travel' };
       it('enables e-mail and builds the sender from EMAIL_FROM + EMAIL_FROM_NAME', () => {
-        expect(load(email).smtp).toMatchObject({ enabled: true, host: 'smtp.resend.com', port: 465, secure: true, user: 'resend', from: '"Sky Link Travel Agency" <no-reply@agency.example>' });
+        expect(load(email).smtp).toMatchObject({ enabled: true, host: 'smtp.resend.com', port: 465, secure: true, user: 'resend', from: '"Yasin Travel" <no-reply@agency.example>' });
       });
       it('EMAIL_* wins over the older SMTP_* names', () => {
         expect(load({ ...smtp, ...email }).smtp.host).toBe('smtp.resend.com');

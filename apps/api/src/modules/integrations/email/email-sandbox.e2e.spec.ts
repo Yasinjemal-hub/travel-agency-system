@@ -36,7 +36,7 @@ d('SMTP provider against the Ethereal sandbox inbox', () => {
     const cfg = loadIntegrationsConfig({
       EMAIL_DELIVERY_MODE: 'test', EMAIL_ALLOWED_RECIPIENTS: acct.user, // test mode: only the sandbox inbox
       EMAIL_PROVIDER: 'smtp', EMAIL_HOST: acct.smtp.host, EMAIL_PORT: String(acct.smtp.port), EMAIL_SECURE: String(acct.smtp.secure),
-      EMAIL_USERNAME: acct.user, EMAIL_PASSWORD: acct.pass, EMAIL_FROM: acct.user, EMAIL_FROM_NAME: 'Sky Link Travel Agency',
+      EMAIL_USERNAME: acct.user, EMAIL_PASSWORD: acct.pass, EMAIL_FROM: acct.user, EMAIL_FROM_NAME: 'Yasin Travel',
     } as unknown as NodeJS.ProcessEnv);
     expect(cfg.problems).toEqual([]);
     expect(cfg.smtp.enabled).toBe(true);

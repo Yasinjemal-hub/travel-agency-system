@@ -85,7 +85,7 @@ EMAIL_SECURE=true
 EMAIL_USERNAME=resend
 EMAIL_PASSWORD=<the Resend API key from the secret store>
 EMAIL_FROM=no-reply@<your-domain>
-EMAIL_FROM_NAME=Sky Link Travel Agency
+EMAIL_FROM_NAME=Yasin Travel
 EMAIL_ALLOWED_RECIPIENTS=          (empty: normal delivery; production is the only place this is allowed)
 PORTAL_BASE_URL=https://<portal-domain>
 ```
