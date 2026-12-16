@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Loader2 } from 'lucide-react';
+import { Loader2, Pencil } from 'lucide-react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { EmptyState, ErrorState } from '@/components/app/States';
 import { Button } from '@/components/ui/button';
@@ -9,6 +10,7 @@ import { formatDateTime } from '@/lib/format';
 import { PortalAuthProvider, usePortalAuth } from './PortalAuthProvider';
 import { portalFetch } from './portalApi';
 
+import ProfileEditForm from './ProfileEditForm';
 import PortalShell from './PortalShell';
 import PortalDashboardPage from './PortalDashboardPage';
 import PortalBookingsPage from './PortalBookingsPage';
@@ -48,6 +50,7 @@ interface Profile {
   email: string | null;
   phone: string;
   nationality: string | null;
+  address: string | null;
   registeredAt: string | null;
   emailNotifications: boolean;
   telegram: { username: string | null; firstName: string | null; lastName: string | null; linkedAt: string | null } | null;
@@ -63,6 +66,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 }
 
 function ProfilePage() {
+  const [editing, setEditing] = useState(false);
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ['portal', 'me'], queryFn: () => portalFetch<Profile>('/portal/me') });
   const prefs = useMutation({
@@ -76,14 +80,23 @@ function ProfilePage() {
 
   return (
     <section aria-labelledby="profile-title" className="card-lift rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-      <h1 id="profile-title" className="text-xl font-bold text-[#102A43]">
-        My Profile
-      </h1>
+      <div className="flex items-center justify-between gap-3">
+        <h1 id="profile-title" className="text-xl font-bold text-[#102A43]">
+          My Profile
+        </h1>
+        {!editing && (
+          <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
+            <Pencil className="size-4" aria-hidden /> Edit email and address
+          </Button>
+        )}
+      </div>
+      {editing && <ProfileEditForm email={p.email} address={p.address} onClose={() => setEditing(false)} />}
       <dl className="mt-4 divide-y divide-slate-100">
         <Row label="Full name">{p.fullName}</Row>
-        <Row label="Email">{p.email ?? '—'}</Row>
+        {!editing && <Row label="Email">{p.email ?? '—'}</Row>}
         <Row label="Phone">{p.phone}</Row>
         <Row label="Nationality">{p.nationality ?? '—'}</Row>
+        {!editing && <Row label="Address">{p.address ? <span className="whitespace-pre-wrap">{p.address}</span> : '—'}</Row>}
         <Row label="Telegram">
           {p.telegram ? (
             <span className="inline-flex flex-wrap items-center gap-2">

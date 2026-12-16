@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { CasePriority, CaseStatus, NotificationStatus, PaymentStatus, Prisma, TicketStatus } from '@prisma/client';
+import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ReferenceService } from '../../common/references/reference.service';
 import { COUNTED_PAYMENTS_WHERE, computeBalance, money } from '../payments/payment-rules';
@@ -8,6 +9,8 @@ import { EVENT } from '../events/event-types';
 import { auditTime } from '../../common/utils/audit-time';
 import { PassportCryptoService, maskPassport } from '../../common/crypto/passport-crypto.service';
 import { CreatePortalCaseReplyDto, CreatePortalSupportCaseDto } from './dto/support-portal.dto';
+import { PortalProfileDto } from './dto/register.dto';
+import { loginEmailColumns, rethrowEmailTaken } from '../customers/customer-login-email';
 import { BookingChangeRequestDto } from './dto/portal-requests.dto';
 
 const DEFAULT_CATEGORY = 'General';
@@ -55,6 +58,7 @@ export class PortalDataService {
         email: true,
         phone: true,
         nationality: true,
+        address: true,
         registeredAt: true,
         emailOptOut: true,
         assignedAgent: {
@@ -75,6 +79,32 @@ export class PortalDataService {
       emailNotifications: !emailOptOut,
       telegram: telegramChats[0] ?? null,
     };
+  }
+
+  /** The customer changes their own email and address; staff see it in the customer's history. */
+  async updateProfile(customerId: string, dto: PortalProfileDto) {
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        const before = await tx.customer.findUniqueOrThrow({ where: { id: customerId }, select: { email: true, address: true, passwordHash: true } });
+        const changes: Prisma.CustomerUpdateInput = {};
+        if (dto.address !== undefined && (dto.address || null) !== before.address) changes.address = dto.address || null;
+        if (dto.email && dto.email !== before.email) {
+          if (!dto.currentPassword || !before.passwordHash || !(await bcrypt.compare(dto.currentPassword, before.passwordHash))) {
+            throw new BadRequestException({ code: 'WRONG_PASSWORD', message: 'Enter your current password to change your email' });
+          }
+          Object.assign(changes, await loginEmailColumns(tx, customerId, dto.email));
+        }
+        if (!Object.keys(changes).length) return;
+        const after = await tx.customer.update({ where: { id: customerId }, data: changes, select: { email: true, address: true } });
+        await tx.auditLog.create({
+          data: { action: 'UPDATE', entityType: 'customers', entityId: customerId, before: JSON.stringify({ email: before.email, address: before.address }), after: JSON.stringify(after) },
+        });
+      });
+    } catch (e) {
+      rethrowEmailTaken(e);
+      throw e;
+    }
+    return this.profile(customerId);
   }
 
   /** The customer's own e-mail preference. Takes effect immediately. */

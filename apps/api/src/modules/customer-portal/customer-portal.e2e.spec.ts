@@ -10,6 +10,7 @@ import { PrismaClient } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import { PrismaModule } from '../../prisma/prisma.module';
 import { ReferenceService } from '../../common/references/reference.service';
+import { CustomersService } from '../customers/customers.service';
 import { PassportCryptoService } from '../../common/crypto/passport-crypto.service';
 import { testCrypto } from '../../common/crypto/testing/test-crypto';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -207,7 +208,7 @@ d('Telegram registration and customer portal (real PostgreSQL)', () => {
     it('survives a bot / service restart: a link issued by one instance is honoured by a fresh one', async () => {
       const tg = nextTg(); track(tg);
       const { token } = await start(tg);
-      const fresh = new TelegramRegistrationService(prisma as any);
+      const fresh = new TelegramRegistrationService(prisma as any, app.get(PassportCryptoService));
       expect(await fresh.peek(token!)).toMatchObject({ username: `user${tg}` });
     });
   });
@@ -290,6 +291,22 @@ d('Telegram registration and customer portal (real PostgreSQL)', () => {
       expect(again.status).toBe(410);
       expect(code(again)).toBe('TOKEN_USED');
       expect(code(await call('GET', `/register/telegram/${token}`))).toBe('TOKEN_USED');
+    });
+
+    it('gender, passport number and address are optional; the passport is stored encrypted only', async () => {
+      const tg = nextTg(); track(tg);
+      const { token } = await start(tg);
+      for (const bad of [{ gender: 'x' }, { passportNo: 'abc' }, { passportNo: 'E' + '1'.repeat(30) }, { address: 'a'.repeat(501) }]) {
+        expect([bad, (await call('POST', `/register/telegram/${token}`, form(bad))).status]).toEqual([bad, 400]);
+      }
+      const r = await register(token!, { gender: 'Female', passportNo: ' ep 123-4567 ', address: ' Bole, Addis Ababa ' });
+      expect(r.status).toBe(201);
+      const c = await prisma.customer.findFirstOrThrow({ where: { emailNormalized: (r.sent.email as string).toLowerCase() } });
+      expect(c).toMatchObject({ gender: 'Female', address: 'Bole, Addis Ababa' });
+      expect(JSON.stringify(c)).not.toContain('1234567');
+      const crypto = app.get(PassportCryptoService);
+      expect(crypto.decrypt(c.passportNoEnc!, c.id)).toBe('EP1234567');
+      expect(c.passportHash).toBe(crypto.index('EP1234567', 'customers')); // staff can find the customer by it
     });
 
     it('an expired link is refused and creates nothing', async () => {
@@ -438,6 +455,44 @@ d('Telegram registration and customer portal (real PostgreSQL)', () => {
       // no route takes a customer id: trying to ask for someone else's data finds nothing
       expect((await call('GET', `/portal/trips?customerId=${b.id}`, undefined, { authorization: `Bearer ${tokA}` })).body.map((t: any) => t.reference)).toEqual([`T-${TAG}-A`]);
       expect((await call('GET', `/portal/customers/${b.id}`, undefined, { authorization: `Bearer ${tokA}` })).status).toBe(404);
+    });
+
+    it('customers change their own email and address, then sign in with the new email', async () => {
+      const a = await mkCustomer();
+      const other = await mkCustomer();
+      const auth = { authorization: `Bearer ${(await login(a.email)).body.accessToken}` };
+      const save = (body: unknown) => call('PATCH', '/portal/me', body, auth);
+
+      const addr = await save({ address: ' Bole, Addis Ababa ' }); // no password needed for the address
+      expect([addr.status, addr.body.address, addr.body.email]).toEqual([200, 'Bole, Addis Ababa', a.email]);
+
+      const email = 'New.' + nextEmail();
+      expect(code(await save({ email }))).toBe('WRONG_PASSWORD');
+      expect(code(await save({ email, currentPassword: 'WrongPass123' }))).toBe('WRONG_PASSWORD');
+      expect((await save({ email: 'nope', currentPassword: PASSWORD })).status).toBe(400);
+      const dup = await save({ email: other.email.toUpperCase(), currentPassword: PASSWORD });
+      expect([dup.status, code(dup)]).toEqual([409, 'EMAIL_ALREADY_REGISTERED']);
+      expect((await save({ phone: '+251911000000' })).status).toBe(400); // only these two fields
+      expect((await login(a.email)).status).toBe(200); // nothing changed so far
+
+      expect((await save({ email, address: '', currentPassword: PASSWORD })).body).toMatchObject({ email, address: null });
+      expect((await login(email.toLowerCase())).status).toBe(200);
+      expect((await login(a.email)).status).toBe(401);
+      const logs = await prisma.auditLog.findMany({ where: { entityType: 'customers', entityId: a.id, action: 'UPDATE' } });
+      expect(logs).toHaveLength(2);
+      expect(JSON.stringify(logs)).not.toMatch(/password/i);
+    });
+
+    it('when staff change the email of a customer with a login, the login follows', async () => {
+      const a = await mkCustomer();
+      const other = await mkCustomer();
+      const staff = new CustomersService(prisma as any, app.get(PassportCryptoService));
+      const email = nextEmail();
+      await staff.update(a.id, { email, address: 'Piassa' } as any);
+      expect((await login(email)).status).toBe(200);
+      expect((await login(a.email)).status).toBe(401);
+      await expect(staff.update(a.id, { email: other.email } as any)).rejects.toMatchObject({ status: 409 });
+      await expect(staff.update(a.id, { email: null } as any)).rejects.toMatchObject({ status: 400 });
     });
 
     it('requires a valid customer token', async () => {

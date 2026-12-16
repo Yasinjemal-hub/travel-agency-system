@@ -32,7 +32,7 @@ export function DatePicker({ value, onChange, id, placeholder = 'Pick a date', i
     <Popover open={open} onOpenChange={setOpen}>
       <div className="relative min-w-0">
         <PopoverTrigger asChild>
-          <Button id={id} type="button" variant="outline" aria-invalid={invalid || undefined} className={cn('w-full min-w-0 justify-start px-3 font-normal', !day && 'text-muted-foreground', value && 'pr-9')}>
+          <Button id={id} type="button" variant="outline" aria-invalid={invalid || undefined} className={cn('w-full min-w-0 justify-start bg-white px-3 font-normal', !day && 'text-muted-foreground', value && 'pr-9')}>
             <CalendarIcon className="size-4 opacity-60" aria-hidden />
             <span className="truncate">{day ? formatCalendarDate(value) : placeholder}</span>
           </Button>

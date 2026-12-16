@@ -6,7 +6,7 @@ import { RateLimit } from '../../common/rate-limit/rate-limit.guard';
 import { CustomerAuthService, CUSTOMER_REFRESH_TTL_MS } from './customer-auth.service';
 import { CustomerJwtGuard } from './customer-jwt.guard';
 import { PortalDataService } from './portal-data.service';
-import { PortalLoginDto, PortalPreferencesDto } from './dto/register.dto';
+import { PortalLoginDto, PortalPreferencesDto, PortalProfileDto } from './dto/register.dto';
 import { CreatePortalCaseReplyDto, CreatePortalSupportCaseDto } from './dto/support-portal.dto';
 import { BookingChangeRequestDto } from './dto/portal-requests.dto';
 
@@ -63,6 +63,14 @@ export class PortalController {
   @UseGuards(CustomerJwtGuard)
   me(@Req() req: Request) {
     return this.data.profile(customerIdOf(req));
+  }
+
+  @Patch('me')
+  @SkipAutoAudit() // the service writes its own entry
+  @RateLimit({ scope: 'portal-profile', limit: 10, windowSeconds: 300 })
+  @UseGuards(CustomerJwtGuard)
+  updateProfile(@Req() req: Request, @Body() dto: PortalProfileDto) {
+    return this.data.updateProfile(customerIdOf(req), dto);
   }
 
   @Patch('me/preferences')

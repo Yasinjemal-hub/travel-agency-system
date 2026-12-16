@@ -164,22 +164,24 @@ function History() {
       '—'
     );
 
+  const message = (m: MessageRow) => (
+    <details className="max-w-md text-sm">
+      <summary className="cursor-pointer">
+        {TEMPLATE_TYPE_LABELS[m.type] ?? m.type} <span className="text-xs text-muted-foreground">({m.channel === 'EMAIL' ? 'e-mail' : 'Telegram'})</span>
+      </summary>
+      <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{m.body}</p>
+      {m.telegramMessageId && <p className="mt-2 text-xs text-muted-foreground">Telegram message ID: {m.telegramMessageId}</p>}
+      {m.error && m.error !== m.failureKind && <p className="mt-2 text-xs break-words text-destructive">Error: {m.error}</p>}
+    </details>
+  );
+
   const columns: ColumnDef<MessageRow>[] = [
-    { id: 'createdAt', header: 'Created', cell: ({ row: { original: m } }) => <span className="whitespace-nowrap">{formatDateTime(m.createdAt)}</span> },
+    { id: 'createdAt', header: 'Date', cell: ({ row: { original: m } }) => <span className="whitespace-nowrap">{formatDateTime(m.createdAt)}</span> },
     { id: 'customer', header: 'Customer', cell: ({ row: { original: m } }) => customer(m) },
     {
       id: 'message',
       header: 'Message',
-      cell: ({ row: { original: m } }) => (
-        <details className="max-w-md text-sm">
-          <summary className="cursor-pointer">
-            {TEMPLATE_TYPE_LABELS[m.type] ?? m.type} <span className="text-xs text-muted-foreground">({m.channel === 'EMAIL' ? 'e-mail' : 'Telegram'})</span>
-          </summary>
-          <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{m.body}</p>
-          {m.telegramMessageId && <p className="mt-2 text-xs text-muted-foreground">Telegram message ID: {m.telegramMessageId}</p>}
-          {m.error && m.error !== m.failureKind && <p className="mt-2 text-xs break-words text-destructive">Error: {m.error}</p>}
-        </details>
-      ),
+      cell: ({ row: { original: m } }) => message(m),
     },
     { id: 'status', header: 'Status', cell: ({ row: { original: m } }) => status(m) },
     { id: 'attempts', header: 'Attempts', meta: { align: 'center' }, cell: ({ row: { original: m } }) => m.attempts },
@@ -228,11 +230,13 @@ function History() {
             <div className="flex justify-between gap-3">
               <div>
                 {customer(m)}
-                <div className="text-muted-foreground">{TEMPLATE_TYPE_LABELS[m.type] ?? m.type}</div>
-                <div className="text-xs text-muted-foreground">{formatDateTime(m.createdAt)}</div>
+                <div className="text-xs text-muted-foreground">
+                  {formatDateTime(m.createdAt)} · Attempts: {m.attempts}
+                </div>
               </div>
               {status(m)}
             </div>
+            {message(m)}
             {retryButton(m)}
           </div>
         )}

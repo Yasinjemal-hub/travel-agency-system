@@ -9,6 +9,8 @@ import { PasswordInput } from '@/components/app/PasswordInput';
 import { Button } from '@/components/ui/button';
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
 import { ApiError } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
 import { PORTAL_BRAND } from './PortalPages';
@@ -36,7 +38,13 @@ const schema = z
     fullName: z.string().trim().min(2, 'Enter your full name'),
     email: z.string().trim().email('Enter a valid email address'),
     phone: z.string().trim().min(1, 'Enter your phone number'),
-    nationality: z.string().trim(),
+    gender: z.enum(['', 'Male', 'Female', 'Other']),
+    nationality: z.string().trim().max(100, 'Up to 100 characters'),
+    passportNo: z
+      .string()
+      .transform((v) => v.replace(/[\s-]/g, '').toUpperCase())
+      .refine((v) => !v || /^(?=.*\d)[A-Z0-9]{5,20}$/.test(v), 'Enter the number as printed in your passport (5 to 20 letters and digits)'),
+    address: z.string().trim().max(500, 'Up to 500 characters'),
     password: z.string().min(8, 'At least 8 characters').regex(PASSWORD_PATTERN, 'Use both letters and numbers'),
     passwordConfirm: z.string().min(1, 'Confirm your password'),
   })
@@ -61,7 +69,7 @@ export default function RegisterTelegramPage() {
   const [view, setView] = useState<View>({ kind: 'loading' });
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
-  const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: { fullName: '', email: '', phone: '', nationality: '', password: '', passwordConfirm: '' } });
+  const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: { fullName: '', email: '', phone: '', gender: '', nationality: '', passportNo: '', address: '', password: '', passwordConfirm: '' } });
 
   useEffect(() => {
     let cancelled = false;
@@ -122,11 +130,12 @@ export default function RegisterTelegramPage() {
     if (inFlight.current) return;
     inFlight.current = true;
     setError(null);
+    const optional = Object.fromEntries((['gender', 'nationality', 'passportNo', 'address'] as const).filter((k) => v[k]).map((k) => [k, v[k]]));
     try {
       const r = await portalFetch<{ telegramNotified: boolean }>(`/register/telegram/${encodeURIComponent(token)}`, {
         method: 'POST',
         auth: false,
-        body: { fullName: v.fullName.trim(), email: v.email.trim(), phone: v.phone.trim(), password: v.password, passwordConfirm: v.passwordConfirm, ...(v.nationality.trim() ? { nationality: v.nationality.trim() } : {}) },
+        body: { fullName: v.fullName.trim(), email: v.email.trim(), phone: v.phone.trim(), password: v.password, passwordConfirm: v.passwordConfirm, ...optional },
       });
       setView({ kind: 'done', notified: r.telegramNotified });
     } catch (e) {
@@ -174,7 +183,43 @@ export default function RegisterTelegramPage() {
           {text('fullName', 'Full name', { autoComplete: 'name' })}
           {text('email', 'Email address', { type: 'email', autoComplete: 'email' })}
           {text('phone', 'Phone number', { type: 'tel', autoComplete: 'tel' }, 'For example +251911223344 or 0911223344')}
-          {text('nationality', 'Nationality (optional)')}
+          <FormField
+            control={form.control}
+            name="gender"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Gender (optional)</FormLabel>
+                <Select value={field.value} onValueChange={field.onChange}>
+                  <FormControl>
+                    <SelectTrigger className="w-full">
+                      <SelectValue placeholder="Select gender" />
+                    </SelectTrigger>
+                  </FormControl>
+                  <SelectContent>
+                    <SelectItem value="Male">Male</SelectItem>
+                    <SelectItem value="Female">Female</SelectItem>
+                    <SelectItem value="Other">Other</SelectItem>
+                  </SelectContent>
+                </Select>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+          {text('nationality', 'Nationality (optional)', { maxLength: 100 })}
+          {text('passportNo', 'Passport number (optional)', { autoComplete: 'off', autoCapitalize: 'characters', maxLength: 30 }, 'As printed in your passport. It is stored encrypted.')}
+          <FormField
+            control={form.control}
+            name="address"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Address (optional)</FormLabel>
+                <FormControl>
+                  <Textarea rows={2} maxLength={500} autoComplete="street-address" {...field} />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
           {text('password', 'Password', {}, 'At least 8 characters, with letters and numbers.')}
           {text('passwordConfirm', 'Confirm password')}
           <Button type="submit" size="lg" className="w-full" disabled={form.formState.isSubmitting}>

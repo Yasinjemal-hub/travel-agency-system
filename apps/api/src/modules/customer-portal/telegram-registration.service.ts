@@ -1,7 +1,10 @@
 import { BadRequestException, ConflictException, GoneException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../prisma/prisma.service';
+import { PassportCryptoService } from '../../common/crypto/passport-crypto.service';
+import { customerPassportColumns } from '../customers/customer-passport';
 import { generateLinkToken, hashToken, TOKEN_RE } from '../telegram-chats/telegram-chat-rules';
 import { recordEvent } from '../events/record-event';
 import { EVENT } from '../events/event-types';
@@ -36,7 +39,10 @@ export type StartOutcome =
 @Injectable()
 export class TelegramRegistrationService {
   private readonly log = new Logger(TelegramRegistrationService.name);
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly crypto: PassportCryptoService,
+  ) {}
 
   /** The bot's reply to a bare /start. Re-issuing a link revokes the previous active one (one active link per account). */
   async onStart(id: TelegramIdentity): Promise<StartOutcome> {
@@ -123,13 +129,18 @@ export class TelegramRegistrationService {
           throw err(ConflictException, 'TELEGRAM_ACCOUNT_ALREADY_LINKED', 'This Telegram account is already linked to a customer');
         }
 
+        const id = randomUUID(); // known up front: the passport ciphertext is bound to the row id
         const created = await tx.customer.create({
           data: {
+            id,
             fullName: dto.fullName,
             phone: dto.phone,
             email,
             emailNormalized,
             nationality: dto.nationality || null,
+            gender: dto.gender || null,
+            address: dto.address || null,
+            ...(dto.passportNo ? customerPassportColumns(this.crypto, id, dto.passportNo) : {}),
             passwordHash,
             registeredVia: 'TELEGRAM',
             registeredAt: now,

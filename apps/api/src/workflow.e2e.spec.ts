@@ -571,7 +571,7 @@ d('Phase 3 critical workflow (real app, real JWT, real PostgreSQL)', () => {
     expect(h.filter((e: any) => e.action === 'UPDATE').length).toBeGreaterThanOrEqual(2); // clear + restore, each recorded
   });
 
-  it('19. Customer messages: payment confirmed reaches the customer on Telegram, once, as plain text', async () => {
+  it('19. Customer messages: payment confirmed reaches the customer on Telegram, once', async () => {
     // the customer links Telegram (verified, active) and the app's real provider registry is given a fake provider
     chatId = BigInt(`8${Math.floor(Math.random() * 1e12)}`);
     await prisma.telegramChat.create({ data: { customerId, chatId, telegramUserId: chatId + 1n, status: 'active', isVerified: true, isActive: true, linkedAt: new Date() } });
@@ -601,7 +601,7 @@ d('Phase 3 critical workflow (real app, real JWT, real PostgreSQL)', () => {
     await app.get(CustomerDeliveryService).processDue(50, new Date(Date.now() + 1000));
     const sent = fakeTelegram.sent.filter((m) => m.body.includes(saleReference));
     expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({ channel: 'TELEGRAM', address: chatId.toString(), format: 'text' });
+    expect(sent[0]).toMatchObject({ channel: 'TELEGRAM', address: chatId.toString(), format: queued[0].parseMode === 'HTML' ? 'html' : 'text' });
     expect(sent[0].body).toMatch(/Payment received: .* ETB for booking/);
     expect(await prisma.notification.findUniqueOrThrow({ where: { id: queued[0].id } })).toMatchObject({ status: 'SENT', attempts: 1 });
     expect(await prisma.deliveryAttempt.count({ where: { targetId: queued[0].id, outcome: 'SENT' } })).toBe(1);

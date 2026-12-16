@@ -102,7 +102,9 @@ export const useCategories = () =>
   useQuery({
     queryKey: ['support', 'categories'],
     queryFn: ({ signal }) => apiFetch<{ data: { id: string; name: string }[] }>('/support-cases/categories', { signal }),
-    staleTime: 10 * 60_000,
+    // an administrator may have just added one, in another tab or on another computer
+    staleTime: 0,
+    refetchOnWindowFocus: true,
   });
 
 /** Sales of one customer, to link a case to a booking. */

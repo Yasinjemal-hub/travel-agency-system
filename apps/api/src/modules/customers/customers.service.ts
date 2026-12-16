@@ -28,6 +28,8 @@ import { Prisma, UserRole } from '@prisma/client';
 import { randomBytes, randomUUID } from 'crypto';
 import { hashToken } from '../telegram-chats/telegram-chat-rules';
 import { PassportCryptoService, maskPassport } from '../../common/crypto/passport-crypto.service';
+import { loginEmailColumns, rethrowEmailTaken } from './customer-login-email';
+import { CUSTOMER_PASSPORT_SCOPE, customerPassportColumns } from './customer-passport';
 
 const TELEGRAM_SUMMARY = {
   select: { chatId: true, username: true, status: true, linkedAt: true },
@@ -53,8 +55,6 @@ const SORT_COLUMNS: Record<CustomerSortField, string> = {
 /** Escape LIKE wildcards so user input is matched literally. */
 const escapeLike = (v: string) => v.replace(/[\\%_]/g, '\\$&');
 
-/** One scope for every customer: exact-match passport search needs the same number to hash the same everywhere. */
-const CUSTOMER_PASSPORT_SCOPE = 'customers';
 
 const bigintReplacer = (_k: string, v: unknown) => (typeof v === 'bigint' ? v.toString() : v);
 
@@ -103,8 +103,7 @@ export class CustomersService {
 
   /** Encrypted columns for a passport number: AES-256-GCM bound to this row, plus the keyed search hash. */
   private passportColumns(id: string, passportNumber: string) {
-    const normalized = this.crypto.normalize(passportNumber);
-    return { passportNoEnc: this.crypto.encrypt(normalized, id), passportHash: this.crypto.index(normalized, CUSTOMER_PASSPORT_SCOPE) };
+    return customerPassportColumns(this.crypto, id, passportNumber);
   }
 
   private plainPassport(row: { id: string; passportNoEnc?: string | null }): string | null {
@@ -574,6 +573,10 @@ export class CustomersService {
         for (const k of ['email', 'gender', 'nationality', 'address', 'notes'] as const) {
           if (dto[k] !== undefined && dto[k] !== before[k]) changes[k] = dto[k];
         }
+        if ('email' in changes && before.passwordHash) {
+          if (!dto.email) throw new BadRequestException({ code: 'LOGIN_EMAIL_REQUIRED', message: 'This customer signs in with this email address. Enter a new address instead of removing it' });
+          Object.assign(changes, await loginEmailColumns(tx, id, dto.email));
+        }
         // Passport: compared by its keyed hash (never by decrypting for a comparison); an empty value clears it.
         if (dto.passportNo !== undefined) {
           if (!dto.passportNo.trim()) {
@@ -603,6 +606,7 @@ export class CustomersService {
         return this.present(after);
       });
     } catch (err) {
+      rethrowEmailTaken(err);
       if (phone && this.isUniquePhoneViolation(err)) {
         const existing = await this.prisma.customer.findUnique({ where: { phone } });
         if (existing) throw this.duplicatePhone(existing, phone);

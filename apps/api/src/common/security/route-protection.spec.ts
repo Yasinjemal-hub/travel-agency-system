@@ -37,6 +37,7 @@ const PUBLIC: Record<string, string> = {
 const CUSTOMER_PORTAL = new Set([
   'GET portal/me',
   'GET portal/trips',
+  'PATCH portal/me',
   'PATCH portal/me/preferences',
   // Dashboard & Bookings
   'GET portal/dashboard',

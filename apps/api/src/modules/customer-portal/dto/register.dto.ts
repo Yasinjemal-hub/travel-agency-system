@@ -1,5 +1,5 @@
 import { Transform } from 'class-transformer';
-import { IsBoolean, IsEmail, IsNotEmpty, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import { IsBoolean, IsEmail, IsIn, IsNotEmpty, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
 import { normalizePhone } from '../../customers/dto/customer.dto';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
@@ -29,6 +29,17 @@ export class RegisterCustomerDto {
 
   @IsOptional() @IsString() @Transform(trim) @MaxLength(100)
   nationality?: string;
+
+  @IsOptional() @IsIn(['Male', 'Female', 'Other'], { message: 'Choose Male, Female or Other' })
+  gender?: string;
+
+  /** Stored encrypted; spaces and dashes are ignored. */
+  @IsOptional() @IsString() @Transform(({ value }) => (typeof value === 'string' ? value.replace(/[\s-]/g, '').toUpperCase() : value))
+  @Matches(/^(?=.*\d)[A-Z0-9]{5,20}$/, { message: 'Enter the passport number as printed in the passport (5 to 20 letters and digits)' })
+  passportNo?: string;
+
+  @IsOptional() @IsString() @Transform(trim) @MaxLength(500)
+  address?: string;
 }
 
 export class PortalLoginDto {
@@ -37,6 +48,20 @@ export class PortalLoginDto {
 
   @IsString() @IsNotEmpty() @MaxLength(200)
   password!: string;
+}
+
+/** What customers may change themselves. Name, phone and passport stay with the agency. */
+export class PortalProfileDto {
+  @IsOptional() @Transform(trim) @IsEmail({}, { message: 'Enter a valid email address' }) @MaxLength(255)
+  email?: string;
+
+  /** Empty removes the address. */
+  @IsOptional() @IsString() @Transform(trim) @MaxLength(500)
+  address?: string;
+
+  /** Needed only to change the email, because it is what the customer signs in with. */
+  @IsOptional() @IsString() @MaxLength(200)
+  currentPassword?: string;
 }
 
 export class PortalPreferencesDto {
