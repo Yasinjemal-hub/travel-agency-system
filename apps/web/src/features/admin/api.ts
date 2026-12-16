@@ -101,7 +101,7 @@ export const useSaveCategory = () => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, ...body }: { id?: string; name?: string; isActive?: boolean }) =>
-      apiFetch(`/support-cases/categories${id ? `/${id}` : ''}`, { method: id ? 'PATCH' : 'POST', body }),
+      apiFetch<{ id: string; name: string }>(`/support-cases/categories${id ? `/${id}` : ''}`, { method: id ? 'PATCH' : 'POST', body }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['support'] }),
   });
 };

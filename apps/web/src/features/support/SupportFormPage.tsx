@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { useForm, useWatch, type Resolver } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { AlertCircle } from 'lucide-react';
+import { AlertCircle, Plus } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { useAuth } from '@/auth/AuthProvider';
@@ -14,10 +14,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { applyApiErrors, errorText } from '@/lib/errors';
 import { formatCalendarDate } from '@/lib/format';
-import { SUPPORT_ASSIGNEE_ROLES } from '@/lib/permissions';
+import { SUPPORT_ASSIGNEE_ROLES, can } from '@/lib/permissions';
 import { CASE_PRIORITY, CHANNELS, CHANNEL_LABEL, type CasePriority } from '@/lib/workflow';
 import CustomerPicker from '../customers/CustomerPicker';
 import { StaffCombobox, useStaff } from '../shared/records';
+import AddCategoryDialog from './AddCategoryDialog';
 import { useCategories, useCreateCase, useCustomerSales } from './api';
 import { EMPTY_CASE, caseSchema, toCasePayload, type CaseFormValues } from './caseForm';
 
@@ -33,6 +34,7 @@ export default function SupportFormPage() {
   const categories = useCategories();
   const { allowed: canPickStaff } = useStaff([]);
   const [generalError, setGeneralError] = useState<string>();
+  const [addingCategory, setAddingCategory] = useState(false);
   const inFlight = useRef(false);
   const form = useForm<CaseFormValues>({
     resolver: zodResolver(caseSchema) as unknown as Resolver<CaseFormValues>,
@@ -164,7 +166,16 @@ export default function SupportFormPage() {
           <FormSection title="Handling" description="How urgent it is and who works on it." columns={3}>
             {select('priority', 'Priority', (Object.keys(CASE_PRIORITY) as CasePriority[]).map((p) => ({ value: p, label: CASE_PRIORITY[p].label })))}
             {select('channel', 'Reported via', CHANNELS.map((c) => ({ value: c, label: CHANNEL_LABEL[c] })))}
-            {select('categoryId', 'Category', (categories.data?.data ?? []).map((c) => ({ value: c.id, label: c.name })), { none: 'General', hint: 'Leave as General if none fits.' })}
+            {select('categoryId', 'Category', (categories.data?.data ?? []).filter((c) => c.name !== 'General').map((c) => ({ value: c.id, label: c.name })), {
+              none: 'General',
+              hint: can(user?.role, 'TEMPLATES_SETTINGS', 'CREATE') ? (
+                <Button type="button" variant="link" className="h-auto p-0" onClick={() => setAddingCategory(true)}>
+                  <Plus className="size-4" /> Add category
+                </Button>
+              ) : (
+                'Leave as General if none fits.'
+              ),
+            })}
             {canPickStaff && (
               <FormField
                 control={form.control}
@@ -189,6 +200,7 @@ export default function SupportFormPage() {
           </FormActions>
         </form>
       </Form>
+      {addingCategory && <AddCategoryDialog onClose={() => setAddingCategory(false)} onAdded={(id) => form.setValue('categoryId', id)} />}
     </>
   );
 }
