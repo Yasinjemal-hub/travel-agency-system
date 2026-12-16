@@ -1,5 +1,5 @@
 import { Injectable, ForbiddenException } from '@nestjs/common';
-import { InquiryStatus, PaymentStatus, Prisma, TicketStatus, UserRole } from '@prisma/client';
+import { InquiryStatus, PaymentStatus, Prisma, UserRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   AgentReportQueryDto,
@@ -10,6 +10,7 @@ import {
   SalesReportQueryDto,
 } from './dto/report-query.dto';
 import { toMoney } from './financial-summary';
+import { CLOSED_SALE_STATUSES } from '../sales/sale-status-machine';
 
 export interface PaginatedReportResult<T, S = any> {
   data: T[];
@@ -195,7 +196,7 @@ export class ReportsService {
     const inqWhere: Prisma.InquiryWhereInput = { customerId: { in: customerIds } };
     const saleWhere: Prisma.SaleWhereInput = {
       customerId: { in: customerIds },
-      ticketStatus: { notIn: [TicketStatus.CANCELLED] },
+      ticketStatus: { notIn: [...CLOSED_SALE_STATUSES] },
     };
 
     if (actor?.role === UserRole.SALES_AGENT) {
@@ -590,9 +591,8 @@ export class ReportsService {
     const endDate = parseEndDate(query.endDate);
     const interval = query.interval === 'day' ? 'day' : 'month';
 
-    const saleWhere: Prisma.SaleWhereInput = {
-      ticketStatus: { notIn: [TicketStatus.CANCELLED] },
-    };
+    // Closed bookings are not revenue, but the money taken and handed back for them is real and stays in the report.
+    const saleWhere: Prisma.SaleWhereInput = {};
 
     if (salesAgentId) saleWhere.salesAgentId = salesAgentId;
     if (query.currency) saleWhere.currency = query.currency;
@@ -609,6 +609,7 @@ export class ReportsService {
         saleDate: true,
         amountDue: true,
         currency: true,
+        ticketStatus: true,
       },
       orderBy: { saleDate: 'asc' },
     });
@@ -637,9 +638,13 @@ export class ReportsService {
     }
 
     // Interval grouping: YYYY-MM or YYYY-MM-DD
-    const intervalMap = new Map<string, { period: string; currency: string; salesCount: number; booked: Prisma.Decimal; received: Prisma.Decimal; refunded: Prisma.Decimal }>();
+    const intervalMap = new Map<string, { period: string; currency: string; salesCount: number; booked: Prisma.Decimal; received: Prisma.Decimal; refunded: Prisma.Decimal; outstanding: Prisma.Decimal }>();
 
     for (const s of sales) {
+      const closed = CLOSED_SALE_STATUSES.includes(s.ticketStatus);
+      const salePayments = paymentsBySale.get(s.id) || [];
+      if (closed && !salePayments.length) continue;
+
       const period = interval === 'day'
         ? s.saleDate.toISOString().slice(0, 10) // YYYY-MM-DD
         : s.saleDate.toISOString().slice(0, 7);  // YYYY-MM
@@ -654,21 +659,27 @@ export class ReportsService {
           booked: new Prisma.Decimal(0),
           received: new Prisma.Decimal(0),
           refunded: new Prisma.Decimal(0),
+          outstanding: new Prisma.Decimal(0),
         };
         intervalMap.set(key, item);
       }
 
-      item.salesCount++;
-      item.booked = item.booked.add(s.amountDue);
-
-      const salePayments = paymentsBySale.get(s.id) || [];
+      let netPaid = new Prisma.Decimal(0);
       for (const p of salePayments) {
         const amt = new Prisma.Decimal(p.amount);
+        netPaid = p.isRefund ? netPaid.sub(amt.abs()) : netPaid.add(amt);
         if (p.isRefund) {
           item.refunded = item.refunded.add(amt.isNegative() ? amt.neg() : amt);
         } else {
           item.received = item.received.add(amt);
         }
+      }
+      if (!closed) {
+        item.salesCount++;
+        item.booked = item.booked.add(s.amountDue);
+        // per booking, so one customer's overpayment never hides what another still owes
+        const owed = new Prisma.Decimal(s.amountDue).sub(netPaid);
+        if (owed.gt(0)) item.outstanding = item.outstanding.add(owed);
       }
     }
 
@@ -683,6 +694,7 @@ export class ReportsService {
           collectedRevenue: toMoney(item.received),
           refundedRevenue: toMoney(item.refunded),
           netRevenue: toMoney(netCollected),
+          outstandingRevenue: toMoney(item.outstanding),
         };
       })
       .sort((a, b) => a.period.localeCompare(b.period));
@@ -743,7 +755,7 @@ export class ReportsService {
     const inqWhere: Prisma.InquiryWhereInput = { assignedTo: { in: agentIds } };
     const saleWhere: Prisma.SaleWhereInput = {
       salesAgentId: { in: agentIds },
-      ticketStatus: { notIn: [TicketStatus.CANCELLED] },
+      ticketStatus: { notIn: [...CLOSED_SALE_STATUSES] },
     };
 
     if (startDate || endDate) {

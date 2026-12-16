@@ -122,7 +122,7 @@ export default function PaymentReportsPage() {
         const isRefund = row.original.isRefund;
         return (
           <span className={`font-bold tabular-nums ${isRefund ? 'text-destructive' : 'text-success'}`}>
-            {isRefund ? '-' : '+'}
+            {isRefund ? '' : '+'}
             {formatMoney(row.original.amount, row.original.currency)}
           </span>
         );
@@ -274,7 +274,7 @@ export default function PaymentReportsPage() {
             <div className="flex items-center justify-between pt-1">
               <span className="text-muted-foreground">{item.method.replace('_', ' ')}</span>
               <span className={`font-bold tabular-nums ${item.isRefund ? 'text-destructive' : 'text-success'}`}>
-                {item.isRefund ? '-' : '+'}
+                {item.isRefund ? '' : '+'}
                 {formatMoney(item.amount, item.currency)}
               </span>
             </div>

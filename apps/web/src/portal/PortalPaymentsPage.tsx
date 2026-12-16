@@ -185,7 +185,7 @@ export function PortalPaymentsPage() {
                   <span className="flex shrink-0 flex-col items-end gap-1">
                     <span className={cn('text-sm font-bold', p.isRefund ? 'text-rose-600' : 'text-slate-900')}>
                       {p.isRefund ? '-' : ''}
-                      {formatMoney(p.amount, p.currency)}
+                      {formatMoney(Math.abs(Number(p.amount)), p.currency)}
                     </span>
                     <PaymentStatus status={p.status} />
                   </span>

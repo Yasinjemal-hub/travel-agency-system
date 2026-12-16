@@ -142,7 +142,7 @@ export default function FinancialAnalyticsPage() {
         formattedValue: `${activeMetrics.unpaidCount} (${formatMoney(activeMetrics.unpaidAmountDue, currencyCode)})`,
       },
       {
-        label: 'Cancelled',
+        label: 'Cancelled or refunded',
         value: activeMetrics.cancelledCount,
         color: '#94A3B8',
         formattedValue: `${activeMetrics.cancelledCount} (${formatMoney(activeMetrics.cancelledAmountDue, currencyCode)})`,
@@ -430,7 +430,7 @@ export default function FinancialAnalyticsPage() {
                       </TableCell>
                       <TableCell className="text-right font-semibold tabular-nums">
                         <span className={isRefund ? 'text-destructive' : 'text-success'}>
-                          {isRefund ? '-' : '+'}
+                          {isRefund ? '' : '+'}
                           {formatMoney(p.amount, p.currency)}
                         </span>
                       </TableCell>

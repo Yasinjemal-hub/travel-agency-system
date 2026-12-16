@@ -933,7 +933,7 @@ function PaymentsTab({ sale, payments, available, loading, error, onRetry }: { s
               <div className="flex flex-wrap items-center gap-2 sm:flex-col sm:items-end">
                 <span className={cn('text-base font-semibold tabular-nums', p.isRefund && 'text-pink-700')}>
                   {p.isRefund ? '− ' : ''}
-                  {formatMoney(p.amount, p.currency)}
+                  {formatMoney(Math.abs(Number(p.amount)), p.currency)}
                 </span>
                 {can(user?.role, 'PAYMENTS', 'CREATE') && <UploadButton owner="payments" id={p.id} label="Add receipt" size="sm" />}
                 {canManage && p.status === 'PENDING' && (

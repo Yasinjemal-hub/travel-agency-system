@@ -307,7 +307,7 @@ export class PortalDataService {
       recentActivity.push({
         id: `pay-${p.id}`,
         type: 'PAYMENT',
-        title: p.isRefund ? `Refund Issued: ${p.amount} ${p.currency}` : `Payment Received: ${p.amount} ${p.currency}`,
+        title: p.isRefund ? `Refund Issued: ${p.amount.abs()} ${p.currency}` : `Payment Received: ${p.amount} ${p.currency}`,
         description: `Ref: ${p.paymentReference} for ${p.sale.reference} via ${p.method}`,
         timestamp: p.paidAt,
         status: p.status,

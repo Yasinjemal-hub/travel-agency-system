@@ -155,14 +155,14 @@ export function calculateSaleFinancialBreakdown(
   }
 
   const netPaid = grossReceived.sub(refunded);
-  const isCancelled = sale.ticketStatus === TicketStatus.CANCELLED;
+  const isClosed = sale.ticketStatus === TicketStatus.CANCELLED || sale.ticketStatus === TicketStatus.REFUNDED;
 
   let category: FinancialSaleCategory;
   let outstanding: Dec;
 
-  if (isCancelled) {
+  if (isClosed) {
     category = 'CANCELLED';
-    // Cancelled bookings void remaining receivable debt
+    // Cancelled and refunded bookings void remaining receivable debt
     outstanding = DecZero();
   } else if (netPaid.lte(0)) {
     category = 'UNPAID';

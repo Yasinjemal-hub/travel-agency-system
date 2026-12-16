@@ -306,13 +306,15 @@ export class ExportService {
         amount: p.amount,
         currency: p.currency,
         referenceNo: p.referenceNo || 'N/A',
-        paidDate: p.paidAt ? new Date(p.paidAt).toISOString().slice(0, 10) : 'N/A',
+        paidDate: p.paidAt ? new Date(new Date(p.paidAt).getTime() + 3 * 3_600_000).toISOString() /* Addis Ababa day, as on screen */.slice(0, 10) : 'N/A',
       })),
       summary: {
         'Total Transactions': result.total,
         ...Object.entries(result.summary?.totalsByCurrency || {}).reduce(
           (acc, [cur, val]: any) => ({
             ...acc,
+            [`Collected (${cur})`]: val.grossConfirmed,
+            [`Refunded (${cur})`]: val.refunded,
             [`Net Collected (${cur})`]: val.netCollected,
           }),
           {},
@@ -346,6 +348,7 @@ export class ExportService {
         { header: 'Collected Cash', key: 'collectedRevenue', width: 16 },
         { header: 'Refunds Issued', key: 'refundedRevenue', width: 16 },
         { header: 'Net Revenue', key: 'netRevenue', width: 16 },
+        { header: 'Outstanding', key: 'outstandingRevenue', width: 16 },
       ],
       rows: result.data.map((r: any) => ({
         period: r.period,
@@ -355,6 +358,7 @@ export class ExportService {
         collectedRevenue: r.collectedRevenue,
         refundedRevenue: r.refundedRevenue,
         netRevenue: r.netRevenue,
+        outstandingRevenue: r.outstandingRevenue,
       })),
     };
 

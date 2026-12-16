@@ -17,6 +17,7 @@ interface RevenueReportItem {
   currency: string;
   salesCount: number;
   totalSalesAmount: string;
+  refundedAmount: string;
   netCollectedAmount: string;
   outstandingAmount: string;
 }
@@ -90,6 +91,14 @@ export default function RevenueReportsPage() {
           {formatMoney(row.original.totalSalesAmount, row.original.currency)}
         </span>
       ),
+    },
+    {
+      id: 'refundedAmount',
+      header: 'Refunded',
+      accessorKey: 'refundedAmount',
+      enableSorting: false,
+      meta: { align: 'right' },
+      cell: ({ row }) => <span className="font-bold tabular-nums text-destructive">{formatMoney(row.original.refundedAmount, row.original.currency)}</span>,
     },
     {
       id: 'netCollectedAmount',
@@ -219,6 +228,7 @@ export default function RevenueReportsPage() {
               <span>Collected: {formatMoney(item.netCollectedAmount, item.currency)}</span>
               <span>Due: {formatMoney(item.outstandingAmount, item.currency)}</span>
             </div>
+            <div className="text-muted-foreground">Refunded: {formatMoney(item.refundedAmount, item.currency)}</div>
           </div>
         )}
       />

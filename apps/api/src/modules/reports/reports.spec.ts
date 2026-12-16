@@ -289,7 +289,19 @@ describe('Reports (Service & Controller)', () => {
         collectedRevenue: '100000.00',
         refundedRevenue: '0.00',
         netRevenue: '100000.00',
+        outstandingRevenue: '0.00',
       });
+    });
+
+    it('a refund shows as refunded money: owed again on an open booking, not owed on a closed one', async () => {
+      const day = new Date('2026-11-10T12:00:00Z');
+      const sale = (id: string, ticketStatus: string) => ({ id, saleDate: day, amountDue: new D(1000), currency: 'ETB', ticketStatus });
+      const pay = (saleId: string, amount: number, isRefund = false) => ({ saleId, amount: new D(amount), currency: 'ETB', isRefund, paidAt: day, status: PaymentStatus.CONFIRMED });
+      mockPrisma.sale.findMany.mockResolvedValue([sale('open', 'PAID'), sale('cancelled', 'CANCELLED'), sale('refunded', 'REFUNDED'), sale('overpaid', 'PAID'), sale('never-paid', 'CANCELLED')]);
+      mockPrisma.payment.findMany.mockResolvedValue([pay('open', 1000), pay('open', -300, true), pay('cancelled', 1000), pay('cancelled', -800, true), pay('refunded', 1000), pay('refunded', -1000, true), pay('overpaid', 1500)]);
+
+      const { data } = await service.getRevenueReport({ interval: 'month' }, { id: 'admin-1', role: UserRole.ADMIN });
+      expect(data).toEqual([{ period: '2026-11', currency: 'ETB', salesCount: 2, bookedRevenue: '2000.00', collectedRevenue: '4500.00', refundedRevenue: '2100.00', netRevenue: '2400.00', outstandingRevenue: '300.00' }]);
     });
   });
 

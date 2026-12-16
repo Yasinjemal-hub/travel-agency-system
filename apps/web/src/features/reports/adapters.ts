@@ -111,15 +111,14 @@ export const toAgentReport = (raw: Raw, size = 25) =>
 /** The revenue endpoint returns every period at once, so it is paged here. */
 export const toRevenueReport = (raw: Raw, page = 1, size = 25) => {
   const rows = (raw.data ?? []).map((r: any) => {
-    const booked = Number(r.bookedRevenue ?? 0);
-    const collected = Number(r.collectedRevenue ?? 0);
     return {
       period: r.period,
       currency: r.currency,
       salesCount: r.salesCount ?? 0,
       totalSalesAmount: r.bookedRevenue ?? '0.00',
       netCollectedAmount: r.netRevenue ?? '0.00',
-      outstandingAmount: Math.max(0, booked - collected).toFixed(2),
+      refundedAmount: r.refundedRevenue ?? '0.00',
+      outstandingAmount: r.outstandingRevenue ?? '0.00',
     };
   });
   rows.reverse(); // newest period first

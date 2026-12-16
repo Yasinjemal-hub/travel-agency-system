@@ -172,11 +172,11 @@ describe('FinancialSummary Pure Calculation Engine', () => {
 
       const result = calculateSaleFinancialBreakdown(sale, payments);
 
-      expect(result.category).toBe('UNPAID'); // netPaid <= 0
+      expect(result.category).toBe('CANCELLED'); // a refunded booking is closed: nothing is owed on it
       expect(result.grossReceived.toFixed(2)).toBe('60000.00');
       expect(result.refunded.toFixed(2)).toBe('60000.00');
       expect(result.netPaid.toFixed(2)).toBe('0.00');
-      expect(result.outstanding.toFixed(2)).toBe('60000.00');
+      expect(result.outstanding.toFixed(2)).toBe('0.00');
     });
 
     it('voids outstanding balance on a cancelled sale', () => {

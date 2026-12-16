@@ -450,7 +450,7 @@ export function PortalBookingDetailPage() {
                     </div>
                     <div className="text-right">
                       <div className={cn('font-bold', pm.isRefund ? 'text-rose-600' : 'text-slate-900')}>
-                        {pm.isRefund ? '-' : ''}{formatMoney(pm.amount, pm.currency)}
+                        {pm.isRefund ? '-' : ''}{formatMoney(Math.abs(Number(pm.amount)), pm.currency)}
                       </div>
                       <span className="text-[10px] font-semibold text-emerald-700">{pm.status}</span>
                     </div>

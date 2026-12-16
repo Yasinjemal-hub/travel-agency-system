@@ -203,7 +203,7 @@ export class AnalyticsService {
     currency?: string;
   }): Promise<MonthlySalesPerformance[]> {
     const where: Prisma.SaleWhereInput = {
-      ticketStatus: { notIn: [TicketStatus.CANCELLED] },
+      ticketStatus: { notIn: [TicketStatus.CANCELLED, TicketStatus.REFUNDED] },
     };
 
     if (params.startDate || params.endDate) {
@@ -352,7 +352,7 @@ export class AnalyticsService {
     const inqWhere: Prisma.InquiryWhereInput = { assignedTo: { in: agentIds } };
     const saleWhere: Prisma.SaleWhereInput = {
       salesAgentId: { in: agentIds },
-      ticketStatus: { notIn: [TicketStatus.CANCELLED] },
+      ticketStatus: { notIn: [TicketStatus.CANCELLED, TicketStatus.REFUNDED] },
     };
 
     if (params.startDate || params.endDate) {

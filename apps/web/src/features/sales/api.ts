@@ -221,7 +221,7 @@ function useSaleMutation<TBody, TResult = unknown>(fn: (body: TBody) => Promise<
   return useMutation({
     mutationFn: fn,
     onSuccess: () => {
-      for (const k of [['sales'], ['inquiries'], ['customers']]) qc.invalidateQueries({ queryKey: k });
+      for (const k of [['sales'], ['inquiries'], ['customers'], ['reports'], ['analytics'], ['dashboard']]) qc.invalidateQueries({ queryKey: k });
     },
     // A refused save is often a stale copy (another person changed the sale): reload it so the next try uses fresh data.
     onError: () => qc.invalidateQueries({ queryKey: keys.all }),
