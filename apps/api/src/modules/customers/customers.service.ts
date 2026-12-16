@@ -773,7 +773,7 @@ export class CustomersService {
         where: { customerId: id, ...(older && { createdAt: older }) },
         orderBy: { createdAt: 'desc' },
         take: limit,
-        select: { id: true, type: true, status: true, body: true, sentAt: true, createdAt: true },
+        select: { id: true, type: true, status: true, body: true, scheduledFor: true, sentAt: true, createdAt: true },
       }),
       this.prisma.incomingMessage.findMany({
         where: { customerId: id, ...(older && { receivedAt: older }) },

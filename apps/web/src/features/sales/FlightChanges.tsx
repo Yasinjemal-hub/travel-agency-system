@@ -35,12 +35,14 @@ export function Reminders({ saleId }: { saleId: string }) {
         <BellRing className="size-4 text-primary" aria-hidden /> Departure reminders
       </h3>
       {q.data.data.length === 0 ? (
-        <p className="text-sm text-muted-foreground">Reminders are scheduled when the tickets are issued.</p>
+        <p className="text-sm text-muted-foreground">When the tickets are issued, the reminder is set to go out before the flight (the hours are in Settings).</p>
       ) : (
         <ul className="divide-y rounded-lg border text-sm">
           {q.data.data.map((r) => (
             <li key={r.id} className="flex items-center justify-between gap-3 p-3">
               <span>
+                {r.status === 'QUEUED' && r.scheduledFor && new Date(r.scheduledFor) > new Date() && 'Will be sent '}
+                {r.status === 'SENT' && 'Sent '}
                 {formatDateTime(r.sentAt ?? r.scheduledFor ?? r.createdAt)}
                 {r.failureKind && <span className="text-muted-foreground"> · {failureText(r.failureKind)}</span>}
               </span>

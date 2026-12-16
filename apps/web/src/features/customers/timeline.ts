@@ -1,3 +1,4 @@
+import { formatDateTime } from '@/lib/format';
 import type { TimelineItem } from './types';
 
 export interface TimelineView {
@@ -58,6 +59,9 @@ export function describeTimelineItem(item: TimelineItem): TimelineView {
         detail: [snippet(d.subject, 100), d.status ? words(d.status) : ''].filter(Boolean).join(' · '),
       };
     case 'NOTIFICATION':
+      // A reminder is stored when the ticket is issued and goes out later: say when, so it does not look lost.
+      if (d.status === 'QUEUED' && d.scheduledFor && new Date(d.scheduledFor) > new Date())
+        return { color: 'blue', title: `Notification ${d.type ? words(d.type) : ''} (will be sent ${formatDateTime(d.scheduledFor)})`.replace('  ', ' '), detail: snippet(d.body) };
       return {
         color: d.status === 'FAILED' ? 'red' : 'gray',
         title: `Notification ${d.type ? words(d.type) : ''} (${d.status ? words(d.status) : 'unknown'})`.replace('  ', ' '),

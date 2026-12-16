@@ -41,6 +41,13 @@ describe('describeTimelineItem', () => {
     expect(describeTimelineItem(item('NOTIFICATION', { type: 'THANK_YOU', status: 'FAILED', body: 'b' })).color).toBe('red');
   });
 
+  it('says when a waiting reminder will be sent, and only while it is waiting', () => {
+    const n = (status: string, scheduledFor: string) => describeTimelineItem(item('NOTIFICATION', { type: 'PRE_DEPARTURE_REMINDER', status, body: 'b', scheduledFor })).title;
+    expect(n('QUEUED', '2099-01-03T06:00:00Z')).toBe('Notification pre departure reminder (will be sent 03/01/2099 09:00)');
+    expect(n('SENT', '2099-01-03T06:00:00Z')).toBe('Notification pre departure reminder (sent)');
+    expect(n('QUEUED', '2020-01-03T06:00:00Z')).toBe('Notification pre departure reminder (queued)');
+  });
+
   it('titles deactivation and reactivation entries', () => {
     expect(describeTimelineItem(item('AUDIT', { action: 'DEACTIVATE', actorName: 'Ann', changedFields: ['isActive'] }))).toMatchObject({
       title: 'Customer deactivated',
