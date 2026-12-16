@@ -14,6 +14,8 @@ export interface StandardReport {
   totals: Record<string, string | number>;
   /** The filters in force, as text, for the screen and the export header. */
   filters: string[];
+  /** What the airline and destination filters can be set to: everything sold in the period. Sales reports only. */
+  choices?: { airlines: string[]; destinations: string[] };
 }
 type Built = Omit<StandardReport, 'key' | 'title'>;
 interface Actor {
@@ -87,6 +89,9 @@ export function tripDestination(segments: Array<{ origin: string; destination: s
   }
   return best.destination;
 }
+
+/** A sale counts under the airline of its first flight. */
+const airlineOf = (s: { segments: Array<{ airline: string }> }) => s.segments[0]?.airline ?? 'Unknown';
 
 /** Sums kept apart by currency (SAL-10). */
 class Money {
@@ -185,6 +190,17 @@ export class StandardReportsService {
     };
   }
 
+  /** RPT-04 / RPT-05: the period's sales, narrowed by the same airline and destination the rows are grouped by. */
+  private async soldIn(q: StandardReportQueryDto, actor: Actor) {
+    const all = await this.liveSales(q, actor);
+    const distinct = (of: (s: (typeof all)[number]) => string) => [...new Set(all.map(of))].sort((a, b) => a.localeCompare(b));
+    return {
+      sales: all.filter((s) => (!q.airline || airlineOf(s) === q.airline) && (!q.destination || tripDestination(s.segments) === q.destination)),
+      choices: { airlines: distinct(airlineOf), destinations: distinct((s) => tripDestination(s.segments)) },
+      filters: [...(q.airline ? [`Airline: ${q.airline}`] : []), ...(q.destination ? [`Destination: ${q.destination}`] : [])],
+    };
+  }
+
   private liveSales(q: StandardReportQueryDto, actor: Actor) {
     return this.prisma.sale.findMany({
       where: { saleDate: dateRange(q), ticketStatus: { notIn: CANCELLED }, ...this.own(actor) },
@@ -219,7 +235,8 @@ export class StandardReportsService {
   // RPT-04: a sale counts once, under the airline of its first flight
   private async salesByAirline(q: StandardReportQueryDto, actor: Actor): Promise<Built> {
     const interval = q.interval ?? 'day';
-    const { groups, totals } = this.groupSales(await this.liveSales(q, actor), (s) => [periodOf(s.saleDate, interval), s.segments[0]?.airline ?? 'Unknown']);
+    const { sales, choices, filters } = await this.soldIn(q, actor);
+    const { groups, totals } = this.groupSales(sales, (s) => [periodOf(s.saleDate, interval), airlineOf(s)]);
     groups.sort((a, b) => a.parts[0].localeCompare(b.parts[0]) || a.parts[1].localeCompare(b.parts[1]) || a.currency.localeCompare(b.currency));
     return {
       columns: [
@@ -239,13 +256,15 @@ export class StandardReportsService {
         currency: g.currency,
       })),
       totals,
-      filters: [`Grouped by ${interval}`, 'Cancelled and refunded sales are not included'],
+      filters: [`Grouped by ${interval}`, ...filters, 'Cancelled and refunded sales are not included'],
+      choices,
     };
   }
 
   // RPT-05
   private async salesByDestination(q: StandardReportQueryDto, actor: Actor): Promise<Built> {
-    const { groups, totals } = this.groupSales(await this.liveSales(q, actor), (s) => [tripDestination(s.segments)]);
+    const { sales, choices, filters } = await this.soldIn(q, actor);
+    const { groups, totals } = this.groupSales(sales, (s) => [tripDestination(s.segments)]);
     groups.sort((a, b) => b.sales - a.sales || a.parts[0].localeCompare(b.parts[0]) || a.currency.localeCompare(b.currency));
     const airports = await this.prisma.airport.findMany({ where: { iataCode: { in: groups.map((g) => g.parts[0]) } }, select: { iataCode: true, city: true } });
     return {
@@ -266,7 +285,8 @@ export class StandardReportsService {
         currency: g.currency,
       })),
       totals,
-      filters: ['Cancelled and refunded sales are not included'],
+      filters: [...filters, 'Cancelled and refunded sales are not included'],
+      choices,
     };
   }
 

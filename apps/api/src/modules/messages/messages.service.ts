@@ -183,7 +183,7 @@ export class MessagesService {
         take: pageSize,
         select: {
           id: true, type: true, channel: true, status: true, subject: true, body: true, parseMode: true, scheduledFor: true, sentAt: true, attempts: true,
-          failureKind: true, relatedType: true, relatedId: true, broadcastId: true, createdAt: true, createdBy: true,
+          failureKind: true, error: true, telegramMessageId: true, relatedType: true, relatedId: true, broadcastId: true, createdAt: true, createdBy: true,
           customer: { select: { id: true, fullName: true } },
         },
       }),
@@ -192,8 +192,9 @@ export class MessagesService {
     const ids = [...new Set(rows.map((r) => r.createdBy).filter((x): x is string => !!x))];
     const users = ids.length ? await this.prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : [];
     return {
-      data: rows.map(({ parseMode, createdBy, ...r }) => ({
+      data: rows.map(({ parseMode, createdBy, telegramMessageId, ...r }) => ({
         ...r,
+        telegramMessageId: telegramMessageId?.toString() ?? null,
         body: parseMode === 'HTML' ? htmlToPlainText(r.body) : r.body,
         sentBy: users.find((u) => u.id === createdBy) ?? null,
         canRetry: r.status === 'FAILED',

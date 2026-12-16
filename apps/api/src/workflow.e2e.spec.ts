@@ -380,8 +380,8 @@ d('Phase 3 critical workflow (real app, real JWT, real PostgreSQL)', () => {
       call('POST', `/sales/${saleId}/passengers`, 'agent', { firstName, lastName: 'Bikila', passengerType, dateOfBirth: passengerType === 'adult' ? '1988-02-02' : passengerType === 'child' ? '2018-02-02' : day(-200), ...extra });
     const a2 = await mk('Almaz', 'adult', { passportNumber: 'EP9990001', passportExpiryDate: day(3000) });
     expect(a2.status).toBe(201);
-    expect((await mk('Dawit', 'child')).status).toBe(201);
-    expect((await mk('Selam', 'infant')).status).toBe(201);
+    expect((await mk('Dawit', 'child', { passportNumber: 'EP9990002', passportExpiryDate: day(3000) })).status).toBe(201);
+    expect((await mk('Selam', 'infant', { passportNumber: 'EP9990003', passportExpiryDate: day(3000) })).status).toBe(201);
     expect(JSON.stringify(a2.body)).not.toContain('EP9990001');
     const list = await call('GET', `/sales/${saleId}/passengers`, 'agent');
     expect(list.status).toBe(200);

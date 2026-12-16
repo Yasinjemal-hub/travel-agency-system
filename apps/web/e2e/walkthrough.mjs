@@ -363,6 +363,8 @@ async function main() {
   await fillIn(modalItem('Last name'), 'Tesfaye');
   await selectOpt(modalItem('Type'), 'Child');
   await pickDate(modalItem('Date of birth'), '12/03/2018');
+  await fillIn(modalItem('Passport number'), 'EP8800001');
+  await pickDate(modalItem('Passport expiry'), '12/03/2031');
   await page.locator('[role="dialog"]').getByRole('button', { name: 'Save', exact: true }).click();
   ok('passenger added', await toastHas('Passenger added'));
   // The same name and birth date again: refused, with the reason. The same name alone: confirmable as a different person.
@@ -372,6 +374,8 @@ async function main() {
   await fillIn(modalItem('Last name'), 'Tesfaye');
   await selectOpt(modalItem('Type'), 'Child');
   await pickDate(modalItem('Date of birth'), '12/03/2018');
+  await fillIn(modalItem('Passport number'), 'EP8800002');
+  await pickDate(modalItem('Passport expiry'), '12/03/2031');
   await page.locator('[role="dialog"]').getByRole('button', { name: 'Save', exact: true }).click();
   ok('same name and birth date is refused with the reason', await page.locator('[role="dialog"] [role="alert"]').filter({ hasText: 'same name and date of birth' }).waitFor({ timeout: 15000 }).then(() => true, () => false));
   await shot('04a-duplicate-refused');

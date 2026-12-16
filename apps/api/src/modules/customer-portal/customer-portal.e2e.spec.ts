@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { randomBytes } from 'crypto';
 import { Controller, Get, INestApplication, UseGuards, ValidationPipe } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { APP_GUARD } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { Test } from '@nestjs/testing';
@@ -13,7 +14,7 @@ import { PassportCryptoService } from '../../common/crypto/passport-crypto.servi
 import { testCrypto } from '../../common/crypto/testing/test-crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { HttpExceptionFilter } from '../../common/filters/http-exception.filter';
-import { resetRateLimits } from '../../common/rate-limit/rate-limit.guard';
+import { RateLimitGuard, resetRateLimits } from '../../common/rate-limit/rate-limit.guard';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { JwtStrategy } from '../auth/jwt.strategy';
 import { TelegramUpdateHandler } from '../integrations/telegram/telegram-update.handler';
@@ -116,7 +117,7 @@ d('Telegram registration and customer portal (real PostgreSQL)', () => {
     const mod = await Test.createTestingModule({
       imports: [ConfigModule.forRoot({ isGlobal: true }), PrismaModule, PassportModule],
       controllers: [RegistrationController, PortalController, StaffProbeController],
-      providers: [TelegramRegistrationService, CustomerAuthService, CustomerJwtStrategy, CustomerJwtGuard, PortalDataService, ReferenceService, { provide: PassportCryptoService, useValue: testCrypto() }, JwtStrategy, JwtAuthGuard, { provide: TelegramProvider, useValue: fakeTelegram }],
+      providers: [TelegramRegistrationService, CustomerAuthService, CustomerJwtStrategy, CustomerJwtGuard, PortalDataService, ReferenceService, { provide: PassportCryptoService, useValue: testCrypto() }, JwtStrategy, JwtAuthGuard, { provide: TelegramProvider, useValue: fakeTelegram }, { provide: APP_GUARD, useClass: RateLimitGuard }],
     }).compile();
     app = mod.createNestApplication();
     app.setGlobalPrefix('api/v1');

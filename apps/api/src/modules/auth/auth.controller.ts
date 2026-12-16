@@ -17,7 +17,7 @@ import { LoginDto } from './dto/login.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { RateLimit, RateLimitGuard } from '../../common/rate-limit/rate-limit.guard';
+import { RateLimit } from '../../common/rate-limit/rate-limit.guard';
 import { AllowWhilePasswordChangeRequired } from '../../common/decorators/allow-password-change.decorator';
 
 /** SEC-02: Secure unless explicitly running over plain http on a developer machine (COOKIE_INSECURE=true, never in production). */
@@ -44,7 +44,6 @@ export class AuthController {
   constructor(private authService: AuthService) {}
 
   @Post('login')
-  @UseGuards(RateLimitGuard)
   // Per client IP, in addition to the per-account lockout: stops password guessing across many accounts, and
   // stops one client from locking other people's accounts out by guessing wrong on purpose.
   @RateLimit({ scope: 'login', limit: 30, windowSeconds: 300 })
@@ -87,7 +86,6 @@ export class AuthController {
   }
 
   @Post('refresh')
-  @UseGuards(RateLimitGuard)
   @RateLimit({ scope: 'refresh', limit: 60, windowSeconds: 300 })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Refresh access token (SEC-02)' })

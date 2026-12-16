@@ -45,7 +45,7 @@ export class CustomersController {
   @Get()
   @RequirePermission('CUSTOMERS', 'READ')
   @ApiOperation({ summary: 'List and search customers (CUS-03)' })
-  findAll(@Query() query: CustomerFilterDto, @CurrentUser() user: { id: string }) {
+  findAll(@Query() query: CustomerFilterDto, @CurrentUser() user: { id: string; role: UserRole }) {
     return this.customersService.findAll(query, user);
   }
 
@@ -86,13 +86,13 @@ export class CustomersController {
   @SkipAutoAudit()
   @RequirePermission('CUSTOMERS', 'CREATE')
   @ApiOperation({ summary: 'Create new customer profile (CUS-01, CUS-02)' })
-  create(@Body() dto: CreateCustomerDto, @AuditCtx() audit: AuditContext) {
-    return this.customersService.create(dto, audit);
+  async create(@Body() dto: CreateCustomerDto, @AuditCtx() audit: AuditContext, @CurrentUser('role') role: UserRole) {
+    return this.customersService.forRole(await this.customersService.create(dto, audit), role);
   }
 
   @Get(':id')
   @RequirePermission('CUSTOMERS', 'READ')
-  @ApiOperation({ summary: 'Get customer profile with tabs and status (CUS-04, CUS-05). The passport number is masked; ?revealPassport=true shows it to roles that sell, and is audited' })
+  @ApiOperation({ summary: 'Get customer profile with tabs and status (CUS-04, CUS-05). Passport data is only for roles that sell (SEC-09): masked, or in full with ?revealPassport=true, which is audited' })
   findOne(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: { role: UserRole },
@@ -106,24 +106,26 @@ export class CustomersController {
   @SkipAutoAudit()
   @RequirePermission('CUSTOMERS', 'UPDATE')
   @ApiOperation({ summary: 'Update customer profile or deactivate (CUS-01, CUS-06)' })
-  update(
+  async update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateCustomerDto,
     @AuditCtx() audit: AuditContext,
+    @CurrentUser('role') role: UserRole,
   ) {
-    return this.customersService.update(id, dto, audit);
+    return this.customersService.forRole(await this.customersService.update(id, dto, audit), role);
   }
 
   @Patch(':id/status')
   @SkipAutoAudit()
   @RequirePermission('CUSTOMERS', 'UPDATE')
   @ApiOperation({ summary: 'Activate or deactivate a customer; history is kept (CUS-06)' })
-  setStatus(
+  async setStatus(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateCustomerStatusDto,
     @AuditCtx() audit: AuditContext,
+    @CurrentUser('role') role: UserRole,
   ) {
-    return this.customersService.setStatus(id, dto.isActive, audit);
+    return this.customersService.forRole(await this.customersService.setStatus(id, dto.isActive, audit), role);
   }
 
   @Delete(':id')

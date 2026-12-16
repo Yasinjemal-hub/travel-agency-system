@@ -47,6 +47,9 @@ export function manualInquiryTargets(from: InquiryStatus, role: Role | undefined
   return INQUIRY_TRANSITIONS[from].filter((s) => s !== 'ASSIGNED' && s !== 'PRICE_CONFIRMED' && s !== 'CONVERTED_TO_SALE');
 }
 
+/** How a status change is offered: once the options are sent, closing means the customer declined (table 3.2a). */
+export const inquiryTargetLabel = (from: InquiryStatus, to: InquiryStatus) => (from === 'RESPONSE_SENT' && to === 'CLOSED' ? 'Customer declined (close)' : INQUIRY_STATUS[to].label);
+
 export const isInquiryOpen = (s: InquiryStatus) => s !== 'CONVERTED_TO_SALE' && s !== 'CLOSED' && s !== 'CANCELLED';
 
 // ───────────────────────── Sales (ticket status) ─────────────────────────

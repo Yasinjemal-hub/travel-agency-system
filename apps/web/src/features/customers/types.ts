@@ -23,6 +23,8 @@ export interface Customer {
   dateOfBirth: string | null;
   nationality: string | null;
   passportNo: string | null;
+  /** SEC-09: this role may not see passport data. */
+  passportHidden?: boolean;
   passportExpiry: string | null;
   address: string | null;
   notes: string | null;

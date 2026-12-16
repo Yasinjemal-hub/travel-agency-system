@@ -97,7 +97,8 @@ d('Passenger Management API (real PostgreSQL)', () => {
   const withPassport = (n: string, over: Record<string, unknown> = {}) =>
     adult({ passportNumber: secret(n), passportExpiryDate: future(3650), ...over });
 
-  const add = (saleId: string, body: Record<string, unknown>, who: U = users.agentA) => call('POST', `/sales/${saleId}/passengers`, who, body);
+  const add = (saleId: string, body: Record<string, unknown>, who: U = users.agentA) =>
+    call('POST', `/sales/${saleId}/passengers`, who, { ...('passportNumber' in body || 'passportExpiryDate' in body ? {} : { passportNumber: secret(`T${randomUUID().slice(0, 12).replace(/-/g, '')}`), passportExpiryDate: future(3650) }), ...body });
 
   const auditRows = (entityId: string) => prisma.auditLog.findMany({ where: { entityId }, orderBy: [{ createdAt: 'asc' }] });
 
@@ -170,6 +171,13 @@ d('Passenger Management API (real PostgreSQL)', () => {
 
   // ───────────────────────── registration ─────────────────────────
   describe('POST /sales/:saleId/passengers', () => {
+    it('400: a passenger cannot be added without a passport number (SAL-02)', async () => {
+      const sale = await newSale();
+      const res = await call('POST', `/sales/${sale.id}/passengers`, users.agentA, adult());
+      expect([res.status, res.body.error.code]).toEqual([400, 'PASSPORT_NUMBER_REQUIRED']);
+      expect(await prisma.passenger.count({ where: { saleId: sale.id, firstName: 'Almaz' } })).toBe(0);
+    });
+
     it('201: registers a passenger; normalises the data, derives the full name, masks the passport', async () => {
       const sale = await newSale();
       const res = await add(sale.id, {
@@ -530,7 +538,9 @@ d('Passenger Management API (real PostgreSQL)', () => {
     });
 
     it('revealing a passenger without a passport writes no audit entry', async () => {
+      // Staff can no longer add one without a passport (SAL-02); older records and a lead copied from the customer may lack it.
       const bare = (await add(sale.id, adult({ firstName: 'Fasil' }))).body;
+      await prisma.passenger.update({ where: { id: bare.id }, data: { passportNumberEnc: null, passportHash: null, passportExpiryDate: null } });
       const res = await call('GET', `/passengers/${bare.id}?revealPassport=true`, users.manager);
       expect([res.status, res.body.passportNumber]).toEqual([200, null]);
       expect((await auditRows(bare.id)).map((a) => a.action)).toEqual(['CREATE']);

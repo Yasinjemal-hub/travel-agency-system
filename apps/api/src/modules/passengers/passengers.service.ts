@@ -434,6 +434,8 @@ export class PassengersService {
 
   /** POST /sales/:saleId/passengers */
   async create(saleId: string, dto: CreatePassengerDto, actor: PassengerActor) {
+    // SAL-02: staff record the passport with the passenger. (The lead passenger copied from the customer's profile may still lack one.)
+    if (!dto.passportNumber) throw bad('PASSPORT_NUMBER_REQUIRED', 'Enter the passport number of the passenger (SAL-02)');
     let result: { row: PassengerRow; warnings: PassengerWarning[] };
     try {
       result = await this.prisma.$transaction(async (tx) => {

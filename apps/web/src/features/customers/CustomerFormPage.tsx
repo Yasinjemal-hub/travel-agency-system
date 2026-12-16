@@ -229,7 +229,7 @@ export default function CustomerFormPage() {
             />
           </FormSection>
 
-          <FormSection title="Passport" description="Shown masked to most roles; stored encrypted.">
+          <FormSection title="Passport" description={customer.data?.passportHidden ? 'The stored passport is hidden for your role. Leave these empty to keep it.' : 'Stored encrypted; shown masked.'}>
             <FormField
               control={form.control}
               name="passportNo"

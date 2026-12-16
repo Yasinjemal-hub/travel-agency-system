@@ -1,7 +1,7 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Logger, Param, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Logger, Param, Post } from '@nestjs/common';
 import { ApiExcludeController } from '@nestjs/swagger';
 import { SkipAutoAudit } from '../../common/decorators/skip-audit.decorator';
-import { RateLimit, RateLimitGuard } from '../../common/rate-limit/rate-limit.guard';
+import { RateLimit } from '../../common/rate-limit/rate-limit.guard';
 import { structuredLog } from '../../common/logging/structured-log';
 import { TelegramProvider } from '../integrations/telegram/telegram.provider';
 import { RegisterCustomerDto } from './dto/register.dto';
@@ -24,7 +24,6 @@ export class RegistrationController {
   ) {}
 
   @Get(':token')
-  @UseGuards(RateLimitGuard)
   @RateLimit({ scope: 'register-check', limit: 60, windowSeconds: 300 })
   check(@Param('token') token: string) {
     return this.registration.peek(token);
@@ -32,7 +31,6 @@ export class RegistrationController {
 
   @Post(':token')
   @SkipAutoAudit()
-  @UseGuards(RateLimitGuard)
   @RateLimit({ scope: 'register-submit', limit: 10, windowSeconds: 900 })
   @HttpCode(HttpStatus.CREATED)
   async submit(@Param('token') token: string, @Body() dto: RegisterCustomerDto) {

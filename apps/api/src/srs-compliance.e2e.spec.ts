@@ -358,6 +358,18 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
       expect(dest.totals).toEqual(airline.totals);
     });
 
+    it('RPT-04 / RPT-05: one airline or one destination; rows, totals and choices agree', async () => {
+      const byAirline = await report('sales-by-airline', 'manager', '&airline=Emirates');
+      expect(byAirline.rows.map((r: any) => r.airline)).toEqual(['Emirates']);
+      expect(byAirline.totals).toEqual({ Sales: 1, Passengers: 1, 'Total (USD)': '300.00' });
+      expect(byAirline.choices).toEqual({ airlines: ['Emirates', 'Ethiopian Airlines'], destinations: ['DXB', 'NBO'] });
+      const byPlace = await report('sales-by-destination', 'manager', '&destination=NBO');
+      expect(byPlace.rows.map((r: any) => r.destination)).toEqual(['NBO']);
+      expect(byPlace.filters).toContain('Destination: NBO');
+      expect((await report('sales-by-airline', 'manager', '&destination=DXB&airline=Ethiopian%20Airlines')).totals).toEqual({ Sales: 1, Passengers: 1, 'Total (ETB)': '1000.10' });
+      expect((await report('sales-by-airline', 'agent2')).choices).toEqual({ airlines: ['Ethiopian Airlines'], destinations: ['NBO'] }); // own sales only
+    });
+
     it('a sales agent sees only their own sales', async () => {
       expect((await report('sales-by-airline', 'agent2')).totals).toEqual({ Sales: 1, Passengers: 1, 'Total (ETB)': '2000.20' });
     });
@@ -731,5 +743,75 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
       }),
     ).rejects.toThrow();
     expect((await prisma.auditLog.findUniqueOrThrow({ where: { id: entry.id } })).action).toBe(entry.action);
+  });
+
+  // ───────────── TC-E2E-001, TC-NFR-001 ─────────────
+
+  it('TG-06: issuing the tickets in the app leads to one reminder in the customer chat, 24 hours before departure (at once when closer)', async () => {
+    const { ProviderRegistry } = await import('./modules/integrations/common/provider-registry');
+    const { CustomerDeliveryService } = await import('./modules/notifications/delivery/customer-delivery.service');
+    const sent: Array<{ to: string; body: string }> = [];
+    app.get(ProviderRegistry).register({
+      name: 'fake', channel: NotificationChannel.TELEGRAM, isEnabled: () => true, health: async () => ({ ok: true }),
+      send: async (m: any) => ({ providerMessageId: String(sent.push({ to: String(m.address), body: m.body })) }),
+    } as any);
+    const delivery: any = app.get(CustomerDeliveryService);
+    delivery.throttle = { acquire: async () => 0 };
+
+    const issued = async (departAt: Date) => {
+      const c = await newCustomer('Reminded');
+      const chat = await link(c.id);
+      const s = await newSale(c.id, { pnr: 'ABC123' }, departAt);
+      const p = await call('POST', `/sales/${s.id}/payments`, 'finance', { amount: 1000, method: 'CASH' });
+      await call('PATCH', `/payments/${p.body.payment.id}/status`, 'finance', { status: 'CONFIRMED' });
+      const now = (await call('GET', `/sales/${s.id}`, 'agent')).body;
+      const tickets = now.passengers.map((x: any) => ({ passengerId: x.id, ticketNumber: String(chat.chatId).slice(-13).padStart(13, '7') }));
+      expect((await call('POST', `/sales/${s.id}/issue-tickets`, 'agent', { version: now.version, tickets })).status).toBeLessThan(300);
+      const reminders = async () => (await call('GET', `/sales/${s.id}/reminders`, 'agent')).body.data as any[];
+      const received = async () => {
+        const row = await prisma.notification.findFirstOrThrow({ where: { relatedId: s.id, type: 'PRE_DEPARTURE_REMINDER' } });
+        return sent.filter((m) => m.to === String(chat.chatId) && m.body === row.body).length;
+      };
+      return { reminders, received };
+    };
+
+    const departAt = new Date(Date.now() + 10 * 864e5);
+    const far = await issued(departAt);
+    expect((await far.reminders()).map((r) => [r.status, new Date(r.scheduledFor).getTime()])).toEqual([['QUEUED', departAt.getTime() - 864e5]]);
+    await delivery.processDue(500, new Date(departAt.getTime() - 864e5 - 60_000));
+    expect(await far.received()).toBe(0);
+    await delivery.processDue(500, new Date(departAt.getTime() - 864e5 + 60_000));
+    await delivery.processDue(500, new Date(departAt.getTime() - 864e5 + 120_000));
+    expect(await far.received()).toBe(1);
+    expect((await far.reminders()).map((r) => r.status)).toEqual(['SENT']);
+
+    const near = await issued(new Date(Date.now() + 10 * 3_600_000));
+    const { DomainEventsDispatcher } = await import('./modules/events/domain-events.dispatcher');
+    await app.get(DomainEventsDispatcher).processDue(1000, new Date(Date.now() + 1000)); // leave no payment or ticket event for another suite
+    await delivery.processDue(500, new Date(Date.now() + 1000));
+    expect(await near.received()).toBe(1);
+  });
+
+  it('SEC-01: five wrong passwords lock the account for 15 minutes; then the right password works again', async () => {
+    const email = `${TAG}-locked@test.local`;
+    const user = await prisma.user.create({ data: { name: `${TAG} locked`, email, passwordHash: await bcrypt.hash(PASSWORD, 4), role: 'SALES_AGENT', isActive: true, mustChangePassword: false } });
+    const login = async (password: string) => (await call('POST', '/auth/login', null, { email, password })).status;
+    for (let i = 0; i < 5; i++) expect(await login('Wrong#Pass999')).toBe(401);
+    expect(await login(PASSWORD)).toBe(403);
+    const { lockedUntil } = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
+    const minutes = (lockedUntil!.getTime() - Date.now()) / 60_000;
+    expect(minutes > 14 && minutes <= 15).toBe(true);
+    await prisma.user.update({ where: { id: user.id }, data: { lockedUntil: new Date(lockedUntil!.getTime() - 15 * 60_000) } }); // 15 minutes pass
+    expect(await login(PASSWORD)).toBe(200);
+    await prisma.user.update({ where: { id: user.id }, data: { isActive: false } });
+  });
+
+  it('SEC-01: one address gets the whole sign-in allowance (30 in 5 minutes): an attempt is counted once', async () => {
+    const { resetRateLimits } = await import('./common/rate-limit/rate-limit.guard');
+    resetRateLimits();
+    const tried: number[] = [];
+    for (let i = 0; i < 31; i++) tried.push((await call('POST', '/auth/login', null, { email: `${TAG}-nobody@test.local`, password: 'Wrong#Pass999' })).status);
+    resetRateLimits();
+    expect(tried.indexOf(429)).toBe(30);
   });
 });

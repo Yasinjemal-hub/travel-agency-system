@@ -22,7 +22,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { applyApiErrors, errorText } from '@/lib/errors';
 import { formatCalendarDate, formatDateTime, formatMoney, isoToEatParts } from '@/lib/format';
 import { SALES_ROLES, can, isManagerial } from '@/lib/permissions';
-import { CHANNEL_LABEL, INQUIRY_STATUS, TICKET_STATUS, isInquiryOpen, manualInquiryTargets, type InquiryStatus } from '@/lib/workflow';
+import { CHANNEL_LABEL, INQUIRY_STATUS, TICKET_STATUS, inquiryTargetLabel, isInquiryOpen, manualInquiryTargets, type InquiryStatus } from '@/lib/workflow';
 import { Field, HistoryTimeline, StaffCombobox, Why, useStaff } from '../shared/records';
 import {
   TRAVEL_CLASS_LABEL,
@@ -256,7 +256,7 @@ function HeaderActions({ inq, canWork, canUpdate }: { inq: InquiryDetail; canWor
           <DropdownMenuContent align="end" className="w-52">
             {targets.map((s) => (
               <DropdownMenuItem key={s} variant={s === 'CANCELLED' ? 'destructive' : 'default'} onSelect={() => (NEEDS_REASON.includes(s) ? setReasonFor(s) : change(s))}>
-                {INQUIRY_STATUS[s].label}
+                {inquiryTargetLabel(inq.status, s)}
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>
@@ -265,7 +265,7 @@ function HeaderActions({ inq, canWork, canUpdate }: { inq: InquiryDetail; canWor
       <ReasonDialog
         key={reasonFor ?? 'none'}
         open={!!reasonFor}
-        title={reasonFor ? `${INQUIRY_STATUS[reasonFor].label}: why?` : ''}
+        title={reasonFor ? `${inquiryTargetLabel(inq.status, reasonFor)}: why?` : ''}
         pending={status.isPending}
         onCancel={() => setReasonFor(null)}
         onConfirm={(reason) => reasonFor && change(reasonFor, reason)}

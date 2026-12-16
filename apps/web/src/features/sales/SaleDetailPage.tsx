@@ -58,7 +58,7 @@ import {
   editSaleSchema,
   fromSale,
   overpaidBy,
-  passengerSchema,
+  passengerFormSchema,
   paymentSchema,
   refundSchema,
   toPassengerPayload,
@@ -338,13 +338,13 @@ function SaleActions({ sale, canUpdate }: { sale: SaleDetail; canUpdate: boolean
   );
 }
 
-/** SAL-07: enter the e-ticket number (13 digits) for every passenger and the issue date (empty = now); the sale then becomes Ticket issued. */
+/** SAL-07: enter the e-ticket number (13 digits) for every passenger and the issue date (starts as now); the sale then becomes Ticket issued. */
 function IssueTicketsDialog({ sale, onClose }: { sale: SaleDetail; onClose: () => void }) {
   const issue = useIssueTickets(sale.id);
   const [numbers, setNumbers] = useState<Record<string, string>>(() =>
     Object.fromEntries(sale.passengers.map((p) => [p.id, p.ticketNumber ?? ''])),
   );
-  const [issuedAt, setIssuedAt] = useState<string>();
+  const [issuedAt, setIssuedAt] = useState<string | undefined>(() => new Date().toISOString());
   const clean = (v: string) => v.replace(/[\s-]/g, '');
   const invalid = sale.passengers.filter((p) => !/^[0-9]{13}$/.test(clean(numbers[p.id] ?? '')));
   const noPnr = !sale.pnr;
@@ -412,8 +412,8 @@ function IssueTicketsDialog({ sale, onClose }: { sale: SaleDetail; onClose: () =
               </Field>
             );
           })}
-          <Field label="Issue date" hint="Leave empty to use the current time">
-            {(fid) => <DateTimePicker id={fid} value={issuedAt} onChange={setIssuedAt} disabled={(d) => d > endOfTodayEat()} placeholder="Now" />}
+          <Field label="Issue date" error={issuedAt ? undefined : 'Enter the issue date'}>
+            {(fid) => <DateTimePicker id={fid} value={issuedAt} onChange={setIssuedAt} disabled={(d) => d > endOfTodayEat()} invalid={!issuedAt} />}
           </Field>
         </div>
 
@@ -421,7 +421,7 @@ function IssueTicketsDialog({ sale, onClose }: { sale: SaleDetail; onClose: () =
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button disabled={noPnr || noPassengers || invalid.length > 0 || issue.isPending} onClick={submit}>
+          <Button disabled={noPnr || noPassengers || !issuedAt || invalid.length > 0 || issue.isPending} onClick={submit}>
             {issue.isPending && <Loader2 className="size-4 animate-spin" aria-hidden />} Issue tickets
           </Button>
         </DialogFooter>
@@ -702,7 +702,7 @@ function PassengerDialog({ sale, passenger, onClose }: { sale: SaleDetail; passe
   const update = useUpdatePassenger();
   const confirm = useConfirm();
   const inFlight = useRef(false);
-  const form = useForm<PassengerValues>({ resolver: zodResolver(passengerSchema) as unknown as Resolver<PassengerValues>, defaultValues: passenger ? fromPassenger(passenger) : EMPTY_PASSENGER });
+  const form = useForm<PassengerValues>({ resolver: zodResolver(passengerFormSchema(!!passenger?.hasPassport)) as unknown as Resolver<PassengerValues>, defaultValues: passenger ? fromPassenger(passenger) : EMPTY_PASSENGER });
   const pending = add.isPending || update.isPending;
   const [refused, setRefused] = useState<string>();
 
@@ -836,7 +836,7 @@ function PassengerDialog({ sale, passenger, onClose }: { sale: SaleDetail; passe
             {text('nationality', 'Nationality', { maxLength: 3, placeholder: 'ETH', className: 'font-mono uppercase' }, undefined, true)}
             {text(
               'passportNumber',
-              'Passport number',
+              <>Passport number {!passenger?.hasPassport && Req}</>,
               { maxLength: 20, placeholder: passenger?.hasPassport ? (passenger.passportNumber ?? '••••••') : undefined, className: 'font-mono uppercase' },
               passenger?.hasPassport ? 'Leave empty to keep the stored number.' : undefined,
               true,
@@ -846,7 +846,7 @@ function PassengerDialog({ sale, passenger, onClose }: { sale: SaleDetail; passe
               name="passportExpiryDate"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Passport expiry</FormLabel>
+                  <FormLabel>Passport expiry {Req}</FormLabel>
                   <DatePicker id="pax-expiry" value={field.value} onChange={field.onChange} yearRange={[new Date().getFullYear() - 10, new Date().getFullYear() + 15]} />
                   <FormMessage />
                 </FormItem>

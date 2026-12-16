@@ -38,6 +38,8 @@ interface MessageRow {
   sentAt: string | null;
   attempts: number;
   failureKind: string | null;
+  error: string | null;
+  telegramMessageId: string | null;
   createdAt: string;
   customer: { id: string; fullName: string } | null;
   sentBy: { id: string; name: string } | null;
@@ -174,6 +176,8 @@ function History() {
             {TEMPLATE_TYPE_LABELS[m.type] ?? m.type} <span className="text-xs text-muted-foreground">({m.channel === 'EMAIL' ? 'e-mail' : 'Telegram'})</span>
           </summary>
           <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{m.body}</p>
+          {m.telegramMessageId && <p className="mt-2 text-xs text-muted-foreground">Telegram message ID: {m.telegramMessageId}</p>}
+          {m.error && m.error !== m.failureKind && <p className="mt-2 text-xs break-words text-destructive">Error: {m.error}</p>}
         </details>
       ),
     },
@@ -202,8 +206,8 @@ function History() {
           ]}
           onChange={(v) => update({ channel: v })}
         />
-        <DatePicker value={params.from} onChange={(v) => update({ from: v })} placeholder="From" />
-        <DatePicker value={params.to} onChange={(v) => update({ to: v })} placeholder="To" />
+        <DatePicker value={params.from} onChange={(v) => update({ from: v })} placeholder="From date" />
+        <DatePicker value={params.to} onChange={(v) => update({ to: v })} placeholder="To date" />
       </FilterBar>
       {params.broadcastId && <p className="mb-3 text-sm text-muted-foreground">Showing one broadcast. Clear the filters to see every message.</p>}
       <DataTable<MessageRow>
@@ -225,6 +229,7 @@ function History() {
               <div>
                 {customer(m)}
                 <div className="text-muted-foreground">{TEMPLATE_TYPE_LABELS[m.type] ?? m.type}</div>
+                <div className="text-xs text-muted-foreground">{formatDateTime(m.createdAt)}</div>
               </div>
               {status(m)}
             </div>

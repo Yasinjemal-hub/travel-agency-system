@@ -208,6 +208,13 @@ export const passengerSchema = z.object({
   passportExpiryDate: z.string().optional(),
 });
 
+/** SAL-02: the passport is required, unless the passenger already has one on file (the box then stays empty to keep it). */
+export const passengerFormSchema = (onFile: boolean) =>
+  passengerSchema.superRefine((v, ctx) => {
+    if (!onFile && blank(v.passportNumber)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['passportNumber'], message: 'Enter the passport number' });
+    if (blank(v.passportExpiryDate)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['passportExpiryDate'], message: 'Enter the expiry date' });
+  });
+
 /**
  * The API body. When editing, cleared optionals are sent as null; the passport number is only sent when typed,
  * because the stored one is shown masked and must not be overwritten with the mask.

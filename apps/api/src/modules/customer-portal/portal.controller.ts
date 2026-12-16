@@ -2,7 +2,7 @@ import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patc
 import { ApiExcludeController } from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import { SkipAutoAudit } from '../../common/decorators/skip-audit.decorator';
-import { RateLimit, RateLimitGuard } from '../../common/rate-limit/rate-limit.guard';
+import { RateLimit } from '../../common/rate-limit/rate-limit.guard';
 import { CustomerAuthService, CUSTOMER_REFRESH_TTL_MS } from './customer-auth.service';
 import { CustomerJwtGuard } from './customer-jwt.guard';
 import { PortalDataService } from './portal-data.service';
@@ -29,7 +29,6 @@ export class PortalController {
 
   @Post('auth/login')
   @SkipAutoAudit()
-  @UseGuards(RateLimitGuard)
   @RateLimit({ scope: 'portal-login', limit: 30, windowSeconds: 300 })
   @HttpCode(HttpStatus.OK)
   async login(@Body() dto: PortalLoginDto, @Res({ passthrough: true }) res: Response) {
@@ -40,7 +39,6 @@ export class PortalController {
 
   @Post('auth/refresh')
   @SkipAutoAudit()
-  @UseGuards(RateLimitGuard)
   @RateLimit({ scope: 'portal-refresh', limit: 60, windowSeconds: 300 })
   @HttpCode(HttpStatus.OK)
   async refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response) {

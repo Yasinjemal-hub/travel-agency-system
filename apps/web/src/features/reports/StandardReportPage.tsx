@@ -26,7 +26,11 @@ interface StandardReport {
   rows: Record<string, string | number | null>[];
   totals: Record<string, string | number>;
   filters: string[];
+  choices?: { airlines: string[]; destinations: string[] };
 }
+
+/** The values on offer, plus the chosen one when the period no longer has it. */
+const choiceOptions = (values: string[] = [], chosen?: string) => (chosen && !values.includes(chosen) ? [chosen, ...values] : values).map((v) => ({ value: v, label: v }));
 
 const INTERVALS = [
   { value: 'day', label: 'By day' },
@@ -50,6 +54,8 @@ function Report({ reportKey }: { reportKey: string }) {
     from: sp.get('from') ?? undefined,
     to: sp.get('to') ?? undefined,
     interval: def?.interval ? (sp.get('interval') ?? 'day') : undefined,
+    airline: def?.trip ? (sp.get('airline') ?? undefined) : undefined,
+    destination: def?.trip ? (sp.get('destination') ?? undefined) : undefined,
     customerId: def?.customer ? (sp.get('customerId') ?? undefined) : undefined,
   };
   const ready = allowed && (!def?.customer || !!query.customerId);
@@ -123,6 +129,16 @@ function Report({ reportKey }: { reportKey: string }) {
           <div className="w-40">
             <FilterSelect label="Group by" value={query.interval} onChange={(v) => set({ interval: v })} options={INTERVALS} />
           </div>
+        )}
+        {def.trip && (
+          <>
+            <div className="w-52">
+              <FilterSelect label="Airline" anyLabel="Any airline" value={query.airline} onChange={(v) => set({ airline: v })} options={choiceOptions(r?.choices?.airlines, query.airline)} />
+            </div>
+            <div className="w-44">
+              <FilterSelect label="Destination" anyLabel="Any destination" value={query.destination} onChange={(v) => set({ destination: v })} options={choiceOptions(r?.choices?.destinations, query.destination)} />
+            </div>
+          </>
         )}
       </div>
 

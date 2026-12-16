@@ -128,6 +128,15 @@ export class CustomersService {
   }
 
   /**
+   * SEC-09: passport data only reaches the roles that sell (the same rule as passengers). Every other role is told that it
+   * is hidden, not that it is missing.
+   */
+  forRole<T extends object>(customer: T, role?: UserRole): T & { passportHidden?: true } {
+    if (!role || hasPermission(role, 'SALES', 'UPDATE')) return customer;
+    return { ...customer, passportNo: null, passportExpiry: null, passportHidden: true };
+  }
+
+  /**
    * The 409 carries only what the caller needs to link to the existing profile (id, name, phone).
    * It must never include the rest of the record (passport, date of birth, address, notes).
    */
@@ -284,7 +293,7 @@ export class CustomersService {
    * GIN indexes are used; an OR with a relation subquery would force a seq scan.
    * Rows are then hydrated through Prisma in id order.
    */
-  async findAll(query: PaginationQueryDto & CustomerFilterDto, actor?: { id: string }) {
+  async findAll(query: PaginationQueryDto & CustomerFilterDto, actor?: { id: string; role?: UserRole }) {
     const {
       page = 1,
       pageSize = 25,
@@ -394,7 +403,7 @@ export class CustomersService {
 
     const vipAt = vipMinSales();
     // customerType is derived from the sales count (same rule as the customerType filter); the threshold is returned so the UI can explain it.
-    return { data: data.map((c) => ({ ...this.present(c), customerType: c._count.sales >= vipAt ? 'VIP' : 'REGULAR' })), total, page, pageSize, vipMinSales: vipAt };
+    return { data: data.map((c) => ({ ...this.forRole(this.present(c), actor?.role), customerType: c._count.sales >= vipAt ? 'VIP' : 'REGULAR' })), total, page, pageSize, vipMinSales: vipAt };
   }
 
   /**
@@ -464,7 +473,7 @@ export class CustomersService {
       });
     }
     return {
-      ...this.present(customer, reveal),
+      ...this.forRole(this.present(customer, reveal), actor?.role),
       notifications: customer.notifications.map(serializeNotification),
       telegramStatus,
     };

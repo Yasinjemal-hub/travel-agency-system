@@ -7,6 +7,7 @@ import {
   duplicatePassenger,
   editSaleBody,
   overpaidBy,
+  passengerFormSchema,
   passengerSchema,
   paymentSchema,
   refundSchema,
@@ -91,6 +92,11 @@ describe('passengers', () => {
     expect(issues(passengerSchema.safeParse({ ...pax, firstName: ' ' }))).toHaveProperty('firstName');
     expect(issues(passengerSchema.safeParse({ ...pax, nationality: 'ET' }))).toHaveProperty('nationality', '3 letters, e.g. ETH');
     expect(issues(passengerSchema.safeParse({ ...pax, passportNumber: 'AB-1' }))).toHaveProperty('passportNumber', '5–20 letters or digits');
+  });
+  it('SAL-02: a passport is required, unless one is already on file', () => {
+    expect(issues(passengerFormSchema(false).safeParse(pax))).toMatchObject({ passportNumber: 'Enter the passport number', passportExpiryDate: 'Enter the expiry date' });
+    expect(issues(passengerFormSchema(false).safeParse({ ...pax, passportNumber: 'EP12345', passportExpiryDate: '2031-01-01' }))).toEqual({});
+    expect(issues(passengerFormSchema(true).safeParse({ ...pax, passportExpiryDate: '2031-01-01' }))).toEqual({});
   });
   it('new passenger: empty optionals left out; passport number only sent when typed', () => {
     expect(toPassengerPayload(pax, false)).toEqual({ firstName: 'Liya', lastName: 'Tesfaye', passengerType: 'child', dateOfBirth: '2018-03-12' });

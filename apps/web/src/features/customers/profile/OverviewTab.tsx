@@ -74,9 +74,11 @@ export default function OverviewTab({ c }: { c: CustomerDetail }) {
 
         <Panel title="Travel documents" icon={<IdCard />}>
           <dl className="grid gap-4 sm:grid-cols-2">
-            <Field label="Passport number">{c.passportNo ? <span className="rounded bg-muted px-2 py-0.5 font-mono tracking-wider">{c.passportNo}</span> : <Missing text="No passport registered" />}</Field>
+            <Field label="Passport number">{c.passportHidden ? <Missing text="Hidden for your role" /> : c.passportNo ? <span className="rounded bg-muted px-2 py-0.5 font-mono tracking-wider">{c.passportNo}</span> : <Missing text="No passport registered" />}</Field>
             <Field label="Passport expiry">
-              {expiry ? (
+              {c.passportHidden ? (
+                <Missing text="Hidden for your role" />
+              ) : expiry ? (
                 <span className="inline-flex flex-wrap items-center gap-2">
                   {formatCalendarDate(expiry)}
                   {passportState === 'expired' && <span className="rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700 ring-1 ring-red-600/20 ring-inset">Expired</span>}

@@ -144,6 +144,17 @@ describe('customer passport: masked in every response', () => {
     expect(everything([patched, toggled])).not.toContain('portalhash');
   });
 
+  it.each([UserRole.FINANCE_OFFICER, UserRole.SUPPORT_AGENT])('SEC-09: %s gets no passport data at all, only that it is hidden', async (role) => {
+    const { service, prisma, seed } = setup();
+    prisma.customer.findUnique.mockImplementation(async () => rich({ ...seed(), passportExpiry: new Date('2031-01-01') }));
+    const one: any = await service.findOne(ID, { role });
+    expect(one).toMatchObject({ passportNo: null, passportExpiry: null, passportHidden: true });
+    prisma.$queryRaw.mockResolvedValueOnce([{ id: ID }]).mockResolvedValueOnce([{ total: 1 }]);
+    const list: any = await service.findAll({} as any, { id: 'u', role });
+    expect(list.data[0]).toMatchObject({ passportNo: null, passportHidden: true });
+    expect(everything([one, list])).not.toContain(MASKED);
+  });
+
   it('the mask never shows most of a short number', () => {
     expect(maskPassport('AB123')).toBe('***23');
     expect(maskPassport(NUMBER)).toBe('*****4567');

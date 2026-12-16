@@ -12,6 +12,7 @@ import {
   TICKET_EVIDENCE_REQUIRED,
   TICKET_TRANSITIONS,
   caseStatusTargets,
+  inquiryTargetLabel,
   manualInquiryTargets,
   saleStatusChoices,
 } from './workflow';
@@ -20,6 +21,11 @@ const same = (ui: Record<string, readonly string[]>, api: Record<string, readonl
   expect(Object.keys(ui).sort()).toEqual(Object.keys(api).sort());
   for (const k of Object.keys(api)) expect([k, [...ui[k]].sort()]).toEqual([k, [...api[k]].sort()]);
 };
+
+it('closing after the options were sent is offered as the customer declining', () => {
+  expect(inquiryTargetLabel('RESPONSE_SENT', 'CLOSED')).toBe('Customer declined (close)');
+  expect(inquiryTargetLabel('RESPONSE_SENT', 'CANCELLED')).toBe('Cancelled');
+});
 
 describe('status tables match the API state machines', () => {
   it('inquiries', () => same(INQUIRY_TRANSITIONS, API_INQUIRY));
