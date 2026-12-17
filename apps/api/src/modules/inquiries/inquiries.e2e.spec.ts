@@ -757,6 +757,47 @@ d('Inquiry Management API (real PostgreSQL)', () => {
       expect(await prisma.notification.count({ where: { relatedId: inq.id, type: 'PRICE_RESPONSE', status: 'QUEUED' } })).toBe(1);
       expect(await auditActions(inq.id)).toEqual(expect.arrayContaining(['OPTIONS_SENT']));
     });
+
+    // TC-INQ-013
+    const messages = (id: string) => prisma.notification.findMany({ where: { relatedId: id, type: 'PRICE_RESPONSE' }, orderBy: { createdAt: 'asc' } });
+    const send = (id: string) => call('POST', `/inquiries/${id}/send-options`, users.agentA);
+    const status = (id: string, to: string, who = users.agentA) => call('PATCH', `/inquiries/${id}/status`, who, { status: to, reason: 'Customer said no' });
+
+    it('a declined inquiry: options can no longer be sent or converted, and a message still waiting never goes out', async () => {
+      const inq = await inquiryIn('PRICE_CONFIRMED', { customerId: telegramCustomer });
+      expect((await send(inq.id)).status).toBe(200);
+      expect((await status(inq.id, 'CLOSED')).status).toBe(200);
+      expect((await messages(inq.id)).map((m) => m.status)).toEqual(['CANCELLED']);
+      const again = await send(inq.id);
+      expect([again.status, again.body.error.code]).toEqual([409, 'INQUIRY_CLOSED']);
+      expect((await call('POST', `/inquiries/${inq.id}/convert`, users.agentA, { optionId: inq.options[0].id })).status).toBe(409);
+      expect(await messages(inq.id)).toHaveLength(1);
+      const history = (await call('GET', `/inquiries/${inq.id}/history`, users.agentA)).body;
+      expect(JSON.stringify(history)).toContain('Customer said no');
+    });
+
+    it('a declined inquiry reopened by the manager: the same options reach the customer again', async () => {
+      const inq = await inquiryIn('PRICE_CONFIRMED', { customerId: telegramCustomer });
+      await send(inq.id);
+      await prisma.notification.updateMany({ where: { relatedId: inq.id }, data: { status: 'SENT', sentAt: new Date() } });
+      await status(inq.id, 'CLOSED');
+      expect((await messages(inq.id)).map((m) => m.status)).toEqual(['SENT']); // what was sent stays in the history
+      expect((await status(inq.id, 'IN_PROGRESS', users.manager)).status).toBe(200);
+      const again = await send(inq.id);
+      expect(again.status).toBe(200);
+      expect((await call('GET', `/inquiries/${inq.id}`, users.agentA)).body.status).toBe('RESPONSE_SENT');
+      expect((await messages(inq.id)).map((m) => m.status)).toEqual(['SENT', 'QUEUED']);
+      expect((await send(inq.id)).status).toBe(200); // a double click still sends once
+      expect(await messages(inq.id)).toHaveLength(2);
+    });
+
+    it('options that never reached the customer can be sent again', async () => {
+      const inq = await inquiryIn('PRICE_CONFIRMED', { customerId: telegramCustomer });
+      await send(inq.id);
+      await prisma.notification.updateMany({ where: { relatedId: inq.id }, data: { status: 'FAILED' } });
+      expect((await send(inq.id)).status).toBe(200);
+      expect((await messages(inq.id)).map((m) => m.status)).toEqual(['FAILED', 'QUEUED']);
+    });
   });
 
   // ───────────────────────── conversion (INQ-07) ─────────────────────────

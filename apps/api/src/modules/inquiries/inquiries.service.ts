@@ -14,7 +14,7 @@ import { InquiryStatus, Prisma, TripType, UserRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { recordEvent } from '../events/record-event';
 import { EVENT } from '../events/event-types';
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { ReferenceService } from '../../common/references/reference.service';
 import { hasPermission } from '../../common/constants/permissions.matrix';
 import { SalesService } from '../sales/sales.service';
@@ -613,6 +613,8 @@ export class InquiriesService {
         case InquiryStatus.CLOSED:
         case InquiryStatus.CANCELLED:
           data.nextFollowUpAt = null; // nothing left to follow up
+          // The customer declined (or the request is off): options still waiting to go out are not sent any more.
+          await tx.notification.updateMany({ where: { relatedType: 'inquiry', relatedId: id, type: 'PRICE_RESPONSE', status: 'QUEUED' }, data: { status: 'CANCELLED', nextAttemptAt: null } });
           break;
       }
 
@@ -845,42 +847,55 @@ export class InquiriesService {
     await this.prisma.$transaction(async (tx) => {
       const inquiry = await this.lockInquiry(tx, id);
       this.assertCanWork(inquiry, actor);
-      validateInquiryTransition(inquiry.status, InquiryStatus.RESPONSE_SENT, actor.role);
+      this.assertOpen(inquiry);
+      // A reopened inquiry still has its options: sending them confirms the price first, one legal step at a time (table 3.2a).
+      const steps = inquiry.status === InquiryStatus.RESPONSE_SENT ? [] : [...(stepsToPriceConfirmed(inquiry.status) ?? []), InquiryStatus.RESPONSE_SENT];
 
-      // The same options text for the same inquiry is queued once: a double click or a retried request cannot
-      // send the customer the same message twice. Changed options produce different text, so a new message.
-      const idempotencyKey = `inquiry.options:${id}:${createHash('sha256').update(preview.renderedText).digest('hex').slice(0, 16)}`;
-      const queued = await tx.notification.createMany({
-        data: [
-          {
-            type: 'PRICE_RESPONSE',
-            customerId: inquiry.customerId,
-            chatId: BigInt(preview.recipientChatId!),
-            subject: `Flight options ${inquiry.origin} → ${inquiry.destination} (${inquiry.reference})`,
-            body: outgoing.body,
-            parseMode: outgoing.parseMode,
-            templateId: outgoing.templateId,
-            status: 'QUEUED',
-            relatedType: 'inquiry',
-            relatedId: id,
-            idempotencyKey,
-            createdBy: actor.id,
-          },
-        ],
-        skipDuplicates: true,
+      // A double click or a retried request must not send the customer the same message twice: while the inquiry waits for an
+      // answer, the text that went out last is not queued again. It is sent again after a reopening, or if it never arrived.
+      const textKey = `inquiry.options:${id}:${createHash('sha256').update(preview.renderedText).digest('hex').slice(0, 16)}`;
+      const last = steps.length
+        ? null
+        : await tx.notification.findFirst({ where: { relatedType: 'inquiry', relatedId: id, type: 'PRICE_RESPONSE' }, orderBy: { createdAt: 'desc' }, select: { idempotencyKey: true, status: true } });
+      alreadyQueued = !!last?.idempotencyKey?.startsWith(textKey) && ['QUEUED', 'SENDING', 'SENT'].includes(last.status);
+      if (alreadyQueued) return;
+
+      const notification = await tx.notification.create({
+        data: {
+          type: 'PRICE_RESPONSE',
+          customerId: inquiry.customerId,
+          chatId: BigInt(preview.recipientChatId!),
+          subject: `Flight options ${inquiry.origin} → ${inquiry.destination} (${inquiry.reference})`,
+          body: outgoing.body,
+          parseMode: outgoing.parseMode,
+          templateId: outgoing.templateId,
+          status: 'QUEUED',
+          relatedType: 'inquiry',
+          relatedId: id,
+          idempotencyKey: `${textKey}:${randomUUID().slice(0, 8)}`,
+          createdBy: actor.id,
+        },
+        select: { id: true },
       });
-      const notification = await tx.notification.findUniqueOrThrow({ where: { idempotencyKey }, select: { id: true } });
-      alreadyQueued = queued.count === 0;
-      if (inquiry.status !== InquiryStatus.RESPONSE_SENT) {
+      let status = inquiry.status;
+      for (const next of steps) {
+        validateInquiryTransition(status, next, actor.role);
+        await this.auditStatus(tx, actor, id, status, next, 'Options sent via Telegram');
+        status = next;
+      }
+      if (steps.length) {
         await tx.inquiry.update({
           where: { id },
           data: { status: InquiryStatus.RESPONSE_SENT, respondedAt: inquiry.respondedAt ?? new Date() },
         });
-        await this.auditStatus(tx, actor, id, inquiry.status, InquiryStatus.RESPONSE_SENT, 'Options sent via Telegram');
       }
-      if (!alreadyQueued) await this.audit(tx, actor, 'OPTIONS_SENT', id, null, { notificationId: notification.id, channel: 'telegram', optionIds: preview.optionIds });
+      await this.audit(tx, actor, 'OPTIONS_SENT', id, null, { notificationId: notification.id, channel: 'telegram', optionIds: preview.optionIds });
     });
 
-    return { message: alreadyQueued ? 'These options were already queued for Telegram delivery' : 'Price options queued for Telegram delivery', preview };
+    return {
+      message: alreadyQueued ? 'Nothing new was sent: these options were already sent to the customer. Change an option to send a new message.' : 'Price options queued for Telegram delivery',
+      alreadyQueued,
+      preview,
+    };
   }
 }

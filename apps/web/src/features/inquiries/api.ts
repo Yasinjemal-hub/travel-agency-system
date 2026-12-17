@@ -206,7 +206,7 @@ export const useRemoveOption = (id: string) =>
 export const useAddInquiryNote = (id: string) =>
   useInquiryMutation((body: string) => apiFetch(`/inquiries/${id}/notes`, { method: 'POST', body: { body } }));
 export const useSendOptions = (id: string) =>
-  useInquiryMutation((optionIds: string[]) => apiFetch<{ message: string }>(`/inquiries/${id}/send-options`, { method: 'POST', body: { optionIds } }));
+  useInquiryMutation((optionIds: string[]) => apiFetch<{ message: string; alreadyQueued?: boolean }>(`/inquiries/${id}/send-options`, { method: 'POST', body: { optionIds } }));
 
 export const useConvertInquiry = (id: string) => {
   const qc = useQueryClient();

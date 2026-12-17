@@ -646,8 +646,9 @@ function SendOptionsDialog({ inq, onClose }: { inq: InquiryDetail; onClose: () =
 
   const viaTelegram = async () => {
     try {
-      const { message } = await send.mutateAsync(chosen);
-      toast.success(message); // says so when the same options were already queued and nothing new is sent
+      const { message, alreadyQueued } = await send.mutateAsync(chosen);
+      if (alreadyQueued) toast.warning(message); // the same options again: nothing new goes to the customer
+      else toast.success(message);
       onClose();
     } catch (e) {
       toast.error(errorText(e, 'Could not send the options.'));

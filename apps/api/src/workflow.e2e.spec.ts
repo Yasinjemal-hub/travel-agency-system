@@ -684,7 +684,7 @@ d('Phase 3 critical workflow (real app, real JWT, real PostgreSQL)', () => {
     const second = await call('POST', `/inquiries/${inq.body.id}/send-options`, 'agent');
     expect([first.status, second.status]).toEqual([200, 200]);
     expect(first.body.message).toBe('Price options queued for Telegram delivery');
-    expect(second.body.message).toBe('These options were already queued for Telegram delivery');
+    expect(second.body).toMatchObject({ alreadyQueued: true, message: expect.stringMatching(/^Nothing new was sent/) });
     const rows = await prisma.notification.findMany({ where: { relatedId: inq.body.id, type: 'PRICE_RESPONSE' } });
     expect(rows).toHaveLength(1);
     expect(rows[0].idempotencyKey).toMatch(/^inquiry\.options:/);
