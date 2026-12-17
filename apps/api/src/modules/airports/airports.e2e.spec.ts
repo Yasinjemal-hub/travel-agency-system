@@ -37,10 +37,14 @@ const TAG = `Apt2e${Date.now().toString(36)}`;
 // Unique 3-letter / 4-char codes per run so a leftover row can never collide.
 const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 let seq = 0;
-const iata = () => {
+const taken = new Set<string>(); // codes of the seeded airports, and those already handed out
+const iata = (): string => {
   const n = Date.now() % 17576;
   const v = (n + seq++ * 7) % 17576;
-  return letters[Math.floor(v / 676)] + letters[Math.floor(v / 26) % 26] + letters[v % 26];
+  const code = letters[Math.floor(v / 676)] + letters[Math.floor(v / 26) % 26] + letters[v % 26];
+  if (taken.has(code)) return iata();
+  taken.add(code);
+  return code;
 };
 
 d('Airport Management API (real PostgreSQL)', () => {
@@ -76,6 +80,7 @@ d('Airport Management API (real PostgreSQL)', () => {
   beforeAll(async () => {
     if (!/bench|tmp/i.test(new URL(url!).pathname)) throw new Error('Refusing: database name must contain "bench" or "tmp"');
     prisma = new PrismaClient({ datasourceUrl: url });
+    for (const a of await prisma.airport.findMany({ select: { iataCode: true } })) taken.add(a.iataCode);
     for (const [key, role] of [['admin', UserRole.ADMIN], ['manager', UserRole.MANAGER], ['agent', UserRole.SALES_AGENT], ['finance', UserRole.FINANCE_OFFICER]] as const) {
       const u = await prisma.user.create({
         data: { name: `${TAG} ${key}`, email: `${TAG}-${key}@test.local`.toLowerCase(), passwordHash: 'x', role, isActive: true, mustChangePassword: false },

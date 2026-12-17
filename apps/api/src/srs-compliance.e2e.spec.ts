@@ -238,6 +238,10 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
       // Telegram's real pace (40 ms between messages) would make this test take minutes; the throttle has its own tests.
       delivery.throttle = { acquire: async () => 0 };
     });
+    // The moving clock below can leave the 429 pause ahead of the real time (on a fast machine): later tests must not inherit it.
+    afterAll(() => {
+      delivery.pausedUntil.TELEGRAM = 0;
+    });
     /** Runs the worker with a moving clock until the broadcast has nothing waiting. */
     const drain = async (id: string) => {
       let now = Date.now() + 1000;
