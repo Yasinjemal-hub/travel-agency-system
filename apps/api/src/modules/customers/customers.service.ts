@@ -55,7 +55,6 @@ const SORT_COLUMNS: Record<CustomerSortField, string> = {
 /** Escape LIKE wildcards so user input is matched literally. */
 const escapeLike = (v: string) => v.replace(/[\\%_]/g, '\\$&');
 
-
 const bigintReplacer = (_k: string, v: unknown) => (typeof v === 'bigint' ? v.toString() : v);
 
 /** chatId is a BigInt, which JSON.stringify cannot serialize. */

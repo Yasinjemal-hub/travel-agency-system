@@ -19,6 +19,10 @@ jobs:
     name: Lint, Typecheck, Unit Tests & Build
     runs-on: ubuntu-latest
 
+    env:
+      # Prisma needs a well-formed address to validate the schema. Nothing in this job connects to a database.
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/ci_placeholder_no_database
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -118,10 +122,42 @@ jobs:
         run: npm run test:db --workspace=apps/api
 
       - name: Install Playwright Chromium for Web E2E
-        run: npx playwright-core install chromium --with-deps
+        run: |
+          npx playwright-core install chromium --with-deps
+          echo "CHROME_PATH=$(node -p "require('playwright-core').chromium.executablePath()")" >> "$GITHUB_ENV"
+
+      # The walkthrough drives the real website, so it needs its own database, API (3100) and web server (5174).
+      - name: Start an isolated API and website for Web E2E
+        env:
+          DATABASE_URL: postgresql://ci_test_user:ci_test_password@localhost:5432/travel_agency_bench_web?schema=public
+          SEED_ADMIN_PASSWORD: Seed#Admin123
+          PORT: '3100'
+          TELEGRAM_MODE: 'off'
+          EMAIL_PROVIDER: 'off'
+          REDIS_URL: ''
+          VITE_API_PROXY_TARGET: http://localhost:3100
+        run: |
+          export JWT_SECRET=$(openssl rand -hex 32)
+          export PASSPORT_ENCRYPTION_KEY_ID=ci PASSPORT_ENCRYPTION_KEY=$(openssl rand -base64 32) PASSPORT_INDEX_KEY=$(openssl rand -base64 32)
+          PGPASSWORD=ci_test_password createdb -h localhost -U ci_test_user travel_agency_bench_web
+          npm run db:deploy --workspace=apps/api
+          npm run db:seed --workspace=apps/api
+          npm run build --workspace=apps/api
+          (cd apps/api && nohup node dist/src/main > "$RUNNER_TEMP/api.log" 2>&1 &)
+          (cd apps/web && nohup npx vite --port 5174 --strictPort > "$RUNNER_TEMP/web.log" 2>&1 &)
+          curl -sf --retry 60 --retry-delay 2 --retry-all-errors -o /dev/null http://localhost:3100/api/v1/health
+          curl -sf --retry 60 --retry-delay 2 --retry-all-errors -o /dev/null http://localhost:5174/
+          node apps/web/e2e/activate-admin.mjs
 
       - name: Run Web E2E walkthrough
+        env:
+          E2E_ADMIN_PASSWORD: Walk#Admin456
+          E2E_DATABASE_URL: postgresql://ci_test_user:ci_test_password@localhost:5432/travel_agency_bench_web?schema=public
         run: npm run e2e --workspace=apps/web
+
+      - name: Show the API and website logs
+        if: failure()
+        run: tail -n 100 "$RUNNER_TEMP/api.log" "$RUNNER_TEMP/web.log" || true
 
   deploy-staging:
     name: Deploy to Staging

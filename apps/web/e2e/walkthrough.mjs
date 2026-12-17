@@ -146,7 +146,7 @@ async function main() {
     const combo = scope.locator('button[role="combobox"]');
     if (await combo.count()) {
       await combo.first().click();
-      if (typed) await page.getByPlaceholder('Type to search…').fill(typed);
+      if (typed) await page.getByPlaceholder('Type to search…').last().fill(typed);
       const item = page.locator('[cmdk-item], [role="listbox"] [role="option"]').filter({ hasText: optionText }).first();
       await item.waitFor({ timeout: 15000 });
       await item.click();
@@ -558,7 +558,7 @@ async function main() {
   ok('sales agent sees an unassigned inquiry is not theirs to work yet', await page.getByText(/unassigned\. Assign it to yourself/i).first().waitFor({ timeout: 15000 }).then(() => true, () => false), unassignedInquiry.reference ?? JSON.stringify(unassignedInquiry).slice(0, 120));
   ok('…gets no status menu or follow-up, only Assign to me', !(await page.getByRole('button', { name: /Change status/ }).isVisible()) && !(await page.getByRole('button', { name: 'Follow-up' }).isVisible()) && (await page.getByRole('button', { name: 'Assign to me' }).isVisible()));
   await go(WEB + '/inquiries/' + inquiryUrl.split('/').pop());
-  ok("another agent's inquiry is not shown to them", await page.getByText('Inquiry not found').first().waitFor({ timeout: 15000 }).then(() => true, () => false));
+  ok("another agent's inquiry is not shown to them", await page.getByText('Inquiry not available').first().waitFor({ timeout: 15000 }).then(() => true, () => false));
   await shot('12-agent-unassigned');
 
   // ── Admin: permanent delete of a customer without sales
