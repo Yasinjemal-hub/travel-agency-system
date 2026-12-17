@@ -60,7 +60,7 @@ jobs:
         run: npm run typecheck --workspace=apps/web
 
       - name: Run API unit tests
-        run: npm run test --workspace=apps/api
+        run: npm run test --workspace=apps/api -- --reporters=default --reporters=github-actions
 
       - name: Run Web unit tests
         run: npm run test --workspace=apps/web
@@ -119,7 +119,8 @@ jobs:
         run: npm run db:deploy --workspace=apps/api
 
       - name: Run API integration & E2E tests
-        run: npm run test:db --workspace=apps/api
+        # The second reporter puts every failed test and its reason on the run's summary page.
+        run: npm run test:db --workspace=apps/api -- --reporters=default --reporters=github-actions
 
       - name: Install Playwright Chromium for Web E2E
         run: |
