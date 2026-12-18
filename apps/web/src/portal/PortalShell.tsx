@@ -88,7 +88,7 @@ export function PortalShell() {
     <div className="flex h-full flex-col bg-gradient-to-b from-[#0B2D57] to-[#0A2342] px-4 py-6">
       {/* Brand */}
       <Link to="/portal/dashboard" onClick={onItemClick} className="px-2">
-        <YasinLogo variant="light" size="lg" subtitle="none" />
+        <YasinLogo variant="light" size="md" subtitle="none" />
       </Link>
 
       {/* Navigation */}
