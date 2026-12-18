@@ -10,19 +10,20 @@ interface YasinLogoProps {
   iconOnly?: boolean;
 }
 
-// The mark: a globe cut by two flight paths that join into the Y of Yasin, under an open sky. The paths narrow towards the
-// horizon. All edges end exactly on a circle of radius 48, so the gaps show whatever is behind.
+// The mark: an airplane climbing out of a circle. The circle is a crescent (radius 46 less an offset 42) that tapers to points
+// either side of the nose. The airplane is drawn nose up, then turned 45°. The shapes never touch, so one colour works too.
 // public/favicon.svg uses the same shapes.
-const SKY = 'M9.84 23.72C27.23 27.27 42.55 35.46 49.5 51C58.46 36.66 70.25 24.89 83.94 16.06A48 48 0 0 0 9.84 23.72Z';
-const LAND = 'M6.39 29.95C23.58 33.9 37.46 43.59 43.5 60C40.09 70.23 38.13 81.92 37.32 96.3A48 48 0 0 1 6.39 29.95ZM89.17 22.26C80.27 28.71 72.32 36.96 65.88 47C57.1 60.67 51.13 77.67 49.39 98A48 48 0 0 0 89.17 22.26Z';
+const CIRCLE = 'M95.89 46.77A46 46 0 1 1 53.23 4.11A42 42 0 1 0 95.89 46.77Z';
+const AIRPLANE = 'M0-47C3.7-47 5.8-40 5.8-32V-15L39 11.5C40.6 12.8 41 14 41 16V19.5L5.8 9L4.3 26.5L14.5 34.5V39.5L0 35.5L-14.5 39.5V34.5L-4.3 26.5L-5.8 9L-41 19.5V16C-41 14-40.6 12.8-39 11.5L-5.8-15V-32C-5.8-40-3.7-47 0-47Z';
+const AIRPLANE_POSITION = 'translate(57.07 42.93) rotate(45) scale(.88)';
 
 // The name as outlines (Outfit 600, OFL), 28 units high, so it looks the same whatever fonts a device has.
 const NAME = 'M11.55 17.21L0.72 0L6.97 0L15.37 13.78L11.79 13.78L20.19 0L26.37 0L15.41 17.21ZM10.83 28L10.83 14.3L16.29 14.3L16.29 28ZM26.29 28L37.56 0L41.98 0L53.21 28L47.44 28L38.75 5.02L40.75 5.02L31.94 28ZM32.26 22.78L32.26 18.24L47.32 18.24L47.32 22.78ZM66.48 28.4Q63.09 28.4 60.68 27.24Q58.27 26.09 56.32 23.78L59.9 20.19Q61.14 21.83 62.77 22.72Q64.4 23.62 66.75 23.62Q68.86 23.62 70.12 22.78Q71.37 21.95 71.37 20.47Q71.37 19.2 70.66 18.4Q69.94 17.6 68.77 17.05Q67.59 16.49 66.18 16.03Q64.76 15.57 63.35 14.98Q61.93 14.38 60.76 13.48Q59.58 12.59 58.87 11.17Q58.15 9.76 58.15 7.61Q58.15 5.06 59.39 3.27Q60.62 1.47 62.77 0.52Q64.92 -0.44 67.63 -0.44Q70.5 -0.44 72.81 0.64Q75.12 1.71 76.59 3.43L73.01 7.01Q71.77 5.66 70.48 5.02Q69.18 4.38 67.55 4.38Q65.68 4.38 64.6 5.1Q63.53 5.82 63.53 7.17Q63.53 8.32 64.24 9.04Q64.96 9.76 66.14 10.28Q67.31 10.79 68.73 11.27Q70.14 11.75 71.55 12.35Q72.97 12.94 74.14 13.9Q75.32 14.86 76.03 16.35Q76.75 17.84 76.75 20.03Q76.75 23.94 74 26.17Q71.25 28.4 66.48 28.4ZM83.4 28L83.4 0L88.82 0L88.82 28ZM96.94 28L96.94 0L100.73 0L102.36 5.42L102.36 28ZM116.3 28L99.69 6.49L100.73 0L117.34 21.51ZM116.3 28L114.75 22.74L114.75 0L120.2 0L120.2 28ZM144.74 28L144.74 0.6L150.2 0.6L150.2 28ZM135.82 4.82L135.82 0L159.12 0L159.12 4.82ZM169.23 16.29L169.23 12.07L175.73 12.07Q177.72 12.07 178.81 11.05Q179.91 10.04 179.91 8.24Q179.91 6.61 178.81 5.52Q177.72 4.42 175.73 4.42L169.23 4.42L169.23 0L176.2 0Q178.91 0 180.96 1.06Q183.02 2.11 184.15 3.94Q185.29 5.78 185.29 8.17Q185.29 10.63 184.15 12.45Q183.02 14.26 180.94 15.27Q178.87 16.29 176.13 16.29ZM165.25 28L165.25 0L170.67 0L170.67 28ZM180.55 28L171.31 15.89L176.28 14.34L187.12 28ZM189.63 28L200.9 0L205.32 0L216.55 28L210.78 28L202.09 5.02L204.09 5.02L195.28 28ZM195.6 22.78L195.6 18.24L210.66 18.24L210.66 22.78ZM227.86 28L216.83 0L222.69 0L231.21 22.66L228.94 22.66L237.54 0L243.32 0L232.17 28ZM249.37 28L249.37 0L254.79 0L254.79 28ZM253.35 28L253.35 23.22L268.85 23.22L268.85 28ZM253.35 16.01L253.35 11.39L267.45 11.39L267.45 16.01ZM253.35 4.78L253.35 0L268.65 0L268.65 4.78ZM275.74 28L275.74 0L281.16 0L281.16 28ZM279.72 28L279.72 23.18L293.98 23.18L293.98 28Z';
 
 const COLORS = {
-  light: { sky: '#38BDF8', land: '#FFFFFF', name: '#FFFFFF', subtitle: 'text-slate-300' },
-  color: { sky: '#1E9BE0', land: '#0B2D57', name: '#0B2D57', subtitle: 'text-slate-500' },
-  dark: { sky: '#102A43', land: '#102A43', name: '#102A43', subtitle: 'text-slate-600' },
+  light: { circle: '#38BDF8', airplane: '#FFFFFF', name: '#FFFFFF', subtitle: 'text-slate-300' },
+  color: { circle: '#1E9BE0', airplane: '#0B2D57', name: '#0B2D57', subtitle: 'text-slate-500' },
+  dark: { circle: '#102A43', airplane: '#102A43', name: '#102A43', subtitle: 'text-slate-600' },
 };
 
 const SIZES = {
@@ -40,8 +41,8 @@ export function YasinLogo({ className, variant = 'color', subtitle = 'system', s
   return (
     <div className={cn('flex items-center gap-2.5 select-none', className)}>
       <svg viewBox="2 2 96 96" className={cn(s.icon, 'shrink-0')} {...(iconOnly ? { role: 'img', 'aria-label': BRAND } : { 'aria-hidden': true })}>
-        <path d={SKY} fill={c.sky} />
-        <path d={LAND} fill={c.land} />
+        <path d={CIRCLE} fill={c.circle} />
+        <path d={AIRPLANE} transform={AIRPLANE_POSITION} fill={c.airplane} />
       </svg>
       {!iconOnly && (
         <div className="flex flex-col items-start gap-1.5">
