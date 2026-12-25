@@ -79,12 +79,13 @@ services:
       SMTP_FROM: ${SMTP_FROM:-}
       # Notification delivery queue (BullMQ). Unset = staff Telegram / e-mail copies are sent directly from the database.
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      # Attachments (SEC-08): on the volume below, which the backup job also copies.
+      UPLOAD_DIR: /app/uploads
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
-      UPLOAD_DIR: /app/uploads
     volumes:
       - file_uploads:/app/uploads
 
