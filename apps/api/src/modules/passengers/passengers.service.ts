@@ -571,4 +571,26 @@ export class PassengersService {
     }
     return { ...this.present(result.row, actor), warnings: result.warnings };
   }
+
+  /** DELETE /passengers/:id: only while passengers can still be added; whoever stays must still be a valid party (SAL-01). */
+  async remove(id: string, actor: PassengerActor) {
+    return this.prisma.$transaction(async (tx) => {
+      const notFound = `Passenger with ID ${id} not found`;
+      const owner = await tx.passenger.findUnique({ where: { id }, select: { saleId: true } });
+      if (!owner) throw new NotFoundException(notFound);
+      const sale = await this.lockSale(tx, owner.saleId, actor, notFound);
+      this.assertStatus(sale.ticketStatus, IDENTITY_EDITABLE, 'remove passengers');
+
+      // read again under the lock: somebody may have removed the same person a moment ago
+      const row = await tx.passenger.findUnique({ where: { id }, select: PASSENGER_SELECT });
+      if (!row) throw new NotFoundException(notFound);
+      const staying = await tx.passenger.findMany({ where: { saleId: sale.id, id: { not: id } }, select: { passengerType: true } });
+      validateComposition(staying.map((p) => p.passengerType));
+
+      await tx.passenger.delete({ where: { id } });
+      await this.audit(tx, actor, 'passengers', 'DELETE', id, this.snapshot(row, this.decryptSafe(row)), null);
+      await this.audit(tx, actor, 'sales', 'PASSENGER_REMOVED', sale.id, { passengerId: id, name: row.fullName, passengerType: row.passengerType }, null);
+      return { id, removed: true };
+    }, LOCKING_TX);
+  }
 }

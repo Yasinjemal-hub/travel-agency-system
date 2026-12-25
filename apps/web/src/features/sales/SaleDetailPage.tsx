@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { useForm, useWatch, type Resolver } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { AlertTriangle, Ban, Check, ChevronDown, CircleDollarSign, Clock, CreditCard, Loader2, Pencil, Plane, Plus, Receipt, Undo2, UserPlus, Users, Wallet, X } from 'lucide-react';
+import { AlertTriangle, Ban, Check, ChevronDown, CircleDollarSign, Clock, CreditCard, Loader2, Pencil, Plane, Plus, Receipt, Trash2, Undo2, UserPlus, Users, Wallet, X } from 'lucide-react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { useAuth } from '@/auth/AuthProvider';
@@ -35,6 +35,7 @@ import {
   PAYMENT_STATE_LABEL,
   useAddPassenger,
   missingPassengers,
+  useRemovePassenger,
   useIssueTickets,
   usePaymentStatus,
   useRecordPayment,
@@ -665,6 +666,18 @@ function FlightList({ segments }: { segments: Segment[] }) {
 
 function PassengersTab({ sale, canUpdate }: { sale: SaleDetail; canUpdate: boolean }) {
   const [editing, setEditing] = useState<Passenger | 'new' | null>(null);
+  const remove = useRemovePassenger();
+  const confirm = useConfirm();
+  const canRemove = canUpdate && sale.passengers.length > 1 && ['RESERVED', 'PAYMENT_PENDING', 'PAID'].includes(sale.ticketStatus);
+  const removePassenger = async (p: Passenger) => {
+    if (!(await confirm({ title: `Remove ${p.fullName}?`, description: 'They are taken off this sale. The price does not change.', confirmText: 'Remove', destructive: true }))) return;
+    try {
+      await remove.mutateAsync(p.id);
+      toast.success('Passenger removed');
+    } catch (e) {
+      toast.error(errorText(e, 'Could not remove the passenger.'));
+    }
+  };
   const missing = ['RESERVED', 'PAYMENT_PENDING', 'PAID'].includes(sale.ticketStatus) ? missingPassengers(sale) : 0;
   return (
     <>
@@ -705,9 +718,16 @@ function PassengersTab({ sale, canUpdate }: { sale: SaleDetail; canUpdate: boole
                 </div>
               </div>
               {canUpdate && (
-                <Button variant="ghost" size="icon" aria-label={`Edit ${p.fullName}`} onClick={() => setEditing(p)}>
-                  <Pencil className="size-4" />
-                </Button>
+                <div className="flex shrink-0 gap-1">
+                  <Button variant="ghost" size="icon" aria-label={`Edit ${p.fullName}`} onClick={() => setEditing(p)}>
+                    <Pencil className="size-4" />
+                  </Button>
+                  {canRemove && (
+                    <Button variant="ghost" size="icon" className="text-destructive hover:text-destructive" aria-label={`Remove ${p.fullName}`} disabled={remove.isPending} onClick={() => removePassenger(p)}>
+                      <Trash2 className="size-4" />
+                    </Button>
+                  )}
+                </div>
               )}
             </li>
           ))}

@@ -7,6 +7,7 @@ import { CustomerPortalModule } from '../customer-portal/customer-portal.module'
 import { ConversationsService } from './conversations.service';
 import { ConversationEventsService } from './conversation-events.service';
 import { ConversationsController } from './conversations.controller';
+import { TelegramSendController } from './telegram-send.controller';
 import { PortalConversationsController } from './portal-conversations.controller';
 
 @Module({
@@ -16,7 +17,7 @@ import { PortalConversationsController } from './portal-conversations.controller
     forwardRef(() => TelegramModule),
     forwardRef(() => CustomerPortalModule),
   ],
-  controllers: [ConversationsController, PortalConversationsController],
+  controllers: [ConversationsController, TelegramSendController, PortalConversationsController],
   providers: [ConversationsService, ConversationEventsService, ReferenceService],
   exports: [ConversationsService, ConversationEventsService],
 })

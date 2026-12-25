@@ -744,6 +744,55 @@ d('Passenger Management API (real PostgreSQL)', () => {
   });
 
   // ───────────────────────── nothing leaks ─────────────────────────
+  describe('DELETE /passengers/:id: a passenger added by mistake (SAL-02)', () => {
+    const remove = (id: string, who: U | null = users.agentA) => call('DELETE', `/passengers/${id}`, who);
+    const sale2 = async () => {
+      const sale = await newSale();
+      const extra = (await add(sale.id, withPassport('RM1234567'))).body;
+      return { sale, lead: sale.passengers[0].id as string, extra: extra.id as string };
+    };
+
+    it('removes the person and records who did it, without the passport number', async () => {
+      const { sale, lead, extra } = await sale2();
+      const r = await remove(extra);
+      expect([r.status, r.body]).toEqual([200, { id: extra, removed: true }]);
+      expect((await call('GET', `/sales/${sale.id}`, users.agentA)).body.passengers.map((p: any) => p.id)).toEqual([lead]);
+      expect((await remove(extra)).status).toBe(404);
+      const own = await auditRows(extra);
+      expect(own[own.length - 1]).toMatchObject({ action: 'DELETE', userId: users.agentA.id, after: null });
+      const onSale = (await auditRows(sale.id)).filter((a) => a.action === 'PASSENGER_REMOVED');
+      expect(onSale).toHaveLength(1);
+      expect(JSON.stringify([own, onSale])).not.toContain('RM1234567');
+      expect((await add(sale.id, withPassport('RM1234567'))).status).toBe(201); // the same passport can be entered again
+    });
+
+    it('a sale keeps at least one adult, and an adult for every infant (SAL-01)', async () => {
+      const sale = await newSale();
+      const lead = sale.passengers[0].id;
+      expect((await remove(lead)).body.error.code).toBe('INVALID_PASSENGERS');
+      const second = (await add(sale.id, adult({ firstName: 'Second' }))).body.id;
+      for (const firstName of ['Babyone', 'Babytwo']) expect((await add(sale.id, adult({ firstName, passengerType: 'infant' }))).status).toBe(201);
+      expect((await remove(second)).body.error.code).toBe('INVALID_PASSENGERS');
+      expect(await prisma.passenger.count({ where: { saleId: sale.id } })).toBe(4);
+    });
+
+    it('not once tickets are issued or the sale is closed', async () => {
+      const { sale, extra } = await sale2();
+      for (const ticketStatus of ['TICKET_ISSUED', 'TRAVEL_COMPLETED', 'CANCELLED'] as const) {
+        await prisma.sale.update({ where: { id: sale.id }, data: { ticketStatus, cancelledAt: new Date() } });
+        const r = await remove(extra);
+        expect([r.status, r.body.error.code]).toEqual([409, 'SALE_LOCKED']);
+      }
+    });
+
+    it('only for those who may edit the sale (table 3.8a)', async () => {
+      const { extra } = await sale2();
+      expect((await remove(extra, users.agentB)).status).toBe(404);
+      for (const who of [users.support, users.finance, null]) expect((await remove(extra, who)).status).toBe(403);
+      expect((await remove(extra, users.manager)).status).toBe(200);
+    });
+  });
+
   describe('passport numbers never leak', () => {
     it('GET /customers/:id (any role) shows passengers by name and type only', async () => {
       const sale = await newSale({ customerId: passportCustomer });

@@ -12,6 +12,7 @@ import { useDeleteCustomer, useSetCustomerActive } from '../api';
 import type { CustomerDetail } from '../types';
 import MergeDialog from './MergeDialog';
 import SendEmailDialog from './SendEmailDialog';
+import SendTelegramDialog from './SendTelegramDialog';
 
 /**
  * Header actions of the customer profile. Each action shows only when the role may perform it (the API enforces the
@@ -70,6 +71,7 @@ export default function CustomerActions({ c }: { c: CustomerDetail }) {
           <ArrowLeft className="size-4" /> Back
         </Link>
       </Button>
+      <SendTelegramDialog c={c} />
       <SendEmailDialog c={c} />
       {canUpdate && (
         <Button asChild>

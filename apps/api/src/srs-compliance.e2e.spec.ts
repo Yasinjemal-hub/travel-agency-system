@@ -660,6 +660,79 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
     });
   });
 
+  // ───────────── table 3.8a "Send Telegram to one customer" ─────────────
+
+  describe('POST /notifications/send: a first message to one customer', () => {
+    const send = (who: Who | null, customerId: string, message = 'Your passport copy is missing', clientTempId?: string) => call('POST', '/notifications/send', who, { customerId, message, ...(clientTempId ? { clientTempId } : {}) });
+    const linked = async (name: string) => {
+      const c = await newCustomer(name);
+      await link(c.id);
+      return c.id;
+    };
+    const chats = (customerId: string) => prisma.conversation.findMany({ where: { customerId }, include: { messages: true } });
+
+    it('opens a chat owned by the sender and queues the message; the answer comes back to them', async () => {
+      const id = await linked('First');
+      const r = await send('agent', id);
+      expect(r.status).toBe(201);
+      const [conv, ...more] = await chats(id);
+      expect(more).toEqual([]);
+      expect(r.body).toMatchObject({ conversationId: conv.id, message: { body: 'Your passport copy is missing', telegramDeliveryStatus: 'QUEUED' } });
+      expect(conv).toMatchObject({ assignedTo: ids.agent, status: 'PENDING', agentUnreadCount: 0 });
+      expect(await prisma.notification.findMany({ where: { customerId: id } })).toEqual([expect.objectContaining({ status: 'QUEUED', body: 'Your passport copy is missing', createdBy: ids.agent })]);
+
+      const { ConversationsService } = await import('./modules/conversations/conversations.service');
+      const answer = await app.get(ConversationsService).handleInboundTelegram(id, 'Here it is');
+      expect(answer).toMatchObject({ isNew: false, conversation: { id: conv.id } });
+      expect((await call('GET', `/conversations/${conv.id}`, 'support')).status).toBe(404); // the chat rule applies
+    });
+
+    it('SEC-05: is in the audit log, without the text', async () => {
+      const id = await linked('Audited');
+      const { conversationId } = (await send('support', id, 'private words')).body;
+      const rows = await prisma.auditLog.findMany({ where: { entityId: conversationId } });
+      expect(rows.map((x) => [x.action, x.userId])).toEqual([['TELEGRAM_SENT', ids.support]]);
+      expect(JSON.stringify(rows)).not.toContain('private words');
+    });
+
+    it('continues an open chat instead of starting another; a double click sends once', async () => {
+      const id = await linked('Again');
+      await send('agent', id, 'one', 'k1');
+      await send('agent', id, 'one', 'k1');
+      await send('agent', id, 'two', 'k2');
+      const all = await chats(id);
+      expect(all).toHaveLength(1);
+      expect(all[0].messages.map((m) => m.body).sort()).toEqual(['one', 'two']);
+      const twice = await linked('Race');
+      await Promise.all([send('agent', twice, 'a', 'x1'), send('agent', twice, 'b', 'x2')]);
+      expect(await chats(twice)).toHaveLength(1);
+    });
+
+    it("an agent does not write into a colleague's chat; a manager may", async () => {
+      const id = await linked('Owned');
+      await send('agent', id);
+      const r = await send('agent2', id, 'me too');
+      expect([r.status, r.body.error.code]).toEqual([409, 'CONVERSATION_OWNED']);
+      expect((await send('manager', id, 'from the manager')).status).toBe(201);
+    });
+
+    it('is refused clearly: no Telegram, bot blocked, deactivated customer, empty text, unknown customer', async () => {
+      const none = await newCustomer('Nolink');
+      expect((await send('agent', none.id)).body.error.code).toBe('NO_TELEGRAM_CHAT');
+      const blocked = await newCustomer('Blocked');
+      await link(blocked.id, { status: 'blocked', isActive: false });
+      expect((await send('agent', blocked.id)).body.error.code).toBe('NO_TELEGRAM_CHAT');
+      const off = await linked('Off');
+      await prisma.customer.update({ where: { id: off }, data: { isActive: false } });
+      expect((await send('agent', off)).body.error.code).toBe('CUSTOMER_INACTIVE');
+      expect((await send('agent', await linked('Empty'), '   ')).status).toBe(400);
+      expect((await send('agent', randomUUID())).status).toBe(404);
+      expect(await prisma.conversation.count({ where: { customerId: { in: [none.id, blocked.id, off] } } })).toBe(0);
+    });
+
+    it('finance may not send', async () => expect((await send('finance', await linked('Fin'))).status).toBe(403));
+  });
+
   // ───────────── SUP-02, SUP-05 ─────────────
 
   it('SUP-05: escalation needs a manager and a reason, notifies them and filters the list', async () => {

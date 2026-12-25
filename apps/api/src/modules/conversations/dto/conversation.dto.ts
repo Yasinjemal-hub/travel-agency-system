@@ -10,7 +10,7 @@ import {
   Min,
   Max,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { ConversationStatus, ConversationTopic } from '@prisma/client';
 
@@ -58,6 +58,25 @@ export class SendMessageDto {
   body!: string;
 
   @ApiPropertyOptional({ description: 'Client idempotency temp ID' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  clientTempId?: string;
+}
+
+export class SendToCustomerDto {
+  @ApiProperty({ description: 'Customer UUID; needs a linked Telegram chat' })
+  @IsUUID()
+  customerId!: string;
+
+  @ApiProperty({ example: 'Please send us a copy of your passport.', maxLength: 4000 })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @IsNotEmpty({ message: 'Write the message' })
+  @MaxLength(4000)
+  message!: string;
+
+  @ApiPropertyOptional({ description: 'Client idempotency ID: the same one sends the message only once' })
   @IsOptional()
   @IsString()
   @MaxLength(100)

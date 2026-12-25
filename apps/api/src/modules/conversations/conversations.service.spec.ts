@@ -49,6 +49,7 @@ describe('ConversationsService', () => {
       conversationAssignment: {
         create: jest.fn(),
       },
+      auditLog: { create: jest.fn() },
       $transaction: jest.fn((cb) => {
         if (typeof cb === 'function') {
           return cb(mockPrisma);

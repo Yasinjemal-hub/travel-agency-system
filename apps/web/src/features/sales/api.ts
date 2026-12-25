@@ -251,6 +251,7 @@ export const useAddPassenger = (saleId: string) =>
   useSaleMutation((body: PassengerInput) => apiFetch<Passenger>(`/sales/${saleId}/passengers`, { method: 'POST', body }));
 export const useUpdatePassenger = () =>
   useSaleMutation(({ id, ...body }: PassengerInput & { id: string; version: number }) => apiFetch<Passenger>(`/passengers/${id}`, { method: 'PATCH', body }));
+export const useRemovePassenger = () => useSaleMutation((id: string) => apiFetch(`/passengers/${id}`, { method: 'DELETE' }));
 export const useRecordPayment = (saleId: string) =>
   useSaleMutation((body: { amount: number; method: PaymentMethod; currency?: string; transactionReference?: string; channel?: string; paidAt?: string; note?: string }) =>
     apiFetch(`/sales/${saleId}/payments`, { method: 'POST', body }),

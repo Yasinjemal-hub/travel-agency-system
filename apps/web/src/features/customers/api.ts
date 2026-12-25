@@ -112,6 +112,18 @@ export const useAssignCustomerAgent = (id: string) => {
   });
 };
 
+/** Telegram message to this customer (SRS 5.2); it continues or opens a chat. */
+export const useSendTelegram = (customerId: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { message: string; clientTempId: string }) => apiFetch<{ conversationId: string }>('/notifications/send', { method: 'POST', body: { customerId, ...body } }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: customerKeys.all });
+      qc.invalidateQueries({ queryKey: ['conversations'] });
+    },
+  });
+};
+
 /** E-mail the customer (queued; appears in the timeline). Admin/Manager: anyone; agents: their own customers. */
 export const useSendCustomerEmail = (id: string) => {
   const qc = useQueryClient();

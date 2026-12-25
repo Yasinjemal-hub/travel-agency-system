@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Patch, Param, Body, Query, UseGuards, ParseUUIDPipe, Header } from '@nestjs/common';
+import { Delete, Controller, Get, Post, Patch, Param, Body, Query, UseGuards, ParseUUIDPipe, Header } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { PassengersService, PassengerActor } from './passengers.service';
 import { CreatePassengerDto, UpdatePassengerDto, GetPassengerQueryDto } from './dto/passenger.dto';
@@ -74,5 +74,13 @@ export class PassengersController {
     @AuditCtx() audit: AuditContext,
   ) {
     return this.passengers.update(id, dto, actorOf(user, audit));
+  }
+
+  @Delete('passengers/:id')
+  @SkipAutoAudit()
+  @RequirePermission('SALES', 'UPDATE') // correcting a sale, like adding a passenger; it is not deleting one
+  @ApiOperation({ summary: 'Remove a passenger added by mistake, until tickets are issued (SAL-02)' })
+  remove(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: any, @AuditCtx() audit: AuditContext) {
+    return this.passengers.remove(id, actorOf(user, audit));
   }
 }

@@ -31,6 +31,7 @@ import {
   ConversationListQueryDto,
   CreateCustomerConversationDto,
   SendMessageDto,
+  SendToCustomerDto,
 } from './dto/conversation.dto';
 
 @Injectable()
@@ -587,6 +588,10 @@ export class ConversationsService {
             createdBy: actor.id,
           },
         });
+        // SEC-05: every Telegram send is logged; the text stays in the chat
+        await tx.auditLog.create({
+          data: { userId: actor.id, action: 'TELEGRAM_SENT', entityType: 'conversations', entityId: conversationId, after: JSON.stringify({ messageId: msg.id, customerId: conv.customerId }) },
+        });
       }
 
       return msg;
@@ -606,6 +611,45 @@ export class ConversationsService {
     });
 
     return message;
+  }
+
+  /**
+   * A message to one customer that does not start from an existing chat (table 3.8a). It continues the customer's open chat,
+   * or opens one owned by the sender; either way the customer's answer arrives in that chat. From there it is an ordinary
+   * reply: same queue, retries and history.
+   */
+  async sendToCustomer(actor: StaffActor, dto: SendToCustomerDto) {
+    const conversationId = await this.prisma.$transaction(async (tx) => {
+      // one at a time per customer: two first messages must not open two chats
+      await tx.$queryRaw`SELECT id FROM customers WHERE id = ${dto.customerId}::uuid FOR UPDATE`;
+      const customer = await tx.customer.findUnique({
+        where: { id: dto.customerId },
+        select: { isActive: true, telegramChats: { where: { isVerified: true, isActive: true, status: 'active', chatId: { not: null } }, take: 1, select: { id: true } } },
+      });
+      if (!customer) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Customer not found' });
+      if (!customer.isActive) throw new BadRequestException({ code: 'CUSTOMER_INACTIVE', message: 'This customer is deactivated; reactivate the profile first' });
+      if (!customer.telegramChats.length) {
+        throw new BadRequestException({ code: 'NO_TELEGRAM_CHAT', message: 'The customer has no linked Telegram, or has blocked the bot. Contact them another way' });
+      }
+
+      const open = await tx.conversation.findFirst({
+        where: { customerId: dto.customerId, status: { in: [ConversationStatus.OPEN, ConversationStatus.PENDING] } },
+        orderBy: { lastMessageAt: 'desc' }, // the one an incoming message would join
+        select: { id: true, assignedTo: true },
+      });
+      if (open) {
+        if (!canSeeConversation(actor, open.assignedTo)) {
+          throw new ConflictException({ code: 'CONVERSATION_OWNED', message: 'A colleague is already in contact with this customer; ask them or a manager' });
+        }
+        return open.id;
+      }
+      const created = await tx.conversation.create({
+        data: { reference: await this.references.next('CONV', tx), customerId: dto.customerId, topic: ConversationTopic.GENERAL_INQUIRY, subject: 'Message from the agency', assignedTo: actor.id },
+        select: { id: true },
+      });
+      return created.id;
+    });
+    return { conversationId, message: await this.sendAgentReply(actor, conversationId, { body: dto.message, clientTempId: dto.clientTempId }) };
   }
 
   async assignConversation(actor: StaffActor, conversationId: string, dto: AssignConversationDto) {
