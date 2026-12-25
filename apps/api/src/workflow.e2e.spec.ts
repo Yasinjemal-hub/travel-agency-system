@@ -688,12 +688,15 @@ d('Phase 3 critical workflow (real app, real JWT, real PostgreSQL)', () => {
     const rows = await prisma.notification.findMany({ where: { relatedId: inq.body.id, type: 'PRICE_RESPONSE' } });
     expect(rows).toHaveLength(1);
     expect(rows[0].idempotencyKey).toMatch(/^inquiry\.options:/);
+    expect((await call('GET', `/inquiries/${inq.body.id}`, 'agent')).body.status).toBe('PRICE_CONFIRMED');
 
     const { CustomerDeliveryService } = await import('./modules/notifications/delivery/customer-delivery.service');
     await app.get(CustomerDeliveryService).processDue(50, new Date(Date.now() + 1000));
     const sent = fakeTelegram.sent.filter((m) => m.body.includes('South African'));
     expect(sent).toHaveLength(1);
     expect(sent[0].body).toContain('Option 1: South African (SA 1)');
+    // Table 3.2a: the send succeeded, so now the customer has a response
+    expect((await call('GET', `/inquiries/${inq.body.id}`, 'agent')).body).toMatchObject({ status: 'RESPONSE_SENT', respondedAt: expect.any(String) });
     // the audit trail shows the queueing once
     expect(await prisma.auditLog.count({ where: { entityId: inq.body.id, action: 'OPTIONS_SENT' } })).toBe(1);
   });

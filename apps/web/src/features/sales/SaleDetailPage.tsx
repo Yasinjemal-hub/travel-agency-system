@@ -34,6 +34,7 @@ import {
   PASSENGER_TYPE_LABEL,
   PAYMENT_STATE_LABEL,
   useAddPassenger,
+  missingPassengers,
   useIssueTickets,
   usePaymentStatus,
   useRecordPayment,
@@ -68,6 +69,7 @@ import {
   type RefundValues,
 } from './saleForm';
 import { Reminders, RescheduleDialog } from './FlightChanges';
+import { missingFlightText } from './flights';
 
 const TABS = ['payments', 'flights', 'passengers', 'files', 'history'] as const;
 type Tab = (typeof TABS)[number];
@@ -351,6 +353,7 @@ function IssueTicketsDialog({ sale, onClose }: { sale: SaleDetail; onClose: () =
   const invalid = sale.passengers.filter((p) => !/^[0-9]{13}$/.test(clean(numbers[p.id] ?? '')));
   const noPnr = !sale.pnr;
   const noPassengers = sale.passengers.length === 0;
+  const missing = missingPassengers(sale);
 
   const submit = async () => {
     try {
@@ -392,6 +395,17 @@ function IssueTicketsDialog({ sale, onClose }: { sale: SaleDetail; onClose: () =
           </p>
         )}
 
+        {sale.missingFlight && (
+          <p role="alert" className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden /> {missingFlightText(sale.missingFlight)} Add it on the Flights tab first.
+          </p>
+        )}
+        {!noPassengers && missing > 0 && (
+          <p role="alert" className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden /> The price covers {sale.expectedPassengers} passengers but {sale.passengers.length} {sale.passengers.length === 1 ? 'is' : 'are'} on the sale. Add the others on the Passengers tab first.
+          </p>
+        )}
+
         {!noPnr && (
           <p className="text-sm text-muted-foreground">
             PNR <span className="font-mono font-semibold text-foreground">{sale.pnr}</span>
@@ -428,7 +442,7 @@ function IssueTicketsDialog({ sale, onClose }: { sale: SaleDetail; onClose: () =
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button disabled={owed > 0 || noPnr || noPassengers || !issuedAt || invalid.length > 0 || issue.isPending} onClick={submit}>
+          <Button disabled={owed > 0 || noPnr || noPassengers || missing > 0 || !!sale.missingFlight || !issuedAt || invalid.length > 0 || issue.isPending} onClick={submit}>
             {issue.isPending && <Loader2 className="size-4 animate-spin" aria-hidden />} Issue tickets
           </Button>
         </DialogFooter>
@@ -597,8 +611,14 @@ function ReassignDialog({ sale, onClose }: { sale: SaleDetail; onClose: () => vo
 function FlightsTab({ sale, canUpdate }: { sale: SaleDetail; canUpdate: boolean }) {
   const [moving, setMoving] = useState(false);
   if (!sale.segments.length) return <EmptyState icon={<Plane className="size-6" />} title="No flights on this sale" />;
+  const lacks = canUpdate ? sale.missingFlight : null;
   return (
     <>
+      {lacks && (
+        <p role="status" className="mb-4 flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden /> {missingFlightText(lacks)} Use Change flights to add it{['RESERVED', 'PAYMENT_PENDING', 'PAID'].includes(sale.ticketStatus) ? ' before the tickets can be issued' : ''}.
+        </p>
+      )}
       {canUpdate && (
         <div className="mb-4 flex justify-end">
           <Button variant="outline" onClick={() => setMoving(true)}>
@@ -645,8 +665,14 @@ function FlightList({ segments }: { segments: Segment[] }) {
 
 function PassengersTab({ sale, canUpdate }: { sale: SaleDetail; canUpdate: boolean }) {
   const [editing, setEditing] = useState<Passenger | 'new' | null>(null);
+  const missing = ['RESERVED', 'PAYMENT_PENDING', 'PAID'].includes(sale.ticketStatus) ? missingPassengers(sale) : 0;
   return (
     <>
+      {missing > 0 && (
+        <p role="status" className="mb-4 flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden /> {sale.passengers.length} of {sale.expectedPassengers} passengers added. Add {missing} more before the tickets can be issued.
+        </p>
+      )}
       {canUpdate && (
         <div className="mb-4 flex justify-end">
           <Button variant="outline" onClick={() => setEditing('new')}>

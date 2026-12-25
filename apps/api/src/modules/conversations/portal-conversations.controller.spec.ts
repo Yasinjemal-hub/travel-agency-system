@@ -29,7 +29,7 @@ describe('PortalConversationsController: per-conversation stream', () => {
   });
 
   const publish = () =>
-    events.publish({ type: 'message.created', conversationId: CONV, customerId: OWNER, data: { message: { body: 'secret' }, customerName: 'Abebe' }, timestamp: new Date().toISOString() });
+    events.publish({ type: 'message.created', conversationId: CONV, customerId: OWNER, assignedTo: null, data: { message: { body: 'secret' }, customerName: 'Abebe' }, timestamp: new Date().toISOString() });
 
   it("refuses another customer's conversation with 404 before any stream exists", async () => {
     await expect(Promise.resolve().then(() => controller.streamConversation(req(OTHER), CONV))).rejects.toBeInstanceOf(NotFoundException);

@@ -24,6 +24,39 @@ const msg = (text: string | undefined, over: Record<string, any> = {}) => ({
 });
 
 describe('TelegramUpdateHandler', () => {
+  const portalBefore = process.env.CUSTOMER_PORTAL_ENABLED;
+  beforeEach(() => { process.env.CUSTOMER_PORTAL_ENABLED = 'true'; });
+  afterAll(() => {
+    if (portalBefore === undefined) delete process.env.CUSTOMER_PORTAL_ENABLED;
+    else process.env.CUSTOMER_PORTAL_ENABLED = portalBefore;
+  });
+
+  describe('/start while the customer portal is closed (SRS section 2)', () => {
+    beforeEach(() => { process.env.CUSTOMER_PORTAL_ENABLED = 'false'; });
+
+    it('an unknown chat is sent to the agency even when self-registration was left on', async () => {
+      const { handler, sent, registration } = setup({ selfRegistration: true });
+      await handler.handle(msg('/start'));
+      expect(registration.onStart).not.toHaveBeenCalled();
+      expect(sent).toEqual([['555', REPLIES.askAgency]]);
+    });
+
+    it('a linked customer is welcomed back without a portal link', async () => {
+      const onStart = jest.fn().mockResolvedValue({ kind: 'registered', portalUrl: 'https://x.test/portal/login' });
+      const { handler, sent } = setup({ chat: { isVerified: true, customerId: 'cust-1' }, onStart });
+      await handler.handle(msg('/start'));
+      expect(sent).toEqual([['555', REPLIES.stillLinked]]);
+      expect(sent[0][1]).not.toMatch(/portal|http/i);
+    });
+
+    it('a staff-issued link still links the chat', async () => {
+      const { handler, chats, sent } = setup();
+      await handler.handle(msg(`/start ${TOKEN43}`));
+      expect(chats.verify).toHaveBeenCalled();
+      expect(sent).toEqual([['555', REPLIES.customerLinked]]);
+    });
+  });
+
   describe('/start', () => {
     it('without a payload: detects the Telegram identity and sends a personal registration link; nothing is linked', async () => {
       const { handler, chats, staffLinks, sent, registration } = setup();

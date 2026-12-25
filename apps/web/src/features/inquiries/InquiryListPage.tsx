@@ -20,6 +20,7 @@ import { cn } from '@/lib/utils';
 import { INQUIRY_STATUS, isInquiryOpen, type InquiryStatus } from '@/lib/workflow';
 import { Field, StaffCombobox, useStaff } from '../shared/records';
 import { travellers, useAssignInquiry, useInquiries, type InquiryListItem, type InquiryListParams } from './api';
+import { routeText } from './route';
 
 const PAGE_SIZE = 20;
 const KEYS = ['q', 'status', 'assignedTo', 'followUpDue', 'overdue', 'awaiting', 'createdFrom', 'createdTo', 'sort', 'page', 'pageSize'] as const;
@@ -77,7 +78,7 @@ function AssignDialog({ inq, onClose }: { inq: InquiryListItem; onClose: () => v
   );
 }
 
-const route = (i: InquiryListItem) => `${i.origin} → ${i.destination}${i.tripType === 'RETURN' ? ` → ${i.origin}` : ''}`;
+const route = routeText;
 const dates = (i: InquiryListItem) => `${formatCalendarDate(i.travelDate)}${i.returnDate ? ` – ${formatCalendarDate(i.returnDate)}` : ''}`;
 
 export default function InquiryListPage() {

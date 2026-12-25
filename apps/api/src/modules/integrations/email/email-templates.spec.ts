@@ -128,3 +128,10 @@ describe('e-mail templates', () => {
     });
   });
 });
+
+describe('customer e-mails without a customer portal', () => {
+  it.each(['welcome', 'sale_confirmation'] as const)('%s never mentions a portal the customer cannot open', (key) => {
+    const mail = renderEmail(key, { ...SAMPLES[key], portalUrl: undefined } as never);
+    expect(mail.text + mail.html).not.toMatch(/portal/i);
+  });
+});

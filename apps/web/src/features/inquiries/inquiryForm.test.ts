@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { EMPTY_INQUIRY, EMPTY_OPTION, fromInquiry, fromOption, inquirySchema, optionSchema, optionTotal, toInquiryPayload, toOptionPayload, type InquiryFormValues, type OptionFormValues } from './inquiryForm';
 import type { InquiryDetail, InquiryOption } from './api';
+import { routeText } from './route';
 
 const TODAY = '2026-11-25';
 const base: InquiryFormValues = { ...EMPTY_INQUIRY, customerId: 'c1', origin: 'add', destination: 'dxb', travelDate: '2026-12-20', returnDate: '2026-12-30' };
@@ -59,6 +60,29 @@ describe('inquiry payload', () => {
   });
   it('a budget carries its currency', () => {
     expect(toInquiryPayload({ ...base, budget: '1200.5', budgetCurrency: 'usd' }, false)).toMatchObject({ budget: 1200.5, budgetCurrency: 'USD' });
+  });
+});
+
+describe('multi-city', () => {
+  const legs = [{ origin: 'add', destination: 'dxb', date: '2026-12-20' }, { origin: 'dxb', destination: 'add', date: '2026-12-27' }];
+  const multi = { tripType: 'MULTI_CITY' as const, legs, origin: '', destination: '', travelDate: undefined, returnDate: undefined };
+  it('is checked flight by flight', () => {
+    expect(errors(multi)).toEqual({});
+    expect(errors({ ...multi, legs: legs.slice(0, 1) })).toHaveProperty('legs');
+    expect(errors({ ...multi, legs: [legs[0], { origin: 'dxb', destination: 'DXB', date: '2026-12-27' }] })).toHaveProperty('legs.1.destination', 'Must differ from the origin');
+    expect(errors({ ...multi, legs: [legs[0], { ...legs[1], date: '2026-12-19' }] })).toHaveProperty('legs.1.date', 'Cannot be before the previous flight');
+    expect(errors({ ...multi, legs: [legs[0], { ...legs[1], date: undefined }] })).toHaveProperty('legs.1.date', 'Required');
+  });
+  it('sends the flights, and the first one as the trip', () => {
+    expect(toInquiryPayload({ ...base, ...multi }, false)).toMatchObject({ origin: 'ADD', destination: 'DXB', travelDate: '2026-12-20', legs: [{ origin: 'ADD', destination: 'DXB', date: '2026-12-20' }, { origin: 'DXB', destination: 'ADD', date: '2026-12-27' }] });
+    expect(toInquiryPayload(base, false)).not.toHaveProperty('legs');
+    expect(toInquiryPayload(base, true).legs).toBeNull();
+  });
+  it('shows the whole route', () => {
+    const r = (o: object) => routeText({ tripType: 'MULTI_CITY', origin: 'ADD', destination: 'DXB', legs: null, ...o } as any);
+    expect(r({ legs: [{ origin: 'ADD', destination: 'DXB' }, { origin: 'DXB', destination: 'BKK' }] })).toBe('ADD → DXB → BKK');
+    expect(r({ legs: [{ origin: 'ADD', destination: 'DXB' }, { origin: 'AUH', destination: 'BKK' }] })).toBe('ADD → DXB, AUH → BKK');
+    expect([r({}), r({ tripType: 'RETURN' })]).toEqual(['ADD → DXB', 'ADD → DXB → ADD']);
   });
 });
 

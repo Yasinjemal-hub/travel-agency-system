@@ -1,3 +1,4 @@
+import type { TripLeg, TripType } from '../inquiries/api';
 /** Shapes returned by /api/v1/customers (see apps/api customers.service.ts). */
 export interface TelegramChatSummary {
   chatId: string;
@@ -73,6 +74,8 @@ export interface CustomerDetail extends Customer {
     reference: string;
     origin: string;
     destination: string;
+    tripType?: TripType;
+    legs?: TripLeg[] | null;
     travelDate: string;
     status: string;
     createdAt: string;

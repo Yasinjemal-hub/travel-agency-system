@@ -239,6 +239,9 @@ model Inquiry {
   destination      String        @db.VarChar(3) // IATA code
   travelDate       DateTime      @map("travel_date") @db.Date
   returnDate       DateTime?     @map("return_date") @db.Date
+  // MULTI_CITY only: the planned flights in order, [{ origin, destination, date }]. origin / destination / travel_date above
+  // are always those of the first one. Null = not recorded.
+  legs             Json?         @db.JsonB
   adults           Int           @default(1)
   children         Int           @default(0)
   infants          Int           @default(0)

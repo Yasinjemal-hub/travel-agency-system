@@ -2,7 +2,7 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { PrismaService } from '../../prisma/prisma.service';
-import { CUSTOMER_JWT_AUDIENCE, CUSTOMER_JWT_ISSUER, customerJwtSecret } from './portal-config';
+import { assertCustomerPortalEnabled, CUSTOMER_JWT_AUDIENCE, CUSTOMER_JWT_ISSUER, customerJwtSecret } from './portal-config';
 
 export interface CustomerJwtPayload {
   sub: string;
@@ -28,6 +28,7 @@ export class CustomerJwtStrategy extends PassportStrategy(Strategy, 'customer-jw
   }
 
   async validate(payload: CustomerJwtPayload) {
+    assertCustomerPortalEnabled();
     if (payload?.typ !== 'customer') throw new UnauthorizedException('Invalid token');
     const c = await this.prisma.customer.findUnique({ where: { id: payload.sub }, select: { id: true, isActive: true, passwordHash: true } });
     if (!c || !c.isActive || !c.passwordHash) throw new UnauthorizedException('Account inactive or not found');

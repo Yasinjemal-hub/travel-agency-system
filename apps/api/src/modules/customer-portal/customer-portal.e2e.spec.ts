@@ -112,6 +112,7 @@ d('Telegram registration and customer portal (real PostgreSQL)', () => {
   const login = (email: string, password = PASSWORD) => call('POST', '/portal/auth/login', { email, password });
 
   beforeAll(async () => {
+    process.env.CUSTOMER_PORTAL_ENABLED = 'true'; // closed by default (SRS section 2); these tests cover it while open
     process.env.DATABASE_URL = url;
     process.env.JWT_SECRET = process.env.JWT_SECRET || randomBytes(32).toString('hex');
     process.env.FRONTEND_URL = 'https://portal.test';

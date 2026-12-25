@@ -61,6 +61,8 @@ services:
       TIMEZONE: Africa/Addis_Ababa
       # The public https address of the web app (CORS and Secure cookies). Required in production.
       FRONTEND_URL: ${FRONTEND_URL:-}
+      # Customers never log in (SRS section 2); closed unless "true".
+      CUSTOMER_PORTAL_ENABLED: ${CUSTOMER_PORTAL_ENABLED:-false}
       # Number of reverse proxies in front of the API (so the client IP is the real one). Leave empty when none.
       TRUST_PROXY: ${TRUST_PROXY:-}
       # Integrations (all optional; see .env.example). Telegram is off unless TELEGRAM_MODE is set.

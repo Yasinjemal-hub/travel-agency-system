@@ -16,6 +16,7 @@ import { recordEvent } from '../events/record-event';
 import { EVENT } from '../events/event-types';
 import { createHash, randomUUID } from 'crypto';
 import { ReferenceService } from '../../common/references/reference.service';
+import { readLegs, routeOf, validateLegs, type TripLeg } from './trip-legs';
 import { hasPermission } from '../../common/constants/permissions.matrix';
 import { SalesService } from '../sales/sales.service';
 import { changedFields } from '../customers/customers.service';
@@ -297,11 +298,19 @@ export class InquiriesService {
         })
       : undefined;
 
+    const optionsMessage = await this.prisma.notification.findFirst({
+      where: { relatedType: 'inquiry', relatedId: id, type: 'PRICE_RESPONSE' },
+      orderBy: { createdAt: 'desc' },
+      select: { status: true, failureKind: true, createdAt: true, sentAt: true },
+    });
+
     const { customer, ...rest } = inquiry;
     return {
       ...this.present(rest),
       // telegram chat_id is a BigInt, which JSON cannot serialise
       customer: { ...customer, telegramChats: customer.telegramChats.map((c) => ({ ...c, chatId: c.chatId?.toString() ?? null })) },
+      /** The latest options message and what became of it (INQ-05); null when none was sent through Telegram. */
+      optionsMessage,
       ...(notes ? { internalNotes: notes } : {}),
     };
   }
@@ -348,7 +357,8 @@ export class InquiriesService {
         { notes: { contains: q, mode: 'insensitive' } },
       ];
       if (/^[A-Za-z]{3}$/.test(q)) {
-        or.push({ origin: q.toUpperCase() }, { destination: q.toUpperCase() });
+        const iata = q.toUpperCase();
+        or.push({ origin: iata }, { destination: iata }, { legs: { array_contains: [{ destination: iata }] } }, { legs: { array_contains: [{ origin: iata }] } });
       }
       and.push({ OR: or });
     }
@@ -405,12 +415,17 @@ export class InquiriesService {
 
   /** INQ-01: register an inquiry for an existing, active customer. */
   async create(dto: CreateInquiryDto, actor: InquiryActor) {
-    const travelDate = dto.travelDate.slice(0, 10);
-    const returnDate = dto.returnDate ? dto.returnDate.slice(0, 10) : null;
+    const legs: TripLeg[] | null = dto.legs?.length ? dto.legs.map(({ origin, destination, date }) => ({ origin, destination, date: date.slice(0, 10) })) : null;
+    if (legs) validateLegs(dto.tripType, legs);
+    // With planned flights the trip is the first of them, and the way home (if any) is one of them.
+    const origin = legs?.[0].origin ?? dto.origin;
+    const destination = legs?.[0].destination ?? dto.destination;
+    const travelDate = legs?.[0].date ?? dto.travelDate.slice(0, 10);
+    const returnDate = !legs && dto.returnDate ? dto.returnDate.slice(0, 10) : null;
     validateTrip({
       tripType: dto.tripType,
-      origin: dto.origin,
-      destination: dto.destination,
+      origin,
+      destination,
       travelDate,
       returnDate,
       adults: dto.adults ?? 1,
@@ -437,10 +452,11 @@ export class InquiriesService {
           reference: await this.references.next('INQ', tx),
           customerId: dto.customerId,
           tripType: dto.tripType,
-          origin: dto.origin,
-          destination: dto.destination,
+          origin,
+          destination,
           travelDate: new Date(travelDate),
           returnDate: returnDate ? new Date(returnDate) : null,
+          legs: legs ? (legs as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
           adults: dto.adults ?? 1,
           children: dto.children ?? 0,
           infants: dto.infants ?? 0,
@@ -494,8 +510,21 @@ export class InquiriesService {
         children: dto.children ?? before.children,
         infants: dto.infants ?? before.infants,
       };
+      const savedLegs = readLegs(before.legs);
+      let legs: TripLeg[] | null = null;
+      if (dto.legs) {
+        legs = dto.legs.map(({ origin, destination, date }) => ({ origin, destination, date: date.slice(0, 10) }));
+        Object.assign(merged, { origin: legs[0].origin, destination: legs[0].destination, travelDate: legs[0].date });
+      } else if (dto.legs === undefined && tripType === TripType.MULTI_CITY && savedLegs) {
+        // Only the trip fields changed: they are those of the first flight.
+        legs = [{ origin: merged.origin, destination: merged.destination, date: merged.travelDate }, ...savedLegs.slice(1)];
+      }
+      if (legs) {
+        validateLegs(tripType, legs);
+        merged.returnDate = null; // the way home is one of the flights
+      }
       validateTrip(merged);
-      if (dto.travelDate && merged.travelDate !== dateOnly(before.travelDate) && merged.travelDate < eatToday()) {
+      if (merged.travelDate !== dateOnly(before.travelDate) && (dto.travelDate || dto.legs) && merged.travelDate < eatToday()) {
         throw bad('TRAVEL_DATE_IN_PAST', 'Travel date cannot be in the past');
       }
 
@@ -508,6 +537,7 @@ export class InquiriesService {
       set('destination', merged.destination, merged.destination === before.destination);
       set('travelDate', new Date(merged.travelDate), merged.travelDate === dateOnly(before.travelDate));
       set('returnDate', merged.returnDate ? new Date(merged.returnDate) : null, merged.returnDate === dateOnly(before.returnDate));
+      if (JSON.stringify(legs) !== JSON.stringify(savedLegs)) data.legs = legs ? (legs as unknown as Prisma.InputJsonValue) : Prisma.DbNull;
       set('adults', merged.adults, merged.adults === before.adults);
       set('children', merged.children, merged.children === before.children);
       set('infants', merged.infants, merged.infants === before.infants);
@@ -786,7 +816,10 @@ export class InquiriesService {
     const chosen = optionIds?.length ? inquiry.options.filter((o) => optionIds.includes(o.id)) : inquiry.options.filter((o) => !expired(o));
     if (!chosen.length || chosen.some(expired)) throw bad('OPTION_EXPIRED', 'The chosen price has expired; update the option before sending it');
 
-    const optionsText = chosen
+    // TG-04: a multi-city customer sees every planned flight with its date, not only the first
+    const legs = readLegs(inquiry.legs);
+    const plan = legs ? `Your trip:\n${legs.map((l, i) => `${i + 1}. ${l.origin} - ${l.destination}: ${formatDate(new Date(`${l.date}T00:00:00Z`))}`).join('\n')}\n\n` : '';
+    const optionsText = plan + chosen
       .map((opt, idx) =>
         [
           `Option ${idx + 1}: ${opt.airline} (${opt.flightNumbers})`,
@@ -800,7 +833,7 @@ export class InquiriesService {
       )
       .join('\n\n');
 
-    const route = `${inquiry.origin} - ${inquiry.destination}`;
+    const route = routeOf(inquiry);
     const cfg = this.settings ? await this.settings.get() : null;
     const text = await renderCustomerMessage(
       this.prisma,
@@ -836,7 +869,10 @@ export class InquiriesService {
     };
   }
 
-  /** INQ-05: queue the options for Telegram and move PRICE_CONFIRMED -> RESPONSE_SENT. */
+  /**
+   * INQ-05: queue the options for Telegram. The inquiry waits in PRICE_CONFIRMED: it becomes RESPONSE_SENT when Telegram has
+   * accepted the message (Table 3.2a, see markOptionsDelivered), so a failed send never looks like an answer.
+   */
   async sendOptions(id: string, actor: InquiryActor, optionIds?: string[]) {
     const { outgoing, ...preview } = await this.previewOptions(id, actor, optionIds);
     if (!preview.canSendViaTelegram || !preview.recipientChatId) {
@@ -849,15 +885,23 @@ export class InquiriesService {
       this.assertCanWork(inquiry, actor);
       this.assertOpen(inquiry);
       // A reopened inquiry still has its options: sending them confirms the price first, one legal step at a time (table 3.2a).
-      const steps = inquiry.status === InquiryStatus.RESPONSE_SENT ? [] : [...(stepsToPriceConfirmed(inquiry.status) ?? []), InquiryStatus.RESPONSE_SENT];
+      const waiting = inquiry.status === InquiryStatus.RESPONSE_SENT; // the customer has options and has not answered yet
+      const steps = waiting ? [] : stepsToPriceConfirmed(inquiry.status);
+      if (!steps) throw bad('ASSIGNEE_REQUIRED', 'Assign the inquiry before sending options (INQ-03)');
+      let status = inquiry.status;
+      for (const next of steps) {
+        validateInquiryTransition(status, next, actor.role);
+        await this.auditStatus(tx, actor, id, status, next, 'Options sent via Telegram');
+        status = next;
+      }
+      if (steps.length) await tx.inquiry.update({ where: { id }, data: { status } });
 
-      // A double click or a retried request must not send the customer the same message twice: while the inquiry waits for an
-      // answer, the text that went out last is not queued again. It is sent again after a reopening, or if it never arrived.
+      // A double click or a retried request must not send the customer the same message twice: a text that is still
+      // on its way, or that the customer already has while we wait for the answer, is not queued again. It is sent again after a
+      // reopening, or if it never arrived.
       const textKey = `inquiry.options:${id}:${createHash('sha256').update(preview.renderedText).digest('hex').slice(0, 16)}`;
-      const last = steps.length
-        ? null
-        : await tx.notification.findFirst({ where: { relatedType: 'inquiry', relatedId: id, type: 'PRICE_RESPONSE' }, orderBy: { createdAt: 'desc' }, select: { idempotencyKey: true, status: true } });
-      alreadyQueued = !!last?.idempotencyKey?.startsWith(textKey) && ['QUEUED', 'SENDING', 'SENT'].includes(last.status);
+      const last = await tx.notification.findFirst({ where: { relatedType: 'inquiry', relatedId: id, type: 'PRICE_RESPONSE' }, orderBy: { createdAt: 'desc' }, select: { idempotencyKey: true, status: true } });
+      alreadyQueued = !!last?.idempotencyKey?.startsWith(textKey) && (['QUEUED', 'SENDING'].includes(last.status) || (waiting && last.status === 'SENT'));
       if (alreadyQueued) return;
 
       const notification = await tx.notification.create({
@@ -865,7 +909,7 @@ export class InquiriesService {
           type: 'PRICE_RESPONSE',
           customerId: inquiry.customerId,
           chatId: BigInt(preview.recipientChatId!),
-          subject: `Flight options ${inquiry.origin} → ${inquiry.destination} (${inquiry.reference})`,
+          subject: `Flight options ${routeOf(inquiry).replace(/ - /g, ' → ')} (${inquiry.reference})`.slice(0, 200),
           body: outgoing.body,
           parseMode: outgoing.parseMode,
           templateId: outgoing.templateId,
@@ -877,18 +921,6 @@ export class InquiriesService {
         },
         select: { id: true },
       });
-      let status = inquiry.status;
-      for (const next of steps) {
-        validateInquiryTransition(status, next, actor.role);
-        await this.auditStatus(tx, actor, id, status, next, 'Options sent via Telegram');
-        status = next;
-      }
-      if (steps.length) {
-        await tx.inquiry.update({
-          where: { id },
-          data: { status: InquiryStatus.RESPONSE_SENT, respondedAt: inquiry.respondedAt ?? new Date() },
-        });
-      }
       await this.audit(tx, actor, 'OPTIONS_SENT', id, null, { notificationId: notification.id, channel: 'telegram', optionIds: preview.optionIds });
     });
 

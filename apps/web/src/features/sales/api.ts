@@ -1,3 +1,4 @@
+import type { MissingFlight } from './flights';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from '../../lib/api';
 import type { PaymentMethod, PaymentStatus, TicketStatus } from '../../lib/workflow';
@@ -75,8 +76,15 @@ export interface SaleDetail extends Omit<SaleListItem, '_count' | 'salesAgent' |
   inquiry: { id: string; reference: string; status: string } | null;
   segments: Segment[];
   passengers: Passenger[];
+  /** People the price covers (sale made from an inquiry); null when there is no such number. */
+  expectedPassengers: number | null;
+  /** The flight a return or multi-city trip (from an inquiry) still lacks; null when complete. */
+  missingFlight: MissingFlight | null;
   isEditable: boolean;
 }
+
+/** How many travellers still have to be added before tickets can be issued. */
+export const missingPassengers = (s: Pick<SaleDetail, 'expectedPassengers' | 'passengers'>) => Math.max(0, (s.expectedPassengers ?? 0) - s.passengers.length);
 
 export interface Payment {
   id: string;

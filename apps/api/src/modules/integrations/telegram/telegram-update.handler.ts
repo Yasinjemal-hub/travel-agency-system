@@ -9,6 +9,7 @@ import { STAFF_PAYLOAD_PREFIX, StaffTelegramLinkService } from '../common/staff-
 import { TelegramProvider } from './telegram.provider';
 import { AGENCY_NAME } from './telegram-templates';
 import { TelegramRegistrationService } from '../../customer-portal/telegram-registration.service';
+import { customerPortalEnabled } from '../../customer-portal/portal-config';
 import { SettingsService } from '../../settings/settings.service';
 import { ConversationsService } from '../../conversations/conversations.service';
 
@@ -16,6 +17,7 @@ import { ConversationsService } from '../../conversations/conversations.service'
 export const REPLIES = {
   greeting: `Welcome to ${AGENCY_NAME}. To receive updates about your trip here, please open the personal link your travel agent gave you.`,
   customerLinked: 'Thank you! Your Telegram is now linked. We will send your trip updates here.',
+  stillLinked: 'Welcome back! Your Telegram is linked. We will send your trip updates here, and you can write to us in this chat.',
   staffLinked: 'Done. This chat is now linked to your staff account. You can turn on Telegram notifications in your notification settings.',
   invalidLink: 'This link is invalid or has already been used. Please contact the agency for a new link.',
   expiredLink: 'This link has expired. Please contact the agency for a new link.',
@@ -153,6 +155,8 @@ export class TelegramUpdateHandler {
       structuredLog(this.log, 'log', 'telegram chat resumed by customer', { chat: shortHash(chatId) });
       return this.reply(chatId, REPLIES.resumed);
     }
+    // Customers never log in (SRS section 2): with the portal closed there is nothing to register for and no link to send.
+    if (!customerPortalEnabled()) return this.reply(chatId, existing?.isVerified ? REPLIES.stillLinked : await this.named(REPLIES.askAgency));
     // TG-02: an unknown chat is only ever linked through a staff-issued link, unless self-registration is switched on.
     if (!existing?.isVerified && !(await this.settings?.get())?.telegramSelfRegistrationEnabled) return this.reply(chatId, await this.named(REPLIES.askAgency));
     try {

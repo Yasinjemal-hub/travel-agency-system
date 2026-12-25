@@ -12,6 +12,7 @@ import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, For
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
+import { PORTAL_ENABLED } from '@/lib/portal';
 import { applyApiErrors, errorText } from '@/lib/errors';
 import { formatCalendarDate } from '@/lib/format';
 import { SUPPORT_ASSIGNEE_ROLES, can } from '@/lib/permissions';
@@ -129,7 +130,7 @@ export default function SupportFormPage() {
             })}
           </FormSection>
 
-          <FormSection title="The problem" description="The customer can see the subject and description in the customer portal. Write it the way you would say it to them." columns={1}>
+          <FormSection title="The problem" description={PORTAL_ENABLED ? 'The customer can see the subject and description in the customer portal. Write it the way you would say it to them.' : 'Describe what the customer reported.'} columns={1}>
             <FormField
               control={form.control}
               name="subject"

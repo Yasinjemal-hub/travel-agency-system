@@ -14,6 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
+import { PORTAL_ENABLED } from '@/lib/portal';
 import { apiFetch, streamStaffEvents } from '@/lib/api';
 import { errorText } from '@/lib/errors';
 import { formatCalendarDate, formatDateTime, isoToEatParts } from '@/lib/format';
@@ -142,7 +143,16 @@ export default function ConversationsInboxPage() {
     queryFn: () => apiFetch<ConversationDetail>(`/conversations/${selectedId}`),
     enabled: Boolean(selectedId),
   });
-  const active = detail.data;
+  // 404 = not ours to read (any more): somebody took it, or a manager moved it. Nothing of it stays on the screen.
+  const gone = (detail.error as { status?: number } | null)?.status === 404;
+  const active = gone ? undefined : detail.data;
+  useEffect(() => {
+    if (!gone) return;
+    toast.info('This conversation now belongs to another agent.');
+    qc.removeQueries({ queryKey: ['conversations', 'detail', selectedId] });
+    setSelectedId(null);
+    navigate('/inbox', { replace: true });
+  }, [gone, selectedId, qc, navigate]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -250,7 +260,7 @@ export default function ConversationsInboxPage() {
     <>
       <PageHeader
         title="Agent inbox"
-        subtitle="Chat with travellers across the customer portal and Telegram, in one place."
+        subtitle={PORTAL_ENABLED ? 'Chat with travellers across the customer portal and Telegram, in one place.' : 'Chat with travellers on Telegram.'}
         crumbs={[{ label: 'Home', to: '/' }, { label: 'Agent inbox' }]}
         actions={
           <div className="flex flex-wrap items-center gap-2">
@@ -517,7 +527,7 @@ export default function ConversationsInboxPage() {
                             <span className={cn('mb-1 flex items-center gap-1.5 px-1 text-[0.7rem] font-semibold text-slate-500', agent && 'flex-row-reverse')}>
                               {name}
                               <span className={cn('rounded-full px-1.5 py-px font-medium', m.channel === 'TELEGRAM' ? 'bg-[#229ED9]/10 text-[#1b7fb0]' : 'bg-slate-100 text-slate-500')}>
-                                {m.channel === 'TELEGRAM' ? 'Telegram' : 'Portal'}
+                                {m.channel === 'TELEGRAM' ? 'Telegram' : agent && !PORTAL_ENABLED ? 'Staff' : 'Portal'}
                               </span>
                             </span>
                           )}
@@ -554,10 +564,10 @@ export default function ConversationsInboxPage() {
                   footer={
                     linkedTelegram ? (
                       <span className="inline-flex items-center gap-1">
-                        <Send className="size-3 text-[#229ED9]" aria-hidden /> Delivered in the portal and on Telegram
+                        <Send className="size-3 text-[#229ED9]" aria-hidden /> {PORTAL_ENABLED ? 'Delivered in the portal and on Telegram' : 'Delivered on Telegram'}
                       </span>
                     ) : (
-                      'Appears in the customer portal (no Telegram linked)'
+                      PORTAL_ENABLED ? 'Appears in the customer portal (no Telegram linked)' : 'No Telegram linked: the customer will not receive this. Contact them another way.'
                     )
                   }
                 />

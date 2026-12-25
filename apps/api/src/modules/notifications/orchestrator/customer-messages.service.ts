@@ -9,7 +9,7 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { CustomerMessageDraft } from '../../events/customer-messages.rules';
 import { CustomerEmailDraft } from '../../events/customer-emails.rules';
 import { renderEmail } from '../../integrations/email/email-templates';
-import { portalBaseUrl } from '../../customer-portal/portal-config';
+import { portalPageUrl } from '../../customer-portal/portal-config';
 
 /** Same shape check the SMTP provider applies; an address that fails it is never queued. */
 export const EMAIL_ADDRESS = /^[^\s@<>(),;:\\"]+@[^\s@<>(),;:\\"]+\.[A-Za-z]{2,}$/;
@@ -109,7 +109,7 @@ export class CustomerMessagesService {
       : provider.allowsRecipient && !provider.allowsRecipient(c.email) ? 'TEST_MODE_RECIPIENT_BLOCKED' // e-mail test mode: never queued to send
       : null;
 
-    const portalUrl = `${portalBaseUrl()}/portal/${draft.link === 'trips' ? 'trips' : 'login'}`;
+    const portalUrl = portalPageUrl(draft.link ?? 'login');
     const data = { ...draft.data, name: c.fullName, portalUrl, ...(cfg ? { agencyName: cfg.agencyName } : {}) };
     let rendered: { subject: string; text: string };
     try {

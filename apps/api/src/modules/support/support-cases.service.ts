@@ -66,6 +66,12 @@ const LIST_INCLUDE = {
   escalatee: { select: { id: true, name: true, role: true } },
 } satisfies Prisma.SupportCaseInclude;
 
+/**
+ * SUP-06: statuses whose change is itself a message to the customer (customer-messages.rules), so they stop the first-response
+ * clock like a public reply does. IN_PROGRESS is not one: work has started, but the customer has heard nothing.
+ */
+const RESPONDS_TO_CUSTOMER: readonly CaseStatus[] = [CaseStatus.WAITING_FOR_CUSTOMER, CaseStatus.RESOLVED];
+
 const SORTABLE: Record<string, string> = {
   createdAt: 'createdAt',
   updatedAt: 'updatedAt',
@@ -524,7 +530,7 @@ export class SupportCasesService {
         data.resolvedAt = null;
         data.resolution = null;
       }
-      if (!before.firstResponseAt && (dto.status === CaseStatus.IN_PROGRESS || dto.status === CaseStatus.WAITING_FOR_CUSTOMER)) {
+      if (!before.firstResponseAt && RESPONDS_TO_CUSTOMER.includes(dto.status)) {
         data.firstResponseAt = now;
       }
 

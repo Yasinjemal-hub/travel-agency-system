@@ -453,6 +453,90 @@ d('Sales Management API (real PostgreSQL)', () => {
       expect(res.body.inquiry.status).toBe('CONVERTED_TO_SALE');
     });
 
+    it('SAL-02 / SAL-07: tickets cannot be issued until everyone the price covers is on the sale', async () => {
+      const inq = await readyInquiry({ tripType: 'ONE_WAY', returnDate: undefined }); // 2 adults, 1 child, 1 infant
+      const { id } = (await call('POST', `/inquiries/${inq.id}/convert`, users.agentA, { optionId: inq.options[0].id })).body.sale;
+      await addPayment(id, 70500.25);
+      await prisma.sale.update({ where: { id }, data: { ticketStatus: 'PAID', pnr: 'ABC123' } });
+      const issue = async () => {
+        const sale = (await call('GET', `/sales/${id}`, users.agentA)).body;
+        const base = String(Date.now()).slice(-11);
+        return call('POST', `/sales/${id}/issue-tickets`, users.agentA, {
+          version: sale.version,
+          tickets: sale.passengers.map((p: any, i: number) => ({ passengerId: p.id, ticketNumber: `${base}${10 + i}` })),
+        });
+      };
+
+      const before = (await call('GET', `/sales/${id}`, users.agentA)).body;
+      expect(before).toMatchObject({ expectedPassengers: 4, inquiry: { id: inq.id, reference: inq.reference, status: 'CONVERTED_TO_SALE' } });
+      expect(Object.keys(before.inquiry).sort()).toEqual(['id', 'reference', 'status']); // the existing shape is unchanged
+
+      const refused = await issue();
+      expect([refused.status, refused.body.error.code, refused.body.error.fields]).toEqual([400, 'PASSENGERS_MISSING', { expected: 4, registered: 1 }]);
+      expect((await prisma.sale.findUniqueOrThrow({ where: { id } })).ticketStatus).toBe('PAID');
+
+      for (const [firstName, passengerType] of [['Sara', 'adult'], ['Liya', 'child'], ['Noah', 'infant']]) {
+        await prisma.passenger.create({ data: { saleId: id, firstName, lastName: 'Bikila', fullName: `${firstName} Bikila`, passengerType } });
+      }
+      expect((await issue()).status).toBeLessThan(300);
+      expect((await prisma.sale.findUniqueOrThrow({ where: { id } })).ticketStatus).toBe('TICKET_ISSUED');
+    });
+
+    it('SAL-01 / SAL-07: a return trip cannot be ticketed without its flight back; adding it with the existing endpoint is enough', async () => {
+      const inq = await readyInquiry({ adults: 1, children: 0, infants: 0 }); // ADD - DXB and back
+      const { id } = (await call('POST', `/inquiries/${inq.id}/convert`, users.agentA, { optionId: inq.options[0].id })).body.sale;
+      await addPayment(id, 25000.1);
+      await prisma.sale.update({ where: { id }, data: { ticketStatus: 'PAID', pnr: 'ABC123' } });
+      const read = async () => (await call('GET', `/sales/${id}`, users.agentA)).body;
+      const issue = async () => {
+        const s = await read();
+        return call('POST', `/sales/${id}/issue-tickets`, users.agentA, { version: s.version, tickets: [{ passengerId: s.passengers[0].id, ticketNumber: String(Date.now()).slice(-13).padStart(13, '7') }] });
+      };
+
+      expect((await read()).missingFlight).toEqual({ tripType: 'RETURN', returnDate: future(40), flightNumbers: inq.options[0].flightNumbers, legs: [{ origin: 'DXB', destination: 'ADD', date: future(40) }] });
+      const refused = await issue();
+      expect([refused.status, refused.body.error.code]).toEqual([400, 'FLIGHTS_MISSING']);
+
+      const s = await read();
+      const out = segment({ departAt: futureTs(30), arriveAt: futureTs(30, 13) });
+      const back = segment({ flightNo: 'ET 601', origin: 'DXB', destination: 'ADD', departAt: futureTs(40), arriveAt: futureTs(40, 13) });
+      expect((await call('POST', `/sales/${id}/reschedule`, users.agentA, { version: s.version, reason: 'Return flight added', segments: [out, back] })).status).toBeLessThan(300);
+
+      const after = await read();
+      expect(after.missingFlight).toBeNull();
+      expect([after.segments.length, after.subtotal]).toEqual([2, s.subtotal]); // the price does not change
+      expect((await issue()).status).toBeLessThan(300);
+    });
+
+    it('INQ-01 / SAL-07: a multi-city sale starts with the first planned flight and is ticketed only with all of them', async () => {
+      const legs = [
+        { origin: 'ADD', destination: 'DXB', date: future(30) },
+        { origin: 'DXB', destination: 'BKK', date: future(35) },
+        { origin: 'BKK', destination: 'ADD', date: future(40) },
+      ];
+      const inq = await readyInquiry({ tripType: 'MULTI_CITY', returnDate: undefined, legs, adults: 1, children: 0, infants: 0 });
+      const { sale } = (await call('POST', `/inquiries/${inq.id}/convert`, users.agentA, { optionId: inq.options[0].id })).body;
+      expect(sale.segments.map((s: any) => `${s.origin}-${s.destination}`)).toEqual(['ADD-DXB']);
+      expect(sale.missingFlight).toMatchObject({ tripType: 'MULTI_CITY', legs: legs.slice(1) });
+      await addPayment(sale.id, 25000.1);
+      await prisma.sale.update({ where: { id: sale.id }, data: { ticketStatus: 'PAID', pnr: 'ABC123' } });
+      const read = async () => (await call('GET', `/sales/${sale.id}`, users.agentA)).body;
+      const fly = async (...segments: any[]) => expect((await call('POST', `/sales/${sale.id}/reschedule`, users.agentA, { version: (await read()).version, reason: 'Flights added', segments })).status).toBeLessThan(300);
+      const issue = async () => {
+        const s = await read();
+        return call('POST', `/sales/${sale.id}/issue-tickets`, users.agentA, { version: s.version, tickets: [{ passengerId: s.passengers[0].id, ticketNumber: String(Date.now()).slice(-13).padStart(13, '7') }] });
+      };
+      const one = segment({ departAt: futureTs(30), arriveAt: futureTs(30, 13) });
+      const two = segment({ flightNo: 'EK 384', origin: 'DXB', destination: 'BKK', departAt: futureTs(35), arriveAt: futureTs(35, 13) });
+      const three = segment({ flightNo: 'ET 609', origin: 'BKK', destination: 'ADD', departAt: futureTs(40), arriveAt: futureTs(40, 13) });
+      await fly(one, two); // two flights used to be enough
+      const refused = await issue();
+      expect([refused.status, refused.body.error.code]).toEqual([400, 'FLIGHTS_MISSING']);
+      expect(refused.body.error.message).toContain('BKK - ADD');
+      await fly(one, two, three);
+      expect((await issue()).status).toBeLessThan(300);
+    });
+
     it('404 INQUIRY_NOT_FOUND for an unknown inquiry', async () => {
       const res = await call('POST', '/sales', users.agentA, { inquiryId: randomUUID(), optionId: randomUUID() });
       expect([res.status, res.body.error.code]).toEqual([404, 'INQUIRY_NOT_FOUND']);

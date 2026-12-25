@@ -2,8 +2,16 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { apiFetch } from '../../lib/api';
 import type { InquiryStatus, TicketStatus } from '../../lib/workflow';
 import type { HistoryEntry } from '../shared/records';
+import type { DeliveryStatus } from '../messages/delivery';
+import { optionsOnTheWay } from './optionsMessage';
 
 export type TripType = 'ONE_WAY' | 'RETURN' | 'MULTI_CITY';
+/** One planned flight of a multi-city trip; date is YYYY-MM-DD. */
+export interface TripLeg {
+  origin: string;
+  destination: string;
+  date: string;
+}
 export type TravelClass = 'ECONOMY' | 'PREMIUM_ECONOMY' | 'BUSINESS' | 'FIRST';
 
 interface Person {
@@ -20,6 +28,8 @@ export interface InquiryListItem {
   destination: string;
   travelDate: string;
   returnDate: string | null;
+  /** Multi-city: every planned flight; null when not recorded. */
+  legs: TripLeg[] | null;
   adults: number;
   children: number;
   infants: number;
@@ -70,6 +80,8 @@ export interface InquiryDetail extends Omit<InquiryListItem, '_count' | 'agent' 
   options: InquiryOption[];
   sale: { id: string; reference: string; ticketStatus: TicketStatus; amountDue: string; currency: string } | null;
   customer: { id: string; fullName: string; phone: string; email: string | null; isActive: boolean; telegramChats: unknown[] };
+  /** The latest options message sent through Telegram and what became of it. */
+  optionsMessage: { status: DeliveryStatus; failureKind: string | null; createdAt: string; sentAt: string | null } | null;
   internalNotes: { id: string; body: string; createdAt: string; author: Person | null }[];
 }
 
@@ -94,6 +106,7 @@ export interface InquiryPayload {
   destination?: string;
   travelDate?: string;
   returnDate?: string | null;
+  legs?: TripLeg[] | null;
   adults?: number;
   children?: number;
   infants?: number;
@@ -155,6 +168,8 @@ export const useInquiry = (id: string | undefined) =>
     queryKey: keys.detail(id ?? ''),
     queryFn: ({ signal }) => apiFetch<InquiryDetail>(`/inquiries/${id}`, { signal }),
     enabled: !!id,
+    // the status moves on by itself once Telegram has the message
+    refetchInterval: (q) => (q.state.data && optionsOnTheWay(q.state.data) ? 5000 : false),
     retry: (n, e) => (e as { status?: number }).status !== 404 && n < 2,
   });
 

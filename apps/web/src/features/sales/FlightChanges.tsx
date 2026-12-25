@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { BellRing, CalendarClock, Loader2 } from 'lucide-react';
+import { BellRing, CalendarClock, Loader2, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { DateTimePicker } from '@/components/app/DatePickers';
 import { StatusBadge } from '@/components/app/StatusBadge';
@@ -10,10 +10,12 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { apiFetch } from '@/lib/api';
 import { errorText } from '@/lib/errors';
-import { formatDateTime } from '@/lib/format';
+import { formatCalendarDate, formatDateTime } from '@/lib/format';
 import { DELIVERY_STATUS, failureText, type DeliveryStatus } from '../messages/delivery';
+import AirportPicker from '../shared/AirportPicker';
 import { Field } from '../shared/records';
 import { useRescheduleSale, type SaleDetail } from './api';
+import { flightProblem, nextFlight, withMissing, type EditedFlight } from './flights';
 
 interface Reminder {
   id: string;
@@ -55,22 +57,25 @@ export function Reminders({ saleId }: { saleId: string }) {
   );
 }
 
-/** The airline moved a flight: new times for the same booking. Reminders move with them; the price does not change. */
+/**
+ * The airline moved a flight, or a flight of the trip still has to be added (the way back, the next city). Opens with the
+ * missing flights started. Reminders move with the times; the price does not change.
+ */
 export function RescheduleDialog({ sale, onClose }: { sale: SaleDetail; onClose: () => void }) {
   const save = useRescheduleSale(sale.id);
-  const [reason, setReason] = useState('');
-  const [flights, setFlights] = useState(() =>
-    [...sale.segments]
+  const [reason, setReason] = useState(sale.missingFlight ? 'Missing flight added' : '');
+  const [flights, setFlights] = useState<EditedFlight[]>(() => {
+    const now = [...sale.segments]
       .sort((a, b) => a.sequence - b.sequence)
-      .map(({ airline, flightNo, origin, destination, departAt, arriveAt, travelClass }) => ({ airline, flightNo, origin, destination, departAt, arriveAt, travelClass })),
-  );
-  type Flight = (typeof flights)[number];
-  const set = (i: number, patch: Partial<Flight>) => setFlights(flights.map((f, n) => (n === i ? { ...f, ...patch } : f)));
-  const bad = (f: Flight) => new Date(f.arriveAt) <= new Date(f.departAt);
+      .map(({ airline, flightNo, origin, destination, departAt, arriveAt, travelClass }) => ({ airline, flightNo, origin, destination, departAt, arriveAt, travelClass }));
+    return withMissing(now, sale.missingFlight);
+  });
+  const set = (i: number, patch: Partial<EditedFlight>) => setFlights(flights.map((f, n) => (n === i ? { ...f, ...patch } : f)));
+  const problems = flights.map((_, i) => flightProblem(flights, i));
 
   const submit = async () => {
     try {
-      await save.mutateAsync({ version: sale.version, reason: reason.trim(), segments: flights });
+      await save.mutateAsync({ version: sale.version, reason: reason.trim(), segments: flights.map(({ added: _added, planned: _planned, ...f }) => f) });
       toast.success('Flights changed; reminders follow the new times');
       onClose();
     } catch (e) {
@@ -88,22 +93,36 @@ export function RescheduleDialog({ sale, onClose }: { sale: SaleDetail; onClose:
         {flights.map((f, i) => (
           <fieldset key={i} className="grid gap-4 rounded-lg border p-4 sm:grid-cols-2">
             <legend className="px-1 text-sm font-semibold">
-              {f.origin} → {f.destination}
+              Flight {i + 1}: {f.origin || '?'} → {f.destination || '?'}
             </legend>
+            <Field label="From">{(id) => <AirportPicker id={id} value={f.origin} onChange={(v) => set(i, { origin: v })} placeholder="City or airport" />}</Field>
+            <Field label="To">{(id) => <AirportPicker id={id} value={f.destination} onChange={(v) => set(i, { destination: v })} placeholder="City or airport" />}</Field>
             <Field label="Airline">{(id) => <Input id={id} maxLength={100} value={f.airline} onChange={(e) => set(i, { airline: e.target.value })} />}</Field>
             <Field label="Flight no.">{(id) => <Input id={id} maxLength={8} value={f.flightNo} onChange={(e) => set(i, { flightNo: e.target.value.toUpperCase() })} />}</Field>
-            <Field label="Departs">{(id) => <DateTimePicker id={id} value={f.departAt} onChange={(v) => v && set(i, { departAt: v })} />}</Field>
-            <Field label="Arrives" error={bad(f) ? 'Must be after departure' : undefined}>
-              {(id) => <DateTimePicker id={id} value={f.arriveAt} onChange={(v) => v && set(i, { arriveAt: v })} invalid={bad(f)} />}
-            </Field>
+            <Field label="Departs">{(id) => <DateTimePicker id={id} value={f.departAt || undefined} onChange={(v) => v && set(i, { departAt: v })} />}</Field>
+            <Field label="Arrives">{(id) => <DateTimePicker id={id} value={f.arriveAt || undefined} onChange={(v) => v && set(i, { arriveAt: v })} />}</Field>
+            <div className="flex items-center justify-between gap-3 sm:col-span-2">
+              <p role="status" className="text-sm text-destructive">
+                {problems[i]}
+                {f.planned && <span className="block text-muted-foreground">Planned for {formatCalendarDate(f.planned)}</span>}
+              </p>
+              {f.added && (
+                <Button type="button" variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={() => setFlights(flights.filter((_, n) => n !== i))}>
+                  <Trash2 className="size-4" /> Remove flight {i + 1}
+                </Button>
+              )}
+            </div>
           </fieldset>
         ))}
+        <Button type="button" variant="outline" className="justify-self-start" disabled={flights.length >= 16} onClick={() => setFlights([...flights, nextFlight(flights)])}>
+          <Plus className="size-4" /> Add flight
+        </Button>
         <Field label="Why do the flights change?">{(id) => <Textarea id={id} rows={2} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />}</Field>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button disabled={!reason.trim() || flights.some(bad) || save.isPending} onClick={submit}>
+          <Button disabled={!reason.trim() || problems.some(Boolean) || save.isPending} onClick={submit}>
             {save.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <CalendarClock className="size-4" />} Change flights
           </Button>
         </DialogFooter>

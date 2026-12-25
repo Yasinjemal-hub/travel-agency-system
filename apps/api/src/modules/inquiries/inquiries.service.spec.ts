@@ -22,6 +22,7 @@ describe('InquiriesService', () => {
         create: jest.fn(),
         update: jest.fn(),
       },
+      notification: { findFirst: jest.fn().mockResolvedValue(null) },
       inquiryNote: {
         findMany: jest.fn().mockResolvedValue([]),
       },

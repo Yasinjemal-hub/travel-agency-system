@@ -15,6 +15,7 @@ import { portalFetch, setPortalToken } from '@/portal/portalApi';
 import { usePortalAuthIfPresent } from '@/portal/PortalAuthProvider';
 import { ApiError } from '@/lib/api';
 import { errorText } from '@/lib/errors';
+import { loginTab, PORTAL_ENABLED } from '@/lib/portal';
 
 const REMEMBER_KEY_STAFF = 'tams.rememberedEmailStaff';
 const REMEMBER_KEY_CUSTOMER = 'tams.rememberedEmailCustomer';
@@ -68,9 +69,7 @@ export default function LoginPage() {
   const portal = usePortalAuthIfPresent();
 
   // Determine initial active tab based on path or query param
-  const queryParams = new URLSearchParams(location.search);
-  const initialTab: AccountType =
-    queryParams.get('tab') === 'staff' || location.pathname.startsWith('/staff') ? 'staff' : 'customer';
+  const initialTab: AccountType = loginTab(location.pathname, location.search);
 
   const [activeTab, setActiveTab] = useState<AccountType>(initialTab);
   const [showPassword, setShowPassword] = useState(false);
@@ -191,8 +190,8 @@ export default function LoginPage() {
             <p className="mt-1 text-sm text-slate-500">Sign in to your account to continue</p>
           </div>
 
-          {/* Customer / Staff switch */}
-          <div
+          {/* Customer / Staff switch: only when customers can log in at all */}
+          {PORTAL_ENABLED && <div
             role="radiogroup"
             aria-label="Account type"
             className="mt-6 grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1"
@@ -215,7 +214,7 @@ export default function LoginPage() {
                 </button>
               );
             })}
-          </div>
+          </div>}
 
           {error && (
             <div

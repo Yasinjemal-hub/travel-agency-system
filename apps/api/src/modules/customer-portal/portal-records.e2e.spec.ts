@@ -90,6 +90,7 @@ d('Customer portal records: inquiries, bookings, payments, notifications (real P
   let agent: { id: string; name: string };
 
   beforeAll(async () => {
+    process.env.CUSTOMER_PORTAL_ENABLED = 'true'; // closed by default (SRS section 2); these tests cover it while open
     process.env.DATABASE_URL = url;
     process.env.JWT_SECRET = process.env.JWT_SECRET || randomBytes(32).toString('hex');
     const mod = await Test.createTestingModule({

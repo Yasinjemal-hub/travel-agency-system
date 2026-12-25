@@ -1,4 +1,17 @@
+import { ForbiddenException } from '@nestjs/common';
 import { createHash } from 'crypto';
+
+/**
+ * SRS section 2: "Customers never log in; they only talk to the bot." The portal is therefore closed unless
+ * CUSTOMER_PORTAL_ENABLED=true. Its routes stay in place, but nobody can register, sign in or use an existing session.
+ */
+export const customerPortalEnabled = (env: NodeJS.ProcessEnv = process.env): boolean => env.CUSTOMER_PORTAL_ENABLED?.trim().toLowerCase() === 'true';
+
+export function assertCustomerPortalEnabled(): void {
+  if (!customerPortalEnabled()) {
+    throw new ForbiddenException({ code: 'PORTAL_DISABLED', message: 'Customer accounts are not available. Please contact the agency' });
+  }
+}
 
 /** Minutes a personal registration link stays valid (default 30, allowed 5 minutes to 24 hours). */
 export const registrationTtlMinutes = (env: NodeJS.ProcessEnv = process.env): number => {
@@ -12,6 +25,10 @@ export const portalBaseUrl = (env: NodeJS.ProcessEnv = process.env): string =>
 
 export const registrationUrl = (token: string, env: NodeJS.ProcessEnv = process.env) => `${portalBaseUrl(env)}/register/telegram/${token}`;
 export const portalLoginUrl = (env: NodeJS.ProcessEnv = process.env) => `${portalBaseUrl(env)}/portal/login`;
+
+/** Portal link for a customer message; undefined while the portal is closed, so nobody is sent to a page they cannot open. */
+export const portalPageUrl = (page: 'login' | 'trips', env: NodeJS.ProcessEnv = process.env): string | undefined =>
+  customerPortalEnabled(env) ? `${portalBaseUrl(env)}/portal/${page}` : undefined;
 
 export const CUSTOMER_JWT_AUDIENCE = 'customer-portal';
 export const CUSTOMER_JWT_ISSUER = 'travel-agency-api';

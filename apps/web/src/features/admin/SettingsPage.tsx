@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import Forbidden from '@/layout/Forbidden';
+import { PORTAL_ENABLED } from '@/lib/portal';
 import { errorText } from '@/lib/errors';
 import CategoriesCard from './CategoriesCard';
 import { parseCurrencies, parseHours, settingsProblem } from './adminForm';
@@ -182,10 +183,10 @@ export default function SettingsPage() {
                 <div className="text-muted-foreground">Mode</div>
                 <div className="font-medium">{form.telegram.mode}</div>
               </div>
-              <label className="mt-2 flex items-center gap-3 sm:col-span-3">
+              {PORTAL_ENABLED && <label className="mt-2 flex items-center gap-3 sm:col-span-3">
                 <Switch checked={form.telegramSelfRegistrationEnabled} onCheckedChange={(v: boolean) => set('telegramSelfRegistrationEnabled', v)} />
                 Let people without a staff link register themselves through the bot
-              </label>
+              </label>}
             </CardContent>
           </Card>
         )}

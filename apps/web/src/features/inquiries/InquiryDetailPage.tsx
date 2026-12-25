@@ -43,6 +43,8 @@ import {
   type InquiryDetail,
   type InquiryOption,
 } from './api';
+import { routeText } from './route';
+import { optionsNotice, optionsOnTheWay } from './optionsMessage';
 import { useDefaultCurrency } from '../shared/currencies';
 import { EMPTY_OPTION, fromOption, optionSchema, optionTotal, toOptionPayload, type OptionFormValues } from './inquiryForm';
 
@@ -101,7 +103,7 @@ export default function InquiryDetailPage() {
     <>
       <PageHeader
         title={inq.reference}
-        subtitle={`${inq.origin} → ${inq.destination} · ${inq.customer.fullName}`}
+        subtitle={`${routeText(inq)} · ${inq.customer.fullName}`}
         crumbs={[{ label: 'Home', to: '/' }, { label: 'Inquiries', to: '/inquiries' }, { label: inq.reference }]}
         actions={<HeaderActions inq={inq} canWork={canWork} canUpdate={canUpdate} />}
       />
@@ -178,11 +180,12 @@ function TripCard({ inq }: { inq: InquiryDetail }) {
           </div>
         </Row>
         <Row label="Trip">
-          {TRIP_TYPE_LABEL[inq.tripType]} · {inq.origin} → {inq.destination}
+          {TRIP_TYPE_LABEL[inq.tripType]} · {routeText(inq)}
         </Row>
         <Row label="Dates">
           {formatCalendarDate(inq.travelDate)}
           {inq.returnDate ? ` – ${formatCalendarDate(inq.returnDate)}` : ''}
+          {inq.legs?.slice(1).map((l) => `, ${formatCalendarDate(l.date)}`)}
         </Row>
         <Row label="Travellers">{travellers(inq)}</Row>
         <Row label="Class">{inq.travelClass ? TRAVEL_CLASS_LABEL[inq.travelClass] : '—'}</Row>
@@ -421,7 +424,8 @@ function OptionsTab({ inq, canWork }: { inq: InquiryDetail; canWork: boolean }) 
   const { user } = useAuth();
   const canSend = can(user?.role, 'TELEGRAM_SEND', 'EXECUTE');
   const canConvert = canWork && inq.status === 'RESPONSE_SENT';
-  const convertWhy = inq.status === 'PRICE_CONFIRMED' ? 'Send the options to the customer (status “Response sent”) before converting.' : undefined;
+  const notice = optionsNotice(inq);
+  const convertWhy = optionsOnTheWay(inq) ? 'The options are still on their way to the customer.' : inq.status === 'PRICE_CONFIRMED' ? 'Send the options to the customer (status “Response sent”) before converting.' : undefined;
 
   const removeOption = async (o: InquiryOption) => {
     if (!(await confirm({ title: `Remove the ${o.airline} option?`, description: 'Messages already sent to the customer keep it.', confirmText: 'Remove', destructive: true }))) return;
@@ -435,6 +439,14 @@ function OptionsTab({ inq, canWork }: { inq: InquiryDetail; canWork: boolean }) 
 
   return (
     <>
+      {notice && (
+        <p
+          role={notice.tone === 'problem' ? 'alert' : 'status'}
+          className={`mb-4 flex items-start gap-2 rounded-md border p-3 text-sm ${notice.tone === 'problem' ? 'border-red-200 bg-red-50 text-red-800' : 'border-amber-200 bg-amber-50 text-amber-900'}`}
+        >
+          {notice.tone === 'problem' ? <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden /> : <Send className="mt-0.5 size-4 shrink-0" aria-hidden />} {notice.text}
+        </p>
+      )}
       {canWork && (
         <div className="mb-4 flex flex-wrap justify-end gap-2">
           <Button variant="outline" onClick={() => setEditing('new')}>
@@ -582,7 +594,7 @@ function OptionDialog({ inq, option, onClose }: { inq: InquiryDetail; option?: I
       <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{option ? 'Edit price option' : 'Add price option'}</DialogTitle>
-          <DialogDescription>Times are Addis Ababa time (EAT). The system calculates the exact total.</DialogDescription>
+          <DialogDescription>Times are Addis Ababa time (EAT).{inq.tripType !== 'ONE_WAY' && ' Enter the times of the first flight, the flight numbers of all of them, and the fare for the whole trip.'} The system calculates the exact total.</DialogDescription>
         </DialogHeader>
         <Form {...form}>
           <form id="add-option" onSubmit={form.handleSubmit(submit)} noValidate className="grid gap-4 sm:grid-cols-2">
@@ -752,7 +764,7 @@ function ConvertDialog({ inq, option, onClose }: { inq: InquiryDetail; option: I
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Convert to sale</DialogTitle>
-          <DialogDescription>The customer becomes the first passenger; add the others on the sale. This cannot be undone.</DialogDescription>
+          <DialogDescription>{inq.adults + inq.children + inq.infants > 1 ? `This inquiry is for ${travellers(inq)}. The customer becomes the first passenger; add the others on the sale before tickets are issued.` : 'The customer becomes the passenger.'}{inq.tripType !== 'ONE_WAY' && ` Only the first flight is copied: add the ${inq.tripType === 'RETURN' ? 'flight back' : 'other flights'} on the sale before tickets are issued.`} This cannot be undone.</DialogDescription>
         </DialogHeader>
         <p className="rounded-lg bg-surface-muted p-3 text-sm">
           <span className="font-semibold">{option.airline}</span> · {option.flightNumbers} · {formatMoney(option.totalPrice, option.currency)}

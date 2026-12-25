@@ -1,3 +1,4 @@
+import { routeText } from '../../inquiries/route';
 import type { ReactNode } from 'react';
 import { toneClass } from '@/components/app/StatusBadge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -120,7 +121,7 @@ export function InquiriesTab({ c }: { c: CustomerDetail }) {
           title: 'Flight Route',
           render: (r) => (
             <span className="font-semibold">
-              {r.origin} → {r.destination}
+              {routeText(r)}
             </span>
           ),
         },

@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 
 const bad = (code: string, message: string, fields?: Record<string, unknown>) =>
   new BadRequestException({ code, message, ...(fields ? { fields } : {}) });
@@ -119,6 +120,20 @@ export function validatePassport(
     ];
   }
   return [];
+}
+
+/**
+ * How many people a sale made from an inquiry must carry (INQ-04, SAL-02): the option's price is fares x everyone on the
+ * inquiry. Null = no such number: a direct sale, or a sale whose price staff changed since (the party may have changed too).
+ * `options` holds the chosen option only.
+ */
+export function expectedPassengers(sale: {
+  subtotal: Prisma.Decimal.Value;
+  inquiry: { adults: number; children: number; infants: number; options: Array<{ totalPrice: Prisma.Decimal.Value }> } | null;
+}): number | null {
+  const chosen = sale.inquiry?.options[0];
+  if (!sale.inquiry || !chosen || !new Prisma.Decimal(chosen.totalPrice).equals(sale.subtotal)) return null;
+  return sale.inquiry.adults + sale.inquiry.children + sale.inquiry.infants;
 }
 
 /** Party composition: at least one adult and no more infants than adults (each infant sits on an adult's lap). */

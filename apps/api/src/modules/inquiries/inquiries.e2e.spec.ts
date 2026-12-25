@@ -1,3 +1,5 @@
+import { CustomerDeliveryService } from '../notifications/delivery/customer-delivery.service';
+import { ProviderError } from '../integrations/common/provider-error';
 import { customerPassportColumns } from '../../common/crypto/testing/test-crypto';
 import 'reflect-metadata';
 import { randomBytes, randomUUID } from 'crypto';
@@ -739,6 +741,52 @@ d('Inquiry Management API (real PostgreSQL)', () => {
     });
   });
 
+  // ───────────────────────── multi-city (INQ-01) ─────────────────────────
+  describe('multi-city: the planned flights', () => {
+    const legs = [
+      { origin: 'ADD', destination: 'DXB', date: future(30) },
+      { origin: 'dxb', destination: 'BKK', date: future(35) },
+      { origin: 'BKK', destination: 'ADD', date: future(40) },
+    ];
+    const stored = legs.map((l) => ({ ...l, origin: l.origin.toUpperCase() }));
+    const multi = (over: Record<string, unknown> = {}) => newInquiry({ tripType: 'MULTI_CITY', returnDate: undefined, legs, ...over });
+
+    it('are stored in order; origin, destination and travel date are those of the first flight, also for a round trip', async () => {
+      const r = await multi();
+      expect(r.status).toBe(201);
+      expect(r.body.legs).toEqual(stored);
+      expect(r.body).toMatchObject({ origin: 'ADD', destination: 'DXB', returnDate: null });
+      expect(r.body.travelDate.slice(0, 10)).toBe(future(30));
+      expect((await call('GET', '/inquiries?q=BKK&pageSize=100', users.agentA)).body.data.map((x: any) => x.id)).toContain(r.body.id);
+    });
+    it('a multi-city request without them still works as before', async () => {
+      const r = await multi({ legs: undefined });
+      expect([r.status, r.body.legs]).toEqual([201, null]);
+    });
+    it.each([
+      ['one flight', { legs: legs.slice(0, 1) }],
+      ['a flight to where it starts', { legs: [legs[0], { ...legs[1], destination: 'DXB' }] }],
+      ['dates out of order', { legs: [legs[1], legs[0]] }],
+      ['a bad airport code', { legs: [legs[0], { ...legs[1], destination: 'BK' }] }],
+      ['a first flight in the past', { legs: [{ ...legs[0], date: '2020-01-01' }, legs[1]] }],
+      ['another trip type', { tripType: 'ONE_WAY' }],
+    ])('400: %s', async (_n, over) => expect((await multi(over)).status).toBe(400));
+
+    it('can be changed; changing the first airport alone keeps the first flight in step; another trip type drops them', async () => {
+      const { id } = (await multi({ assignedTo: users.agentA.id })).body;
+      const patch = (body: object) => call('PATCH', `/inquiries/${id}`, users.agentA, body);
+      expect((await patch({ legs: legs.slice(0, 2) })).body.legs).toEqual(stored.slice(0, 2));
+      expect((await patch({ origin: 'NBO' })).body).toMatchObject({ origin: 'NBO', legs: [{ ...stored[0], origin: 'NBO' }, stored[1]] });
+      expect((await patch({ tripType: 'ONE_WAY' })).body).toMatchObject({ tripType: 'ONE_WAY', legs: null, origin: 'NBO', destination: 'DXB' });
+    });
+    it('TG-04: the message to the customer shows the whole route and its dates', async () => {
+      const inq = await inquiryIn('PRICE_CONFIRMED', { tripType: 'MULTI_CITY', returnDate: undefined, legs });
+      const text = (await call('GET', `/inquiries/${inq.id}/preview-options`, users.agentA)).body.renderedText;
+      expect(text).toContain('ADD - DXB - BKK - ADD');
+      expect(text).toMatch(/3\. BKK - ADD: /);
+    });
+  });
+
   // ───────────────────────── Telegram send (INQ-05) ─────────────────────────
   describe('POST /inquiries/:id/send-options', () => {
     it('blocked with a clear message when the customer has no linked chat', async () => {
@@ -748,14 +796,65 @@ d('Inquiry Management API (real PostgreSQL)', () => {
       expect(res.body.error.code).toBe('NO_TELEGRAM_CHAT');
     });
 
-    it('queues a PRICE_RESPONSE notification and moves PRICE_CONFIRMED -> RESPONSE_SENT', async () => {
+    it('queues a PRICE_RESPONSE notification; the inquiry waits in PRICE_CONFIRMED until Telegram has it (Table 3.2a)', async () => {
       const inq = await inquiryIn('PRICE_CONFIRMED', { customerId: telegramCustomer });
       const res = await call('POST', `/inquiries/${inq.id}/send-options`, users.agentA);
       expect(res.status).toBe(200);
       const after = await call('GET', `/inquiries/${inq.id}`, users.agentA);
-      expect(after.body.status).toBe('RESPONSE_SENT');
+      expect(after.body).toMatchObject({ status: 'PRICE_CONFIRMED', respondedAt: null, optionsMessage: { status: 'QUEUED', failureKind: null } });
       expect(await prisma.notification.count({ where: { relatedId: inq.id, type: 'PRICE_RESPONSE', status: 'QUEUED' } })).toBe(1);
       expect(await auditActions(inq.id)).toEqual(expect.arrayContaining(['OPTIONS_SENT']));
+    });
+
+    /** Runs the real delivery worker once, with a fake Telegram, on this inquiry's messages only. */
+    const deliver = async (id: string, fail?: ProviderError, during?: () => Promise<unknown>) => {
+      await prisma.notification.updateMany({ where: { status: 'QUEUED', NOT: { relatedId: id } }, data: { status: 'CANCELLED' } });
+      const send = async () => {
+        await during?.();
+        if (fail) throw fail;
+        return { providerMessageId: '77' };
+      };
+      const registry: any = { enabled: (ch: string) => (ch === 'TELEGRAM' ? { name: 'fake', channel: ch, send } : undefined) };
+      return new CustomerDeliveryService(prisma as any, registry).processDue(10, new Date(Date.now() + 3_600_000));
+    };
+    const read = async (id: string) => (await call('GET', `/inquiries/${id}`, users.agentA)).body;
+
+    it('Telegram accepts the message: RESPONSE_SENT, answered now, recorded once in the name of who sent it', async () => {
+      const inq = await inquiryIn('PRICE_CONFIRMED', { customerId: telegramCustomer });
+      await call('POST', `/inquiries/${inq.id}/send-options`, users.agentA);
+      expect((await deliver(inq.id)).sent).toBe(1);
+      const after = await read(inq.id);
+      expect(after).toMatchObject({ status: 'RESPONSE_SENT', respondedAt: expect.any(String), optionsMessage: { status: 'SENT' } });
+      const steps = await prisma.auditLog.findMany({ where: { entityId: inq.id, action: 'STATUS_CHANGE', after: { contains: 'RESPONSE_SENT' } } });
+      expect(steps.map((x) => x.userId)).toEqual([users.agentA.id]);
+      expect((await call('POST', `/inquiries/${inq.id}/convert`, users.agentA, { optionId: inq.options[0].id })).status).toBe(201);
+    });
+
+    it('INQ-08: a message that is not delivered leaves the inquiry unanswered and overdue; a retry that arrives answers it', async () => {
+      const inq = await inquiryIn('PRICE_CONFIRMED', { customerId: telegramCustomer });
+      await call('POST', `/inquiries/${inq.id}/send-options`, users.agentA);
+      expect((await deliver(inq.id, new ProviderError('PERMANENT', 'bad request', { code: '400' }))).failed).toBe(1);
+      await prisma.inquiry.update({ where: { id: inq.id }, data: { createdAt: new Date(Date.now() - 5 * 3_600_000) } });
+      expect(await read(inq.id)).toMatchObject({ status: 'PRICE_CONFIRMED', respondedAt: null, isOverdue: true, optionsMessage: { status: 'FAILED', failureKind: 'PERMANENT' } });
+
+      await prisma.notification.updateMany({ where: { relatedId: inq.id }, data: { status: 'QUEUED', attempts: 0, nextAttemptAt: null } }); // the retry button
+      expect((await deliver(inq.id)).sent).toBe(1);
+      expect(await read(inq.id)).toMatchObject({ status: 'RESPONSE_SENT', isOverdue: false });
+    });
+
+    it('an inquiry closed while its message is on the way stays closed, and the message still counts as sent', async () => {
+      const inq = await inquiryIn('PRICE_CONFIRMED', { customerId: telegramCustomer });
+      await call('POST', `/inquiries/${inq.id}/send-options`, users.agentA);
+      const r = await deliver(inq.id, undefined, () => call('PATCH', `/inquiries/${inq.id}/status`, users.agentA, { status: 'CANCELLED' }));
+      expect(r.sent).toBe(1);
+      expect(await read(inq.id)).toMatchObject({ status: 'CANCELLED', optionsMessage: { status: 'SENT' } });
+    });
+
+    it('a second press while the first message still waits sends nothing more', async () => {
+      const inq = await inquiryIn('PRICE_CONFIRMED', { customerId: telegramCustomer });
+      await call('POST', `/inquiries/${inq.id}/send-options`, users.agentA);
+      expect((await call('POST', `/inquiries/${inq.id}/send-options`, users.agentA)).body.alreadyQueued).toBe(true);
+      expect(await prisma.notification.count({ where: { relatedId: inq.id } })).toBe(1);
     });
 
     // TC-INQ-013
@@ -766,7 +865,7 @@ d('Inquiry Management API (real PostgreSQL)', () => {
     it('a declined inquiry: options can no longer be sent or converted, and a message still waiting never goes out', async () => {
       const inq = await inquiryIn('PRICE_CONFIRMED', { customerId: telegramCustomer });
       expect((await send(inq.id)).status).toBe(200);
-      expect((await status(inq.id, 'CLOSED')).status).toBe(200);
+      expect((await status(inq.id, 'CANCELLED')).status).toBe(200);
       expect((await messages(inq.id)).map((m) => m.status)).toEqual(['CANCELLED']);
       const again = await send(inq.id);
       expect([again.status, again.body.error.code]).toEqual([409, 'INQUIRY_CLOSED']);
@@ -779,13 +878,13 @@ d('Inquiry Management API (real PostgreSQL)', () => {
     it('a declined inquiry reopened by the manager: the same options reach the customer again', async () => {
       const inq = await inquiryIn('PRICE_CONFIRMED', { customerId: telegramCustomer });
       await send(inq.id);
-      await prisma.notification.updateMany({ where: { relatedId: inq.id }, data: { status: 'SENT', sentAt: new Date() } });
-      await status(inq.id, 'CLOSED');
+      await deliver(inq.id);
+      expect((await status(inq.id, 'CLOSED')).status).toBe(200);
       expect((await messages(inq.id)).map((m) => m.status)).toEqual(['SENT']); // what was sent stays in the history
       expect((await status(inq.id, 'IN_PROGRESS', users.manager)).status).toBe(200);
       const again = await send(inq.id);
       expect(again.status).toBe(200);
-      expect((await call('GET', `/inquiries/${inq.id}`, users.agentA)).body.status).toBe('RESPONSE_SENT');
+      expect((await read(inq.id)).status).toBe('PRICE_CONFIRMED');
       expect((await messages(inq.id)).map((m) => m.status)).toEqual(['SENT', 'QUEUED']);
       expect((await send(inq.id)).status).toBe(200); // a double click still sends once
       expect(await messages(inq.id)).toHaveLength(2);

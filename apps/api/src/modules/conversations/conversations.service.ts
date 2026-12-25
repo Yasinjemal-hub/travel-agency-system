@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -23,6 +24,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { ReferenceService } from '../../common/references/reference.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { TelegramProvider } from '../integrations/telegram/telegram.provider';
+import { canAnswer, canSeeConversation, conversationScope, mayAssignConversation, readingCounts, type StaffActor } from './conversation-access';
 import { ConversationEventsService } from './conversation-events.service';
 import {
   AssignConversationDto,
@@ -30,11 +32,6 @@ import {
   CreateCustomerConversationDto,
   SendMessageDto,
 } from './dto/conversation.dto';
-
-export interface StaffActor {
-  id: string;
-  role: UserRole;
-}
 
 @Injectable()
 export class ConversationsService {
@@ -116,6 +113,7 @@ export class ConversationsService {
       type: 'message.created',
       conversationId: conversation.id,
       customerId,
+      assignedTo: conversation.assignedTo,
       data: {
         conversationId: conversation.id,
         reference: conversation.reference,
@@ -217,6 +215,7 @@ export class ConversationsService {
         type: 'message.read',
         conversationId,
         customerId,
+        assignedTo: conv.assignedTo,
         data: { readBy: 'customer' },
         timestamp: new Date().toISOString(),
       });
@@ -280,6 +279,7 @@ export class ConversationsService {
       type: 'message.created',
       conversationId,
       customerId,
+      assignedTo: conv.assignedTo,
       data: {
         conversationId,
         message,
@@ -289,14 +289,12 @@ export class ConversationsService {
     });
 
     if (this.notifications) {
-      const targetRoles = [UserRole.ADMIN, UserRole.MANAGER, UserRole.SUPPORT_AGENT];
       this.notifications.publish({
         type: UserNotificationType.NEW_CUSTOMER_MESSAGE,
         title: `Message on ${conv.reference}`,
         message: dto.body.slice(0, 300),
         eventKey: `message.created:${message.id}`,
-        userIds: conv.assignedTo ? [conv.assignedTo] : undefined,
-        roles: conv.assignedTo ? undefined : targetRoles,
+        ...(await this.messageRecipients(conv.assignedTo)),
         customerId,
         relatedType: 'conversation',
         relatedId: conv.id,
@@ -308,12 +306,32 @@ export class ConversationsService {
 
   // ───────────────────────── STAFF / AGENT METHODS ─────────────────────────
 
+  /** A chat outside the caller's scope does not exist as far as they are concerned (404), like a support case. */
+  private assertVisible(actor: StaffActor, conv: { assignedTo: string | null } | null) {
+    if (!conv || !canSeeConversation(actor, conv.assignedTo ?? null)) {
+      throw new NotFoundException({ code: 'NOT_FOUND', message: 'Conversation not found' });
+    }
+  }
+
+  async assertCanSee(actor: StaffActor, conversationId: string): Promise<void> {
+    this.assertVisible(actor, await this.prisma.conversation.findUnique({ where: { id: conversationId }, select: { assignedTo: true } }));
+  }
+
+  /** Who hears about a customer's message: the owner of the chat; without an active owner, the people who can pick it up. */
+  private async messageRecipients(assignedTo: string | null | undefined) {
+    if (assignedTo) {
+      const owner = await this.prisma.user.findUnique({ where: { id: assignedTo }, select: { isActive: true } });
+      return owner?.isActive ? { userIds: [assignedTo] } : { roles: [UserRole.ADMIN, UserRole.MANAGER] };
+    }
+    return { roles: [UserRole.ADMIN, UserRole.MANAGER, UserRole.SUPPORT_AGENT] };
+  }
+
   async listAgentConversations(actor: StaffActor, query: ConversationListQueryDto) {
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
     const skip = (page - 1) * limit;
 
-    const where: Prisma.ConversationWhereInput = {};
+    const where: Prisma.ConversationWhereInput = { AND: [conversationScope(actor)] };
 
     if (query.status) {
       where.status = query.status;
@@ -461,8 +479,10 @@ export class ConversationsService {
       throw new NotFoundException({ code: 'NOT_FOUND', message: 'Conversation not found' });
     }
 
+    this.assertVisible(actor, conv);
+
     // Reset agent unread count and mark customer messages read
-    if (conv.agentUnreadCount > 0) {
+    if (conv.agentUnreadCount > 0 && readingCounts(actor, conv.assignedTo)) {
       await this.prisma.$transaction([
         this.prisma.conversation.update({
           where: { id: conversationId },
@@ -482,6 +502,7 @@ export class ConversationsService {
         type: 'message.read',
         conversationId,
         customerId: conv.customerId,
+        assignedTo: conv.assignedTo,
         data: { readBy: 'agent', agentId: actor.id },
         timestamp: new Date().toISOString(),
       });
@@ -508,6 +529,8 @@ export class ConversationsService {
     if (!conv) {
       throw new NotFoundException({ code: 'NOT_FOUND', message: 'Conversation not found' });
     }
+
+    this.assertVisible(actor, conv);
 
     // Deduplication check
     if (dto.clientTempId) {
@@ -574,6 +597,7 @@ export class ConversationsService {
       type: 'message.created',
       conversationId,
       customerId: conv.customerId,
+      assignedTo: conv.assignedTo,
       data: {
         conversationId,
         message,
@@ -588,13 +612,18 @@ export class ConversationsService {
     const conv = await this.prisma.conversation.findUnique({ where: { id: conversationId } });
     if (!conv) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Conversation not found' });
 
+    this.assertVisible(actor, conv);
+    if (!mayAssignConversation(actor, dto.assignedTo)) {
+      throw new ForbiddenException({ code: 'ASSIGN_FORBIDDEN', message: 'You can take a conversation yourself; ask a manager to give it to somebody else' });
+    }
+
     let assigneeName: string | null = null;
     if (dto.assignedTo) {
       const user = await this.prisma.user.findUnique({
         where: { id: dto.assignedTo },
-        select: { id: true, name: true, isActive: true },
+        select: { id: true, name: true, role: true, isActive: true },
       });
-      if (!user || !user.isActive) {
+      if (!user || !user.isActive || !canAnswer(user.role)) {
         throw new BadRequestException({ code: 'INVALID_ASSIGNEE', message: 'Selected assignee is not valid or active' });
       }
       assigneeName = user.name;
@@ -602,7 +631,8 @@ export class ConversationsService {
 
     const updated = await this.prisma.$transaction(async (tx) => {
       const c = await tx.conversation.update({
-        where: { id: conversationId },
+        // only from the owner we checked: of two agents taking the same chat, one gets it
+        where: { id: conversationId, assignedTo: conv.assignedTo },
         data: { assignedTo: dto.assignedTo },
         include: { assignee: { select: { id: true, name: true, role: true } } },
       });
@@ -617,6 +647,11 @@ export class ConversationsService {
       });
 
       return c;
+    }).catch((e) => {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2025') {
+        throw new ConflictException({ code: 'CONVERSATION_CHANGED', message: 'Somebody else has just taken or moved this conversation; reload and try again' });
+      }
+      throw e;
     });
 
     if (dto.assignedTo && dto.assignedTo !== actor.id && this.notifications) {
@@ -636,6 +671,8 @@ export class ConversationsService {
       type: 'conversation.updated',
       conversationId,
       customerId: conv.customerId,
+      assignedTo: dto.assignedTo ?? null,
+      previousAssignedTo: conv.assignedTo,
       data: { assignedTo: dto.assignedTo, assigneeName },
       timestamp: new Date().toISOString(),
     });
@@ -646,6 +683,7 @@ export class ConversationsService {
   async changeStatus(actor: StaffActor, conversationId: string, status: ConversationStatus) {
     const conv = await this.prisma.conversation.findUnique({ where: { id: conversationId } });
     if (!conv) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Conversation not found' });
+    this.assertVisible(actor, conv);
 
     const updated = await this.prisma.conversation.update({
       where: { id: conversationId },
@@ -659,6 +697,7 @@ export class ConversationsService {
       type: 'conversation.updated',
       conversationId,
       customerId: conv.customerId,
+      assignedTo: conv.assignedTo,
       data: { status },
       timestamp: new Date().toISOString(),
     });
@@ -669,11 +708,13 @@ export class ConversationsService {
   async linkSupportCase(actor: StaffActor, conversationId: string, supportCaseId: string) {
     const [conv, sc] = await Promise.all([
       this.prisma.conversation.findUnique({ where: { id: conversationId } }),
-      this.prisma.supportCase.findUnique({ where: { id: supportCaseId }, select: { id: true, reference: true } }),
+      this.prisma.supportCase.findUnique({ where: { id: supportCaseId }, select: { id: true, reference: true, customerId: true } }),
     ]);
 
     if (!conv) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Conversation not found' });
+    this.assertVisible(actor, conv);
     if (!sc) throw new NotFoundException({ code: 'NOT_FOUND', message: 'Support case not found' });
+    if (sc.customerId !== conv.customerId) throw new BadRequestException({ code: 'CASE_CUSTOMER_MISMATCH', message: 'The support case belongs to a different customer' });
 
     const updated = await this.prisma.conversation.update({
       where: { id: conversationId },
@@ -685,6 +726,7 @@ export class ConversationsService {
       type: 'conversation.updated',
       conversationId,
       customerId: conv.customerId,
+      assignedTo: conv.assignedTo,
       data: { supportCaseId, supportCaseReference: sc.reference },
       timestamp: new Date().toISOString(),
     });
@@ -693,9 +735,10 @@ export class ConversationsService {
   }
 
   async getInboxStats(actor: StaffActor) {
+    const scope = conversationScope(actor);
     const [openCount, pendingCount, assignedToMe, unreadTotal] = await Promise.all([
-      this.prisma.conversation.count({ where: { status: ConversationStatus.OPEN } }),
-      this.prisma.conversation.count({ where: { status: ConversationStatus.PENDING } }),
+      this.prisma.conversation.count({ where: { AND: [scope], status: ConversationStatus.OPEN } }),
+      this.prisma.conversation.count({ where: { AND: [scope], status: ConversationStatus.PENDING } }),
       this.prisma.conversation.count({
         where: {
           assignedTo: actor.id,
@@ -703,6 +746,7 @@ export class ConversationsService {
         },
       }),
       this.prisma.conversation.aggregate({
+        where: scope,
         _sum: { agentUnreadCount: true },
       }),
     ]);
@@ -777,6 +821,7 @@ export class ConversationsService {
       type: 'message.created',
       conversationId: conv.id,
       customerId,
+      assignedTo: conv.assignedTo,
       data: {
         conversationId: conv.id,
         reference: conv.reference,
@@ -797,7 +842,7 @@ export class ConversationsService {
         title: `Telegram message from ${cust?.fullName ?? 'Customer'}`,
         message: text.slice(0, 300),
         eventKey: `tg.message:${message.id}`,
-        roles: [UserRole.ADMIN, UserRole.MANAGER, UserRole.SUPPORT_AGENT],
+        ...(await this.messageRecipients(conv.assignedTo)),
         customerId,
         relatedType: 'conversation',
         relatedId: conv.id,

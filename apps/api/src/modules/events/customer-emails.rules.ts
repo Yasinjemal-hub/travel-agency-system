@@ -1,3 +1,4 @@
+import { customerPortalEnabled } from '../customer-portal/portal-config';
 import { NotificationType } from '@prisma/client';
 import type { EmailTemplateKey } from '../integrations/email/email-templates';
 import { departureReminderKey, reminderKey, upcomingReminderKey } from './customer-messages.rules';
@@ -119,9 +120,9 @@ export function customerEmailsFor(event: StoredEvent): CustomerEmailDraft[] {
             template: 'support_update',
             data: {
               caseNumber: p.caseNumber,
-              update: `Your support request is waiting for your input. ${p.reason ? `Details: ${p.reason}` : 'Please sign in to your customer portal or reply to this message.'}`,
+              update: `Your support request is waiting for your input. ${p.reason ? `Details: ${p.reason}` : customerPortalEnabled() ? 'Please sign in to your customer portal or reply to this message.' : 'Please contact us with the details.'}`,
             },
-            idempotencyKey: key(`support_status:${p.caseId}:${p.newStatus}`),
+            idempotencyKey: key(`customer:${event.dedupeKey}`),
             relatedType: 'support_cases',
             relatedId: p.caseId,
             createdBy: null,

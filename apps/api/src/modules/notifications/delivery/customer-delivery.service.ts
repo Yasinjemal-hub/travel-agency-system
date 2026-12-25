@@ -10,9 +10,10 @@ import { recordEvent } from '../../events/record-event';
 import { EVENT } from '../../events/event-types';
 import { CLOSED_SALE_STATUSES } from '../../sales/sale-status-machine';
 import { AWAITING_RESPONSE_STATUSES } from '../../inquiries/inquiry-status-machine';
+import { lockInquiryRow, markOptionsDelivered } from '../../inquiries/options-delivered';
 import { ledgerBalance } from '../../payments/sale-balance';
 import { renderStoredEmail } from '../../integrations/email/email-templates';
-import { portalBaseUrl } from '../../customer-portal/portal-config';
+import { portalPageUrl } from '../../customer-portal/portal-config';
 import { SettingsService } from '../../settings/settings.service';
 import { disabledBySettings } from '../orchestrator/customer-messages.service';
 import { htmlToPlainText } from '../../templates/template-render';
@@ -291,7 +292,8 @@ export class CustomerDeliveryService {
         }
       } else {
         // The template is rendered now, from the stored data; a render problem falls back to the plain text, never loses the message.
-        const mail = renderStoredEmail(row.emailTemplate, row.emailData, { subject: row.subject, body: row.body, portalUrl: `${portalBaseUrl()}/portal/login`, agencyName: (await this.settings?.get())?.agencyName });
+        const stored = row.emailData as Prisma.JsonObject | null;
+        const mail = renderStoredEmail(row.emailTemplate, stored && !portalPageUrl('login') ? { ...stored, portalUrl: undefined } : stored, { subject: row.subject, body: row.body, portalUrl: portalPageUrl('login'), agencyName: (await this.settings?.get())?.agencyName });
         outbound = { deliveryId: row.id, correlationId: row.correlationId, channel: NotificationChannel.EMAIL, address, title: mail.subject, body: mail.text, html: mail.html, format: 'html' };
         sent = await provider.send(outbound);
       }
@@ -347,21 +349,28 @@ export class CustomerDeliveryService {
   }
 
   /** Records a delivered message as SENT, retrying briefly: a lost write must not make the message look unsent. */
-  private async markSent(row: { id: string; relatedType: string | null; relatedId: string | null }, channel: 'TELEGRAM' | 'EMAIL', providerMessageId: string | undefined): Promise<boolean> {
+  private async markSent(row: { id: string; type: NotificationType; createdBy: string | null; relatedType: string | null; relatedId: string | null }, channel: 'TELEGRAM' | 'EMAIL', providerMessageId: string | undefined): Promise<boolean> {
+    const inquiryId = row.type === NotificationType.PRICE_RESPONSE && row.relatedType === 'inquiry' ? row.relatedId : null;
     for (let i = 0; i < 3; i++) {
       try {
-        await this.prisma.notification.update({
-          where: { id: row.id },
-          data: {
-            status: NotificationStatus.SENT,
-            sentAt: new Date(),
-            lockedAt: null,
-            error: null,
-            failureKind: null,
-            nextAttemptAt: null,
-            telegramMessageId: channel === 'TELEGRAM' && providerMessageId && /^\d+$/.test(providerMessageId) ? BigInt(providerMessageId) : null,
-          },
-        });
+        const data: Prisma.NotificationUpdateInput = {
+          status: NotificationStatus.SENT,
+          sentAt: new Date(),
+          lockedAt: null,
+          error: null,
+          failureKind: null,
+          nextAttemptAt: null,
+          telegramMessageId: channel === 'TELEGRAM' && providerMessageId && /^\d+$/.test(providerMessageId) ? BigInt(providerMessageId) : null,
+        };
+        if (inquiryId) {
+          await this.prisma.$transaction(async (tx) => {
+            await lockInquiryRow(tx, inquiryId);
+            await tx.notification.update({ where: { id: row.id }, data });
+            await markOptionsDelivered(tx, inquiryId, row.createdBy);
+          });
+        } else {
+          await this.prisma.notification.update({ where: { id: row.id }, data });
+        }
         await this.inboxStatus(row, TelegramDeliveryStatus.SENT, providerMessageId);
         return true;
       } catch {

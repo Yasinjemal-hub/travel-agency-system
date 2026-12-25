@@ -32,9 +32,9 @@ export interface AgencySettings {
   /** The e-mail to a customer whose inquiry is still unanswered. */
   inquiryFollowUpsEnabled: boolean;
   /**
-   * On (the default): a new customer's bare /start gets a personal customer-portal registration link.
-   * Switched off by an admin (TG-02 strict mode): a chat is linked only through a staff-issued link, and a bare /start
-   * answers "ask the agency for a link".
+   * Off (the default, TG-02): a chat is linked only through a staff-issued link, and a bare /start answers "ask the
+   * agency for a link". On: a new customer's bare /start gets a customer-portal registration link; this needs the portal
+   * to be open as well (CUSTOMER_PORTAL_ENABLED).
    */
   telegramSelfRegistrationEnabled: boolean;
   /** SUP-05: escalate an unresolved case after this many hours, per priority. */
@@ -60,7 +60,7 @@ export const SETTING_DEFAULTS: AgencySettings = {
   paymentRemindersEnabled: true,
   supportConfirmationsEnabled: true,
   inquiryFollowUpsEnabled: true,
-  telegramSelfRegistrationEnabled: true,
+  telegramSelfRegistrationEnabled: false,
   supportEscalationHours: { LOW: 72, MEDIUM: 24, HIGH: 8, URGENT: 2 },
   supportAutoCloseDays: 7,
   travelCompletedAfterDays: 1,

@@ -41,6 +41,8 @@ import TemplatesPage from './features/admin/TemplatesPage';
 import SettingsPage from './features/admin/SettingsPage';
 import PortalRoutes from './portal/PortalPages';
 import RegisterTelegramPage from './portal/RegisterTelegramPage';
+import PortalClosedPage from './portal/PortalClosedPage';
+import { PORTAL_ENABLED } from './lib/portal';
 
 /** Design-system showcase, development builds only (tree-shaken from production). */
 const ComponentsPage = import.meta.env.DEV ? lazy(() => import('./routes/dev/ComponentsPage')) : null;
@@ -75,9 +77,9 @@ export default function App() {
       {ComponentsPage && (
         <Route path="/dev/components" element={<Suspense fallback={null}><ComponentsPage /></Suspense>} />
       )}
-      {/* Customer-facing: public registration link and the portal (own session, separate from staff) */}
-      <Route path="/register/telegram/:token" element={<RegisterTelegramPage />} />
-      <Route path="/portal/*" element={<PortalRoutes />} />
+      {/* Customer-facing: registration link and portal (own session, separate from staff). Closed by default: customers never log in (SRS section 2) */}
+      <Route path="/register/telegram/:token" element={PORTAL_ENABLED ? <RegisterTelegramPage /> : <PortalClosedPage />} />
+      <Route path="/portal/*" element={PORTAL_ENABLED ? <PortalRoutes /> : <PortalClosedPage />} />
       <Route
         element={
           <RequireAuth>

@@ -17,6 +17,8 @@ import { auditTime } from '../../common/utils/audit-time';
 import { eatToday } from '../../common/utils/eat-date';
 import { changedFields } from '../customers/customers.service';
 import { PassengersService, PASSENGER_SELECT } from '../passengers/passengers.service';
+import { expectedPassengers } from '../passengers/passenger-rules';
+import { missingFlight, missingFlightMessage } from './trip-rules';
 import { SettingsService } from '../settings/settings.service';
 import { syncDepartureReminders } from '../scheduler/departure-schedule';
 import { ledgerBalance } from '../payments/sale-balance';
@@ -63,10 +65,23 @@ const PNR_LOCKED: readonly TicketStatus[] = [
   TicketStatus.REFUNDED,
 ];
 
+/** What expectedPassengers and missingFlight need: the party, the trip and the option the sale was made from. */
+const PARTY_SELECT = {
+  adults: true,
+  children: true,
+  infants: true,
+  tripType: true,
+  origin: true,
+  destination: true,
+  returnDate: true,
+  legs: true,
+  options: { where: { selected: true }, take: 1, select: { totalPrice: true, flightNumbers: true } },
+} satisfies Prisma.InquirySelect;
+
 const DETAIL_INCLUDE = {
   customer: { select: { id: true, fullName: true, phone: true, email: true, isActive: true } },
   salesAgent: { select: { id: true, name: true, email: true, role: true } },
-  inquiry: { select: { id: true, reference: true, status: true } },
+  inquiry: { select: { id: true, reference: true, status: true, ...PARTY_SELECT } },
   segments: { orderBy: { sequence: 'asc' } },
   // Loaded with the encrypted column so PassengersService can mask it; never returned as loaded.
   passengers: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: PASSENGER_SELECT },
@@ -248,8 +263,14 @@ export class SalesService {
     if (!sale) throw new NotFoundException(`Sale with ID ${id} not found`);
     this.assertCanAccess(sale, actor);
 
+    const { inquiry } = sale;
     return {
       ...sale,
+      inquiry: inquiry ? { id: inquiry.id, reference: inquiry.reference, status: inquiry.status } : null,
+      /** People the price covers; tickets wait until they are all on the sale. Null when there is no such number. */
+      expectedPassengers: expectedPassengers(sale),
+      /** The flight a return or multi-city trip still lacks; tickets wait for it. Null when the trip is complete. */
+      missingFlight: missingFlight(sale),
       // masked, and without date of birth / passport data for roles that do not sell
       passengers: sale.passengers.map((p) => this.passengers.present(p, actor)),
       isEditable: EDITABLE_SALE_STATUSES.includes(sale.ticketStatus),
@@ -771,6 +792,20 @@ export class SalesService {
 
       const passengers = await tx.passenger.findMany({ where: { saleId: id }, select: { id: true, fullName: true } });
       if (passengers.length === 0) throw bad('NO_PASSENGERS', 'The sale has no passengers to issue tickets for');
+
+      const inquiry = before.inquiryId ? await tx.inquiry.findUnique({ where: { id: before.inquiryId }, select: PARTY_SELECT }) : null;
+      const expected = expectedPassengers({ subtotal: before.subtotal, inquiry });
+      if (expected !== null && passengers.length < expected) {
+        throw bad('PASSENGERS_MISSING', `The price covers ${expected} passengers but only ${passengers.length} ${passengers.length === 1 ? 'is' : 'are'} on the sale; add the others before issuing tickets`, {
+          expected,
+          registered: passengers.length,
+        });
+      }
+
+      const lacks = missingFlight({ subtotal: before.subtotal, segments: before.segments, inquiry });
+      if (lacks) {
+        throw bad('FLIGHTS_MISSING', missingFlightMessage(lacks), { tripType: lacks.tripType, flights: before.segments.length, missing: lacks.legs });
+      }
 
       const byPassenger = new Map<string, string>();
       for (const t of dto.tickets) {

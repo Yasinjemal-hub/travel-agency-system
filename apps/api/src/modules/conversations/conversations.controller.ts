@@ -20,7 +20,9 @@ import { RequirePermission } from '../../common/decorators/require-permission.de
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { SkipAutoAudit } from '../../common/decorators/skip-audit.decorator';
 import { ConversationEventsService } from './conversation-events.service';
-import { ConversationsService, StaffActor } from './conversations.service';
+import { ConversationAccessGuard } from './conversation-access.guard';
+import type { StaffActor } from './conversation-access';
+import { ConversationsService } from './conversations.service';
 import {
   AssignConversationDto,
   ChangeConversationStatusDto,
@@ -63,7 +65,7 @@ export class ConversationsController {
   @Sse()
   @ApiOperation({ summary: 'Stream inbox-wide conversation events (real-time notifications)' })
   streamInbox(@CurrentUser() user: any): Observable<MessageEvent> {
-    return this.events.streamForStaff(user.id);
+    return this.events.streamForStaff(actorOf(user));
   }
 
   @Get(':id')
@@ -74,11 +76,12 @@ export class ConversationsController {
   }
 
   @Get(':id/stream')
+  @UseGuards(ConversationAccessGuard)
   @RequirePermission('CONVERSATIONS', 'READ')
   @Sse()
   @ApiOperation({ summary: 'Stream real-time messages and updates for a specific conversation' })
-  streamConversation(@Param('id', ParseUUIDPipe) id: string): Observable<MessageEvent> {
-    return this.events.streamForConversation(id);
+  streamConversation(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: any): Observable<MessageEvent> {
+    return this.events.streamForConversation(id, actorOf(user));
   }
 
   @Post(':id/messages')

@@ -39,6 +39,8 @@ export const TEST_ENV: Readonly<Record<string, string>> = Object.freeze({
   SMTP_USER: '',
   SMTP_PASSWORD: '',
   SMTP_FROM: '',
+  // Customer portal: closed, as in production by default; a test that covers it opens it itself
+  CUSTOMER_PORTAL_ENABLED: 'false',
   // Secrets: random per run, never the developer's
   JWT_SECRET: randomBytes(32).toString('hex'),
   PASSPORT_ENCRYPTION_KEY_ID: 'test',

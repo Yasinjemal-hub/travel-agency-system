@@ -3,7 +3,7 @@ import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import { createHash, randomBytes } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
-import { CUSTOMER_JWT_AUDIENCE, CUSTOMER_JWT_ISSUER, customerJwtSecret } from './portal-config';
+import { assertCustomerPortalEnabled, CUSTOMER_JWT_AUDIENCE, CUSTOMER_JWT_ISSUER, customerJwtSecret } from './portal-config';
 
 export const hashCustomerRefreshToken = (t: string) => createHash('sha256').update(t, 'utf8').digest('hex');
 /** Valid bcrypt hash of a random value: compared against when the account does not exist, so timing does not reveal accounts. */
@@ -30,6 +30,7 @@ export class CustomerAuthService {
 
   /** Email + password; 5 failures lock the account for 15 minutes (same policy as staff). */
   async login(email: string, password: string) {
+    assertCustomerPortalEnabled();
     const emailNormalized = email.toLowerCase().trim();
     const c = await this.prisma.customer.findUnique({ where: { emailNormalized } });
     if (!c || !c.isActive || !c.passwordHash) {
@@ -54,6 +55,7 @@ export class CustomerAuthService {
 
   /** Rotation: the presented token is deleted atomically; a replayed token finds nothing. */
   async refresh(refreshToken: string) {
+    assertCustomerPortalEnabled();
     const hash = hashCustomerRefreshToken(refreshToken);
     const stored = await this.prisma.customerRefreshToken.findUnique({ where: { token: hash }, include: { customer: { select: { isActive: true, passwordHash: true } } } });
     if (!stored || stored.expiresAt < new Date() || !stored.customer.isActive || !stored.customer.passwordHash) {

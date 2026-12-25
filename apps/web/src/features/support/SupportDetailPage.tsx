@@ -19,6 +19,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
+import { PORTAL_ENABLED } from '@/lib/portal';
 import { applyApiErrors, errorText } from '@/lib/errors';
 import { formatDateTime } from '@/lib/format';
 import { SUPPORT_ASSIGNEE_ROLES, can } from '@/lib/permissions';
@@ -381,7 +382,7 @@ function EditCaseDialog({ c, onClose }: { c: CaseDetail; onClose: () => void }) 
       <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>Edit {c.caseNumber}</DialogTitle>
-          <DialogDescription>The customer can see the subject and description in the portal.</DialogDescription>
+          <DialogDescription>{PORTAL_ENABLED ? 'The customer can see the subject and description in the portal.' : 'Changes are kept in the case history.'}</DialogDescription>
         </DialogHeader>
         <Form {...form}>
           <form id="edit-case" onSubmit={form.handleSubmit(submit)} noValidate className="grid gap-4 sm:grid-cols-3">
@@ -447,7 +448,7 @@ function Conversation({ c, canWork }: { c: CaseDetail; canWork: boolean }) {
       !isInternal &&
       !(await confirm({
         title: 'Send this reply to the customer?',
-        description: 'The customer sees it in the portal and receives it on Telegram or by e-mail where available. It cannot be unsent.',
+        description: `The customer ${PORTAL_ENABLED ? 'sees it in the portal and ' : ''}receives it on Telegram or by e-mail where available. It cannot be unsent.`,
         confirmText: 'Send reply',
       }))
     )
@@ -472,7 +473,7 @@ function Conversation({ c, canWork }: { c: CaseDetail; canWork: boolean }) {
             when={m.createdAt}
             tone={m.createdBy === null ? 'customer' : m.isInternal ? 'internal' : 'reply'}
             body={m.body}
-            extra={!m.isInternal && m.createdBy !== null ? (m.sentViaTelegram ? 'Sent on Telegram' : 'Visible in the portal') : undefined}
+            extra={!m.isInternal && m.createdBy !== null ? (m.sentViaTelegram ? 'Sent on Telegram' : PORTAL_ENABLED ? 'Visible in the portal' : 'Reply to the customer') : undefined}
           />
         ))}
       </ol>

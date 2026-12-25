@@ -491,7 +491,7 @@ d('Customer Support API (real PostgreSQL)', () => {
     it('tracks resolution time and first response time', async () => {
       const c = await assignedCase();
       await prisma.$executeRawUnsafe(`UPDATE support_cases SET created_at = now() - interval '90 minutes' WHERE id = '${c.id}'`);
-      const started = await setStatus(c.id, 'IN_PROGRESS');
+      const started = await setStatus(c.id, 'WAITING_FOR_CUSTOMER', { reason: 'Which bag?' }); // this is sent to the customer
       expect(started.body.firstResponseMinutes).toBeGreaterThanOrEqual(89);
       expect(started.body.resolutionTimeMinutes).toBeNull();
       const firstResponseAt = started.body.firstResponseAt;
@@ -508,6 +508,19 @@ d('Customer Support API (real PostgreSQL)', () => {
         expect([r.status, r.body.error.code]).toEqual([400, 'RESOLUTION_REQUIRED']);
       }
       expect((await dbCase(c.id)).status).toBe('ASSIGNED');
+    });
+
+    it('SUP-06: the first response is the first thing the customer is sent, not the start of work', async () => {
+      const fresh = async () => {
+        const c = await assignedCase();
+        expect((await setStatus(c.id, 'IN_PROGRESS')).body.firstResponseAt).toBeNull();
+        return c.id as string;
+      };
+      expect((await setStatus(await fresh(), 'WAITING_FOR_CUSTOMER', { reason: 'Which flight?' })).body.firstResponseAt).not.toBeNull();
+      expect((await setStatus(await fresh(), 'RESOLVED', { resolution: 'done' })).body.firstResponseAt).not.toBeNull();
+      // closed by a manager without a word to the customer: never answered
+      const id = await fresh();
+      expect((await call('PATCH', `/support-cases/${id}/status`, users.manager, { status: 'CLOSED', reason: 'duplicate' })).body.firstResponseAt).toBeNull();
     });
 
     it('400 ASSIGNEE_REQUIRED: IN_PROGRESS / WAITING / RESOLVED need an owner', async () => {

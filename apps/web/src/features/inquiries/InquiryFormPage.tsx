@@ -22,11 +22,12 @@ import { isoToEatParts } from '@/lib/format';
 import { SALES_ROLES } from '@/lib/permissions';
 import { CHANNELS, CHANNEL_LABEL } from '@/lib/workflow';
 import CustomerPicker from '../customers/CustomerPicker';
+import TripLegs from './TripLegs';
 import AirportPicker from '../shared/AirportPicker';
 import { StaffCombobox, useStaff } from '../shared/records';
 import { TRAVEL_CLASS_LABEL, TRIP_TYPE_LABEL, useCreateInquiry, useInquiry, useUpdateInquiry, type TravelClass, type TripType } from './api';
 import { useDefaultCurrency } from '../shared/currencies';
-import { EMPTY_INQUIRY, fromInquiry, inquirySchema, toInquiryPayload, type InquiryFormValues } from './inquiryForm';
+import { EMPTY_INQUIRY, fromInquiry, inquirySchema, startLegs, toInquiryPayload, type InquiryFormValues } from './inquiryForm';
 
 const Req = () => <span className="text-destructive">*</span>;
 /** Today's calendar day in Addis Ababa (the agency's business day). */
@@ -140,7 +141,11 @@ export default function InquiryFormPage() {
               render={({ field }) => (
                 <FormItem>
                   <FormLabel>Trip type</FormLabel>
-                  <Select value={field.value} onValueChange={(v) => field.onChange(v as TripType)}>
+                  <Select value={field.value} onValueChange={(v) => {
+                      const now = form.getValues();
+                      if (v === 'MULTI_CITY' && !now.legs.length) form.setValue('legs', startLegs({ ...now, legs: null }));
+                      field.onChange(v as TripType);
+                    }}>
                     <FormControl>
                       <SelectTrigger className="w-full">
                         <SelectValue />
@@ -181,7 +186,8 @@ export default function InquiryFormPage() {
                 </FormItem>
               )}
             />
-            {(['origin', 'destination'] as const).map((name) => (
+            {tripType === 'MULTI_CITY' && <TripLegs form={form} earliest={editing ? undefined : todayEat()} />}
+            {tripType !== 'MULTI_CITY' && (['origin', 'destination'] as const).map((name) => (
               <FormField
                 key={name}
                 control={form.control}
@@ -198,7 +204,7 @@ export default function InquiryFormPage() {
                 )}
               />
             ))}
-            <FormField
+            {tripType !== 'MULTI_CITY' && <FormField
               control={form.control}
               name="travelDate"
               render={({ field, fieldState }) => (
@@ -210,15 +216,15 @@ export default function InquiryFormPage() {
                   <FormMessage />
                 </FormItem>
               )}
-            />
-            {tripType !== 'ONE_WAY' && (
+            />}
+            {tripType === 'RETURN' && (
               <FormField
                 control={form.control}
                 name="returnDate"
                 render={({ field, fieldState }) => (
                   <FormItem>
                     <FormLabel>
-                      Return date {tripType === 'RETURN' && <Req />}
+                      Return date <Req />
                     </FormLabel>
                     <DatePicker id="returnDate" value={field.value} onChange={field.onChange} invalid={!!fieldState.error} disabled={travelDate ? (d) => d < dayToDate(travelDate) : undefined} placeholder="Select return" />
                     <FormMessage />

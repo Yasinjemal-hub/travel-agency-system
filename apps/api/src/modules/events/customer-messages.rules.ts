@@ -204,7 +204,8 @@ export function customerMessagesFor(event: StoredEvent): CustomerMessageDraft[] 
             type: NotificationType.SUPPORT_RESPONSE,
             body: `Your support request ${p.caseNumber} is waiting for your input. ${p.reason ? `Details: ${p.reason}` : 'Please reply to this chat.'}\n\n${AGENCY_SIGNATURE}`,
             templateData: supportText(p.caseNumber, `Your support request ${p.caseNumber} is waiting for your input. ${p.reason ? `Details: ${p.reason}` : 'Please reply to this chat.'}`),
-            idempotencyKey: `tg:support_status:${p.caseId}:${p.newStatus}`,
+            // one per change: a case can wait for the customer several times, each time for something else
+            idempotencyKey: `customer:${event.dedupeKey}`,
             relatedType: 'support_cases',
             relatedId: p.caseId,
             createdBy: null,

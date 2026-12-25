@@ -13,8 +13,12 @@ import {
   Matches,
   MaxLength,
   ValidateIf,
+  ValidateNested,
+  IsArray,
+  ArrayMinSize,
+  ArrayMaxSize,
 } from 'class-validator';
-import { Transform } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { TripType, TravelClass, InquiryStatus } from '@prisma/client';
 import { PaginationQueryDto } from '../../../common/dto/pagination-query.dto';
@@ -32,6 +36,23 @@ const MAX_MONEY = 9_999_999_999.99;
 const MAX_PER_TYPE = 99;
 
 export const CHANNELS = ['walk-in', 'phone', 'telegram', 'email', 'other'] as const;
+
+/** INQ-01: one planned flight of a multi-city trip. */
+export class TripLegDto {
+  @ApiProperty({ example: 'DXB' })
+  @Transform(upperTrim)
+  @Matches(IATA, { message: 'origin must be a 3-letter IATA code' })
+  origin!: string;
+
+  @ApiProperty({ example: 'BKK' })
+  @Transform(upperTrim)
+  @Matches(IATA, { message: 'destination must be a 3-letter IATA code' })
+  destination!: string;
+
+  @ApiProperty({ example: '2026-12-08', description: 'Planned day (YYYY-MM-DD)' })
+  @IsCalendarDate()
+  date!: string;
+}
 
 export class CreateInquiryDto {
   @ApiProperty({ description: 'Existing, active customer ID' })
@@ -60,6 +81,15 @@ export class CreateInquiryDto {
   @IsOptional()
   @IsCalendarDate()
   returnDate?: string;
+
+  @ApiPropertyOptional({ type: [TripLegDto], description: 'MULTI_CITY only: every planned flight in order. The first one sets origin, destination and travelDate' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(2, { message: 'A multi-city trip needs at least two flights (INQ-01)' })
+  @ArrayMaxSize(16)
+  @ValidateNested({ each: true })
+  @Type(() => TripLegDto)
+  legs?: TripLegDto[];
 
   @ApiProperty({ example: 1, minimum: 1 })
   @IsInt()
@@ -156,6 +186,15 @@ export class UpdateInquiryDto {
   @IsOptional()
   @IsCalendarDate()
   returnDate?: string | null;
+
+  @ApiPropertyOptional({ type: [TripLegDto], nullable: true, description: 'Replaces all planned flights of a MULTI_CITY trip; null removes them' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(2, { message: 'A multi-city trip needs at least two flights (INQ-01)' })
+  @ArrayMaxSize(16)
+  @ValidateNested({ each: true })
+  @Type(() => TripLegDto)
+  legs?: TripLegDto[] | null;
 
   @ApiPropertyOptional()
   @IsOptional()

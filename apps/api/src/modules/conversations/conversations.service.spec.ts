@@ -316,7 +316,7 @@ describe('ConversationsService', () => {
   describe('linkSupportCase', () => {
     it('links an existing support case to conversation', async () => {
       mockPrisma.conversation.findUnique.mockResolvedValue({ id: 'conv-1', customerId: 'cust-1' });
-      mockPrisma.supportCase.findUnique.mockResolvedValue({ id: 'sup-1', reference: 'SUP-2026-00010' });
+      mockPrisma.supportCase.findUnique.mockResolvedValue({ id: 'sup-1', reference: 'SUP-2026-00010', customerId: 'cust-1' });
       mockPrisma.conversation.update.mockResolvedValue({
         id: 'conv-1',
         supportCaseId: 'sup-1',

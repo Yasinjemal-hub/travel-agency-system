@@ -95,3 +95,15 @@ describe('customer message content is safe', () => {
     expect(other).not.toBe(a);
   });
 });
+
+describe('a support case that waits for the customer more than once (SUP-04)', () => {
+  const waiting = (dedupeKey: string) => ({ ...ev(EVENT.SUPPORT_CASE_STATUS_CHANGED, { caseId: 'c1', caseNumber: 'SUP-1', customerId: 'k1', newStatus: 'WAITING_FOR_CUSTOMER', reason: 'Passport copy' }), dedupeKey });
+  it.each([
+    ['Telegram', customerMessagesFor],
+    ['e-mail', customerEmailsFor],
+  ] as const)('%s: each time is a message of its own; the same event processed again is not', (_n, rules) => {
+    const key = (e: string) => (rules(waiting(e)) as { idempotencyKey: string }[])[0].idempotencyKey;
+    expect(key('support_case.status_changed:c1:first')).not.toBe(key('support_case.status_changed:c1:second'));
+    expect(key('support_case.status_changed:c1:first')).toBe(key('support_case.status_changed:c1:first'));
+  });
+});

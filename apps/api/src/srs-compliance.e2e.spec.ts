@@ -568,6 +568,98 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
     expect(row.body).not.toContain('Ethiopian Airlines');
   });
 
+  // ───────────── USR-04 / SEC-03: chats ─────────────
+
+  describe('chats: agents work with their own and unassigned ones', () => {
+    let seq = 0;
+    const chat = async (assignedTo: string | null) => {
+      const c = await newCustomer(`Chat ${++seq}`);
+      const conv = await prisma.conversation.create({
+        data: { reference: `C${randomUUID().slice(0, 12)}`, customerId: c.id, assignedTo, agentUnreadCount: 1, lastMessagePreview: 'secret', messages: { create: { senderType: 'CUSTOMER', senderCustomerId: c.id, channel: 'TELEGRAM', body: 'secret' } } },
+      });
+      return { id: conv.id, customerId: c.id };
+    };
+    const unread = async (id: string) => (await prisma.conversation.findUniqueOrThrow({ where: { id } })).agentUnreadCount;
+
+    it("another agent's chat does not exist for an agent: list, details, live stream and every action", async () => {
+      const { id, customerId } = await chat(ids.agent);
+      const list = async (who: Who, q = '') => (await call('GET', `/conversations?customerId=${customerId}${q}`, who)).body.total;
+      expect([await list('agent'), await list('manager'), await list('admin'), await list('agent2'), await list('support')]).toEqual([1, 1, 1, 0, 0]);
+      expect(await list('agent2', `&assignedTo=${ids.agent}`)).toBe(0); // a filter cannot widen it
+      expect(await list('agent2', '&search=secret')).toBe(0);
+      const sc = await prisma.supportCase.create({ data: { reference: `S${randomUUID().slice(0, 12)}`, customerId, categoryId: (await prisma.supportCategory.findFirstOrThrow()).id, subject: 's', description: 'd', channel: 'other' } });
+      for (const who of ['agent2', 'support'] as const) {
+        const answers = [
+          await call('GET', `/conversations/${id}`, who),
+          await call('GET', `/conversations/${id}/stream`, who),
+          await call('POST', `/conversations/${id}/messages`, who, { body: 'hi' }),
+          await call('PATCH', `/conversations/${id}/assign`, who, { assignedTo: ids[who] }),
+          await call('PATCH', `/conversations/${id}/status`, who, { status: 'CLOSED' }),
+          await call('POST', `/conversations/${id}/link-support`, who, { supportCaseId: sc.id }),
+        ];
+        expect(answers.map((a) => a.status)).toEqual([404, 404, 404, 404, 404, 404]);
+      }
+      expect(await prisma.message.count({ where: { conversationId: id } })).toBe(1);
+      expect(await unread(id)).toBe(1);
+      expect((await call('GET', `/conversations/${id}`, 'agent')).status).toBe(200);
+      expect((await call('POST', `/conversations/${id}/messages`, 'agent', { body: 'hello' })).status).toBeLessThan(300);
+    });
+
+    it('an unassigned chat: any agent sees it and takes it; then it is theirs alone, until they release it', async () => {
+      const { id } = await chat(null);
+      expect((await call('GET', `/conversations/${id}`, 'agent2')).status).toBe(200);
+      expect((await call('PATCH', `/conversations/${id}/assign`, 'agent', { assignedTo: ids.agent2 })).status).toBe(403); // only a manager gives work to others
+      expect((await call('PATCH', `/conversations/${id}/assign`, 'agent', { assignedTo: ids.agent })).status).toBe(200);
+      expect((await call('GET', `/conversations/${id}`, 'agent2')).status).toBe(404);
+      expect((await call('PATCH', `/conversations/${id}/assign`, 'agent', { assignedTo: null })).status).toBe(200);
+      expect((await call('GET', `/conversations/${id}`, 'agent2')).status).toBe(200);
+    });
+
+    it('a manager assigns anyone who can answer; not a finance officer', async () => {
+      const { id } = await chat(ids.agent);
+      expect((await call('PATCH', `/conversations/${id}/assign`, 'manager', { assignedTo: ids.support })).status).toBe(200);
+      expect((await call('GET', `/conversations/${id}`, 'agent')).status).toBe(404);
+      expect((await call('PATCH', `/conversations/${id}/assign`, 'manager', { assignedTo: ids.finance })).status).toBe(400);
+    });
+
+    it('TG-03: only the people who answer clear the unread badge; finance and an overseeing manager just read', async () => {
+      const { id } = await chat(ids.agent);
+      for (const who of ['finance', 'manager'] as const) expect((await call('GET', `/conversations/${id}`, who)).status).toBe(200);
+      expect(await unread(id)).toBe(1);
+      expect((await call('POST', `/conversations/${id}/messages`, 'finance', { body: 'x' })).status).toBe(403);
+      await call('GET', `/conversations/${id}`, 'agent');
+      expect(await unread(id)).toBe(0);
+    });
+
+    it('the inbox numbers count only what the person can open', async () => {
+      const stats = async (who: Who) => (await call('GET', '/conversations/stats', who)).body;
+      const [mine, theirs, boss] = [await stats('agent'), await stats('agent2'), await stats('manager')];
+      await chat(ids.agent);
+      expect(await stats('agent')).toMatchObject({ openCount: mine.openCount + 1, unreadTotal: mine.unreadTotal + 1 });
+      expect(await stats('agent2')).toEqual(theirs);
+      expect((await stats('manager')).openCount).toBe(boss.openCount + 1);
+    });
+
+    it('a Telegram message on an assigned chat notifies its owner only; on an unassigned one, those who can pick it up', async () => {
+      const { ConversationsService } = await import('./modules/conversations/conversations.service');
+      const told = async (customerId: string) => {
+        await app.get(ConversationsService).handleInboundTelegram(customerId, 'secret text');
+        await new Promise((r) => setTimeout(r, 1500)); // published after the reply path, not awaited by it
+        const rows = await prisma.userNotification.findMany({ where: { customerId, userId: { in: Object.values(ids) } }, select: { userId: true } });
+        return [...new Set(rows.map((r) => r.userId))].sort();
+      };
+      expect(await told((await chat(ids.agent)).customerId)).toEqual([ids.agent]);
+      expect(await told((await chat(null)).customerId)).toEqual([ids.admin, ids.manager, ids.support].sort());
+    });
+
+    it('a chat is linked only to a support case of the same customer', async () => {
+      const { id } = await chat(ids.agent);
+      const stranger = await newCustomer('Other');
+      const sc = await prisma.supportCase.create({ data: { reference: `S${randomUUID().slice(0, 12)}`, customerId: stranger.id, categoryId: (await prisma.supportCategory.findFirstOrThrow()).id, subject: 'private', description: 'd', channel: 'other' } });
+      expect((await call('POST', `/conversations/${id}/link-support`, 'agent', { supportCaseId: sc.id })).status).toBe(400);
+    });
+  });
+
   // ───────────── SUP-02, SUP-05 ─────────────
 
   it('SUP-05: escalation needs a manager and a reason, notifies them and filters the list', async () => {

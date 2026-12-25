@@ -9,7 +9,7 @@ import { generateLinkToken, hashToken, TOKEN_RE } from '../telegram-chats/telegr
 import { recordEvent } from '../events/record-event';
 import { EVENT } from '../events/event-types';
 import { RegisterCustomerDto } from './dto/register.dto';
-import { portalLoginUrl, registrationTtlMinutes, registrationUrl } from './portal-config';
+import { assertCustomerPortalEnabled, portalLoginUrl, registrationTtlMinutes, registrationUrl } from './portal-config';
 
 const err = (E: new (b: object) => Error, code: string, message: string) => new E({ code, message });
 
@@ -89,6 +89,7 @@ export class TelegramRegistrationService {
   }
 
   private async load(token: string) {
+    assertCustomerPortalEnabled(); // registering creates a login
     if (typeof token !== 'string' || !TOKEN_RE.test(token)) throw err(NotFoundException, 'INVALID_TOKEN', 'This registration link is invalid');
     const row = await this.prisma.telegramRegistrationToken.findUnique({ where: { tokenHash: hashToken(token) } });
     if (!row || row.revokedAt) throw err(NotFoundException, 'INVALID_TOKEN', 'This registration link is invalid or was replaced by a newer one');

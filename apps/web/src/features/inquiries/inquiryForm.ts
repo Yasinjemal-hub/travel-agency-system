@@ -9,6 +9,8 @@ export interface InquiryFormValues {
   destination: string;
   travelDate?: string; // YYYY-MM-DD
   returnDate?: string; // YYYY-MM-DD
+  /** Multi-city only: replaces from, to and the dates above. */
+  legs: { origin: string; destination: string; date?: string }[];
   adults: string;
   children: string;
   infants: string;
@@ -27,6 +29,7 @@ export const EMPTY_INQUIRY: InquiryFormValues = {
   tripType: 'RETURN',
   origin: '',
   destination: '',
+  legs: [],
   adults: '1',
   children: '0',
   infants: '0',
@@ -49,10 +52,11 @@ export function inquirySchema({ creating, today }: { creating: boolean; today: s
     .object({
       customerId: z.string().optional(),
       tripType: z.enum(['ONE_WAY', 'RETURN', 'MULTI_CITY']),
-      origin: z.string().trim().regex(IATA, 'Use the 3-letter airport code, e.g. ADD'),
-      destination: z.string().trim().regex(IATA, 'Use the 3-letter airport code, e.g. ADD'),
-      travelDate: z.string({ required_error: 'Required' }).min(1, 'Required'),
+      origin: z.string(),
+      destination: z.string(),
+      travelDate: z.string().optional(),
       returnDate: z.string().optional(),
+      legs: z.array(z.object({ origin: z.string(), destination: z.string(), date: z.string().optional() })),
       adults: count(1),
       children: count(0),
       infants: count(0),
@@ -67,9 +71,25 @@ export function inquirySchema({ creating, today }: { creating: boolean; today: s
       assignedTo: z.string().optional(),
     })
     .superRefine((v, ctx) => {
-      const issue = (path: string, message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
+      const issue = (path: string | (string | number)[], message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: Array.isArray(path) ? path : [path], message });
+      const airports = (f: { origin: string; destination: string }, at: (string | number)[]) => {
+        for (const k of ['origin', 'destination'] as const) if (!IATA.test(f[k].trim())) issue([...at, k], 'Use the 3-letter airport code, e.g. ADD');
+        if (IATA.test(f.origin.trim()) && f.origin.trim().toUpperCase() === f.destination.trim().toUpperCase()) issue([...at, 'destination'], 'Must differ from the origin');
+      };
       if (creating && !v.customerId) issue('customerId', 'Choose the customer');
-      if (IATA.test(v.origin.trim()) && v.origin.trim().toUpperCase() === v.destination.trim().toUpperCase()) issue('destination', 'Must differ from the origin');
+      if (v.tripType === 'MULTI_CITY') {
+        if (v.legs.length < 2) issue('legs', 'A multi-city trip needs at least two flights');
+        v.legs.forEach((l, i) => {
+          airports(l, ['legs', i]);
+          const before = v.legs[i - 1]?.date;
+          if (!l.date) issue(['legs', i, 'date'], 'Required');
+          else if (before && l.date < before) issue(['legs', i, 'date'], 'Cannot be before the previous flight');
+          else if (creating && l.date < today) issue(['legs', i, 'date'], 'Cannot be in the past');
+        });
+        return;
+      }
+      airports(v, []);
+      if (!v.travelDate) issue('travelDate', 'Required');
       if (creating && v.travelDate && v.travelDate < today) issue('travelDate', 'Cannot be in the past');
       if (v.tripType === 'RETURN' && !v.returnDate) issue('returnDate', 'Required for a return trip');
       if (v.tripType !== 'ONE_WAY' && v.returnDate && v.travelDate && v.returnDate < v.travelDate) issue('returnDate', 'Cannot be before departure');
@@ -86,12 +106,16 @@ export function toInquiryPayload(v: InquiryFormValues, editing: boolean): Inquir
   const cleared = editing ? null : undefined;
   const text = (s: string) => s.trim() || cleared;
   const budget = v.budget.trim() === '' ? cleared : Number(v.budget);
+  const code = (s: string) => s.trim().toUpperCase();
+  const legs = v.tripType === 'MULTI_CITY' ? v.legs.map((l) => ({ origin: code(l.origin), destination: code(l.destination), date: l.date! })) : null;
+  const trip = legs?.[0] ?? { origin: code(v.origin), destination: code(v.destination), date: v.travelDate };
   const body: InquiryPayload = {
     tripType: v.tripType,
-    origin: v.origin.trim().toUpperCase(),
-    destination: v.destination.trim().toUpperCase(),
-    travelDate: v.travelDate,
-    returnDate: v.tripType === 'ONE_WAY' ? cleared : v.returnDate || cleared,
+    origin: trip.origin,
+    destination: trip.destination,
+    travelDate: trip.date,
+    legs: legs ?? cleared,
+    returnDate: v.tripType !== 'RETURN' ? cleared : v.returnDate || cleared,
     adults: num(v.adults),
     children: num(v.children),
     infants: num(v.infants),
@@ -107,6 +131,15 @@ export function toInquiryPayload(v: InquiryFormValues, editing: boolean): Inquir
   return body;
 }
 
+/** The flight list to start from: the stored one, or what is known of the trip (its first flight and the way back). */
+export function startLegs(i: { origin: string; destination: string; travelDate?: string; returnDate?: string | null; legs?: InquiryFormValues['legs'] | null }): InquiryFormValues['legs'] {
+  if (i.legs?.length) return i.legs;
+  return [
+    { origin: i.origin, destination: i.destination, date: i.travelDate?.slice(0, 10) },
+    { origin: i.destination, destination: i.returnDate ? i.origin : '', date: i.returnDate?.slice(0, 10) },
+  ];
+}
+
 /** Form values for editing a stored inquiry. */
 export function fromInquiry(i: InquiryDetail): InquiryFormValues {
   return {
@@ -116,6 +149,7 @@ export function fromInquiry(i: InquiryDetail): InquiryFormValues {
     destination: i.destination,
     travelDate: i.travelDate.slice(0, 10),
     returnDate: i.returnDate ? i.returnDate.slice(0, 10) : undefined,
+    legs: i.tripType === 'MULTI_CITY' ? startLegs(i) : [],
     adults: String(i.adults),
     children: String(i.children),
     infants: String(i.infants),

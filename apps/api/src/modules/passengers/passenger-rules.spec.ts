@@ -2,6 +2,7 @@ import {
   ageOn,
   addMonths,
   cleanName,
+  expectedPassengers,
   fullNameOf,
   nameKey,
   splitFullName,
@@ -9,6 +10,19 @@ import {
   validatePassengerType,
   validatePassport,
 } from './passenger-rules';
+
+describe('expectedPassengers (INQ-04, SAL-02): how many people the price of a converted sale covers', () => {
+  const inquiry = { adults: 2, children: 1, infants: 1, options: [{ totalPrice: '70500.25' }] };
+
+  it('is everyone on the inquiry, infants included, while the sale has the price of the chosen option', () => {
+    expect(expectedPassengers({ subtotal: '70500.25', inquiry })).toBe(4);
+  });
+  it('is unknown for a direct sale', () => expect(expectedPassengers({ subtotal: '100', inquiry: null })).toBeNull());
+  it('is unknown once staff changed the price, e.g. because fewer people travel', () => {
+    expect(expectedPassengers({ subtotal: '50000', inquiry })).toBeNull();
+  });
+  it('is unknown when no option is marked as chosen', () => expect(expectedPassengers({ subtotal: '1', inquiry: { ...inquiry, options: [] } })).toBeNull());
+});
 
 const code = (fn: () => unknown) => {
   try {
