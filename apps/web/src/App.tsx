@@ -42,6 +42,8 @@ import SettingsPage from './features/admin/SettingsPage';
 import PortalRoutes from './portal/PortalPages';
 import RegisterTelegramPage from './portal/RegisterTelegramPage';
 import PortalClosedPage from './portal/PortalClosedPage';
+import PublicInquiryPage from './website/PublicInquiryPage';
+import TrackInquiryPage from './website/TrackInquiryPage';
 import { PORTAL_ENABLED } from './lib/portal';
 
 /** Design-system showcase, development builds only (tree-shaken from production). */
@@ -77,6 +79,9 @@ export default function App() {
       {ComponentsPage && (
         <Route path="/dev/components" element={<Suspense fallback={null}><ComponentsPage /></Suspense>} />
       )}
+      {/* Website pages without an account (CR-001) */}
+      <Route path="/request" element={<PublicInquiryPage />} />
+      <Route path="/request/status" element={<TrackInquiryPage />} />
       {/* Customer-facing: registration link and portal (own session, separate from staff). Closed by default: customers never log in (SRS section 2) */}
       <Route path="/register/telegram/:token" element={PORTAL_ENABLED ? <RegisterTelegramPage /> : <PortalClosedPage />} />
       <Route path="/portal/*" element={PORTAL_ENABLED ? <PortalRoutes /> : <PortalClosedPage />} />

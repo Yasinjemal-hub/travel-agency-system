@@ -47,7 +47,7 @@ const count = (min: number) =>
   z.string().refine((v) => (v.trim() === '' && min === 0) || (/^\d{1,2}$/.test(v.trim()) && Number(v) >= min), min ? `At least ${min}, at most 99` : 'A whole number, 0–99');
 
 /** The form's rules. `today` is the local calendar day (YYYY-MM-DD); a new inquiry cannot depart before it. */
-export function inquirySchema({ creating, today }: { creating: boolean; today: string }) {
+export function inquirySchema({ creating, today, needsCustomer = creating }: { creating: boolean; today: string; needsCustomer?: boolean }) {
   return z
     .object({
       customerId: z.string().optional(),
@@ -76,7 +76,7 @@ export function inquirySchema({ creating, today }: { creating: boolean; today: s
         for (const k of ['origin', 'destination'] as const) if (!IATA.test(f[k].trim())) issue([...at, k], 'Use the 3-letter airport code, e.g. ADD');
         if (IATA.test(f.origin.trim()) && f.origin.trim().toUpperCase() === f.destination.trim().toUpperCase()) issue([...at, 'destination'], 'Must differ from the origin');
       };
-      if (creating && !v.customerId) issue('customerId', 'Choose the customer');
+      if (needsCustomer && !v.customerId) issue('customerId', 'Choose the customer');
       if (v.tripType === 'MULTI_CITY') {
         if (v.legs.length < 2) issue('legs', 'A multi-city trip needs at least two flights');
         v.legs.forEach((l, i) => {

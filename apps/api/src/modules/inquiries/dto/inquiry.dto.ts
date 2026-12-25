@@ -35,7 +35,7 @@ const MAX_MONEY = 9_999_999_999.99;
 /** Generous upper bound per passenger type; group bookings beyond this are handled offline. */
 const MAX_PER_TYPE = 99;
 
-export const CHANNELS = ['walk-in', 'phone', 'telegram', 'email', 'other'] as const;
+export const CHANNELS = ['walk-in', 'phone', 'telegram', 'email', 'website', 'other'] as const;
 
 /** INQ-01: one planned flight of a multi-city trip. */
 export class TripLegDto {

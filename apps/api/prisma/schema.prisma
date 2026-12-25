@@ -247,7 +247,7 @@ model Inquiry {
   infants          Int           @default(0)
   preferredAirline String?       @map("preferred_airline") @db.VarChar(100)
   travelClass      TravelClass   @default(ECONOMY) @map("travel_class")
-  channel          String        @db.VarChar(50) // walk-in, phone, telegram
+  channel          String        @db.VarChar(50) // walk-in, phone, telegram, website
   status           InquiryStatus @default(NEW)
   assignedTo       String?       @map("assigned_to") @db.Uuid
   respondedAt      DateTime?     @map("responded_at") @db.Timestamptz
@@ -267,6 +267,7 @@ model Inquiry {
   internalNotes InquiryNote[]
   sale          Sale?
   conversations Conversation[]
+  publicLink    InquiryPublicLink?
 
   @@index([status, assignedTo])
   @@index([assignedTo, status], map: "idx_inquiries_assigned_status")
@@ -275,6 +276,20 @@ model Inquiry {
   @@index([createdAt], map: "idx_inquiries_created_at")
   @@index([status, createdAt], map: "idx_inquiries_status_created")
   @@map("inquiries")
+}
+
+/// CR-001 (WEB-02): the private link of an inquiry sent from the website. Its own table, so that the hash never travels with
+/// an inquiry into staff screens or the audit log. Only a SHA-256 of the code is stored.
+model InquiryPublicLink {
+  id        String   @id @default(uuid()) @db.Uuid
+  inquiryId String   @unique @map("inquiry_id") @db.Uuid
+  tokenHash String   @unique @map("token_hash") @db.VarChar(64)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  inquiry Inquiry @relation(fields: [inquiryId], references: [id], onDelete: Cascade)
+
+  @@map("inquiry_public_links")
 }
 
 // Internal staff notes on an inquiry. Never shown to the customer, and only to roles that may work

@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -363,6 +363,12 @@ export default function LoginPage() {
                 </button>
               </>
             )}
+          </p>
+          <p className="mt-2 text-center text-xs font-medium text-slate-600">
+            Planning a trip?{' '}
+            <Link to="/request" className="rounded font-bold text-[#0B63B6] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B63B6]/40">
+              Ask for a flight price
+            </Link>
           </p>
         </div>
       </div>

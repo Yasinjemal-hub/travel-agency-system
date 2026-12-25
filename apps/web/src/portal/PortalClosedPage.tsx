@@ -1,4 +1,6 @@
 import { MessageCircle } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Button } from '@/components/ui/button';
 import { YasinLogo } from '@/components/brand/YasinLogo';
 
 /** Shown for old portal and registration links while customers do not log in (SRS section 2). */
@@ -12,6 +14,9 @@ export default function PortalClosedPage() {
         <p className="text-muted-foreground">
           We send your trip updates through Telegram. To link your Telegram, ask your travel agent for your personal link.
         </p>
+        <Button asChild>
+          <Link to="/request">Ask for a flight price</Link>
+        </Button>
       </div>
     </main>
   );

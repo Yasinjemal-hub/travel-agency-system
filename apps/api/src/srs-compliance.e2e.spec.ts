@@ -733,6 +733,133 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
     it('finance may not send', async () => expect((await send('finance', await linked('Fin'))).status).toBe(403));
   });
 
+  // ───────────── CR-001 phase 1: inquiries from the website ─────────────
+
+  describe('CR-001: an inquiry from the website, without an account', () => {
+    const trip = (over: Record<string, unknown> = {}) => ({ fullName: 'Web Visitor', phone: phone(), tripType: 'ONE_WAY', origin: 'ADD', destination: 'DXB', travelDate: plus(30), adults: 2, notes: 'Morning flight', ...over });
+    const send = (body: object) => call('POST', '/public/inquiries', null, body);
+    const track = (token: string) => call('POST', '/public/inquiries/track', null, { token });
+    const byRef = (reference: string) => prisma.inquiry.findUniqueOrThrow({ where: { reference }, include: { customer: true } });
+    beforeEach(async () => (await import('./common/rate-limit/rate-limit.guard')).resetRateLimits());
+
+    it('WEB-01/02: is recorded as New and unassigned, told to managers, and followed through a private link', async () => {
+      const body = trip();
+      const r = await send(body);
+      expect(r.status).toBe(201);
+      expect(Object.keys(r.body).sort()).toEqual(['expiresAt', 'reference', 'token']);
+      const inq = await byRef(r.body.reference);
+      expect(inq).toMatchObject({ status: 'NEW', assignedTo: null, channel: 'website', createdBy: null, adults: 2, customer: { fullName: 'Web Visitor', phone: body.phone } });
+      const { DomainEventsDispatcher } = await import('./modules/events/domain-events.dispatcher');
+      await app.get(DomainEventsDispatcher).processDue(1000, new Date(Date.now() + 1000));
+      expect(await prisma.userNotification.count({ where: { userId: ids.manager, relatedId: inq.id } })).toBe(1);
+
+      const t = await track(r.body.token);
+      expect(t.status).toBe(200);
+      expect(t.body).toMatchObject({ reference: inq.reference, stage: 'WORKING', tripType: 'ONE_WAY', route: 'ADD - DXB', travelDate: plus(30), adults: 2, options: [] });
+      // the code is nowhere in the database, and staff never see it
+      const link = await prisma.inquiryPublicLink.findUniqueOrThrow({ where: { inquiryId: inq.id } });
+      expect(JSON.stringify(link)).not.toContain(r.body.token);
+      expect(JSON.stringify((await call('GET', `/inquiries/${inq.id}`, 'manager')).body)).not.toContain(link.tokenHash);
+    });
+
+    it('WEB-04: a known phone adds the inquiry to that customer, changes nothing on the profile, and tells the visitor nothing', async () => {
+      const known = await prisma.customer.create({ data: { fullName: `${TAG} Real Name`, phone: phone(), email: 'private@example.com' } });
+      const r = await send(trip({ phone: known.phone, fullName: 'Somebody Else' }));
+      expect(r.status).toBe(201);
+      expect(Object.keys(r.body).sort()).toEqual(['expiresAt', 'reference', 'token']);
+      const inq = await byRef(r.body.reference);
+      expect(inq.customerId).toBe(known.id);
+      expect(inq.customer.fullName).toBe(known.fullName);
+      expect(inq.notes).toContain('Somebody Else'); // staff are told to check
+      expect(JSON.stringify((await track(r.body.token)).body)).not.toMatch(/Real Name|private@example|Somebody/);
+    });
+
+    it('WEB-04: a deactivated customer gets a neutral refusal', async () => {
+      const off = await prisma.customer.create({ data: { fullName: `${TAG} Off`, phone: phone(), isActive: false } });
+      const r = await send(trip({ phone: off.phone }));
+      expect([r.status, r.body.error.code]).toEqual([409, 'CANNOT_RECORD_ONLINE']);
+      expect(r.body.error.message).not.toMatch(/deactivat|registered|exist/i);
+    });
+
+    it('WEB-03: shows prices only once they were sent, and never the staff note about a changed price', async () => {
+      const r = await send(trip());
+      const inq = await byRef(r.body.reference);
+      await call('PATCH', `/inquiries/${inq.id}/assign`, 'manager', { assignedTo: ids.agent });
+      const option = (airline: string, over = {}) => call('POST', `/inquiries/${inq.id}/options`, 'agent', { airline, flightNumbers: 'ET 600', departAt: `${plus(30)}T08:00:00.000Z`, arriveAt: `${plus(30)}T12:00:00.000Z`, stops: 0, travelClass: 'Economy', fareAdult: 100, currency: 'ETB', ...over });
+      await option('Ethiopian Airlines', { overrideTotalPrice: 150, overrideReason: 'secret deal' });
+      await option('Emirates');
+      expect((await track(r.body.token)).body).toMatchObject({ stage: 'WORKING', options: [] });
+      await call('PATCH', `/inquiries/${inq.id}/status`, 'agent', { status: 'RESPONSE_SENT' });
+      const t = (await track(r.body.token)).body;
+      expect(t.stage).toBe('OPTIONS_READY');
+      expect(t.options.map((o: any) => [o.airline, o.totalPrice])).toEqual([['Ethiopian Airlines', '150.00'], ['Emirates', '200.00']]);
+      expect(JSON.stringify(t)).not.toContain('secret deal');
+      await option('Unsent Air'); // a new round has started: nothing half-ready is shown
+      expect((await track(r.body.token)).body).toMatchObject({ stage: 'WORKING', options: [] });
+    });
+
+    it('WEB-03: after a Telegram send, only the options that were sent', async () => {
+      const r = await send(trip());
+      const inq = await byRef(r.body.reference);
+      await link(inq.customerId);
+      await call('PATCH', `/inquiries/${inq.id}/assign`, 'manager', { assignedTo: ids.agent });
+      const made: any[] = [];
+      for (const airline of ['Sent Air', 'Kept Air']) made.push((await call('POST', `/inquiries/${inq.id}/options`, 'agent', { airline, flightNumbers: 'ET 600', departAt: `${plus(30)}T08:00:00.000Z`, arriveAt: `${plus(30)}T12:00:00.000Z`, stops: 0, travelClass: 'Economy', fareAdult: 100, currency: 'ETB' })).body);
+      expect((await call('POST', `/inquiries/${inq.id}/send-options`, 'agent', { optionIds: [made[0].id] })).status).toBe(200);
+      const registry: any = { enabled: (ch: string) => (ch === 'TELEGRAM' ? { name: 'fake', channel: ch, send: async () => ({ providerMessageId: '1' }) } : undefined) };
+      await prisma.notification.updateMany({ where: { status: 'QUEUED', NOT: { relatedId: inq.id } }, data: { status: 'CANCELLED' } });
+      await new CustomerDeliveryService(prisma as any, registry).processDue(5, new Date(Date.now() + 3_600_000));
+      expect((await track(r.body.token)).body.options.map((o: any) => o.airline)).toEqual(['Sent Air']);
+    });
+
+    it('WEB-02: a wrong or expired link shows nothing', async () => {
+      const r = await send(trip());
+      for (const bad of ['x', 'a'.repeat(43), `${r.body.token.slice(0, -1)}_`]) expect((await track(bad)).status).toBe(404);
+      const inq = await byRef(r.body.reference);
+      await prisma.inquiryPublicLink.update({ where: { inquiryId: inq.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+      expect((await track(r.body.token)).status).toBe(404);
+    });
+
+    it('WEB-01: the trip rules are those of staff, and nobody can set staff fields', async () => {
+      for (const over of [{ phone: 'abc' }, { fullName: ' ' }, { travelDate: '2020-01-01' }, { destination: 'ADD' }, { tripType: 'RETURN' }, { adults: 0 }, { assignedTo: ids.agent }, { customerId: randomUUID() }, { status: 'CLOSED' }]) {
+        expect([over, (await send(trip(over))).status]).toEqual([over, 400]);
+      }
+      const legs = [{ origin: 'ADD', destination: 'DXB', date: plus(30) }, { origin: 'DXB', destination: 'IST', date: plus(35) }];
+      const r = await send(trip({ tripType: 'MULTI_CITY', legs }));
+      expect((await track(r.body.token)).body.route).toBe('ADD - DXB - IST');
+    });
+
+    it('WEB-05: at most 3 a day for one phone number; a filled hidden field (a robot) records nothing', async () => {
+      const p = phone();
+      for (let i = 0; i < 3; i++) expect((await send(trip({ phone: p }))).status).toBe(201);
+      expect((await send(trip({ phone: p }))).status).toBe(429);
+      const robot = phone();
+      expect((await send(trip({ phone: robot, website: 'http://spam.test' }))).status).toBe(201);
+      expect(await prisma.customer.count({ where: { phone: robot } })).toBe(0);
+    });
+
+    it('WEB-05: an administrator can switch the form off; links already given still work', async () => {
+      const r = await send(trip());
+      expect((await call('GET', '/public/agency', null)).body).toMatchObject({ inquiriesOpen: true });
+      expect((await call('PATCH', '/settings', 'admin', { websiteInquiriesEnabled: false })).status).toBe(200);
+      try {
+        expect((await call('GET', '/public/agency', null)).body.inquiriesOpen).toBe(false);
+        expect((await send(trip())).status).toBe(403);
+        expect((await track(r.body.token)).status).toBe(200);
+      } finally {
+        await call('PATCH', '/settings', 'admin', { websiteInquiriesEnabled: true });
+      }
+    });
+
+    it('the airport list needs no login and gives names only', async () => {
+      await prisma.airport.upsert({ where: { iataCode: 'ADD' }, update: {}, create: { iataCode: 'ADD', name: 'Bole International Airport', city: 'Addis Ababa', country: 'Ethiopia' } });
+      const r = await call('GET', '/public/airports?q=Addis', null);
+      expect(r.status).toBe(200);
+      expect(Object.keys(r.body[0]).sort()).toEqual(['city', 'country', 'iataCode', 'name']);
+      expect((await call('GET', '/public/airports?q=a', null)).status).toBe(400);
+    });
+  });
+
   // ───────────── SUP-02, SUP-05 ─────────────
 
   it('SUP-05: escalation needs a manager and a reason, notifies them and filters the list', async () => {

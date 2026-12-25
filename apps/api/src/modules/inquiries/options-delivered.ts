@@ -1,6 +1,9 @@
 import { InquiryStatus, Prisma } from '@prisma/client';
 import { auditTime } from '../../common/utils/audit-time';
 
+/** Marks the RESPONSE_SENT step that a Telegram delivery made; the website uses it to show only what was sent. */
+export const DELIVERED_REASON = 'Options delivered to Telegram';
+
 /** Row lock on the inquiry. Always taken BEFORE its messages are written, as every inquiry action does, so they cannot deadlock. */
 export const lockInquiryRow = (tx: Prisma.TransactionClient, id: string) => tx.$queryRaw`SELECT id FROM inquiries WHERE id = ${id}::uuid FOR UPDATE`;
 
@@ -29,7 +32,7 @@ export async function markOptionsDelivered(tx: Prisma.TransactionClient, inquiry
       entityType: 'inquiries',
       entityId: inquiryId,
       before: JSON.stringify({ status: InquiryStatus.PRICE_CONFIRMED }),
-      after: JSON.stringify({ status: InquiryStatus.RESPONSE_SENT, reason: 'Options delivered to Telegram' }),
+      after: JSON.stringify({ status: InquiryStatus.RESPONSE_SENT, reason: DELIVERED_REASON }),
       createdAt: auditTime(),
     },
   });

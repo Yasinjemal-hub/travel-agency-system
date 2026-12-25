@@ -20,7 +20,7 @@ import { ApiError } from '@/lib/api';
 import { applyApiErrors, errorText } from '@/lib/errors';
 import { isoToEatParts } from '@/lib/format';
 import { SALES_ROLES } from '@/lib/permissions';
-import { CHANNELS, CHANNEL_LABEL } from '@/lib/workflow';
+import { CHANNEL_LABEL, INQUIRY_CHANNELS } from '@/lib/workflow';
 import CustomerPicker from '../customers/CustomerPicker';
 import TripLegs from './TripLegs';
 import AirportPicker from '../shared/AirportPicker';
@@ -288,7 +288,7 @@ export default function InquiryFormPage() {
                       </SelectTrigger>
                     </FormControl>
                     <SelectContent>
-                      {CHANNELS.map((c) => (
+                      {INQUIRY_CHANNELS.map((c) => (
                         <SelectItem key={c} value={c}>
                           {CHANNEL_LABEL[c]}
                         </SelectItem>

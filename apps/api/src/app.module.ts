@@ -7,6 +7,7 @@ import { AuthModule } from './modules/auth/auth.module';
 import { UsersModule } from './modules/users/users.module';
 import { CustomersModule } from './modules/customers/customers.module';
 import { PassengersModule } from './modules/passengers/passengers.module';
+import { PublicInquiriesModule } from './modules/public-inquiries/public-inquiries.module';
 import { SalesModule } from './modules/sales/sales.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { AirportsModule } from './modules/airports/airports.module';
@@ -46,6 +47,7 @@ import { RateLimitGuard } from './common/rate-limit/rate-limit.guard';
     UsersModule,
     CustomersModule,
     InquiriesModule,
+    PublicInquiriesModule, // CR-001
     SalesModule,
     PassengersModule,
     PaymentsModule,

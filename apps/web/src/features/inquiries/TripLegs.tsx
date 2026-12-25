@@ -10,7 +10,7 @@ const MAX_FLIGHTS = 16;
 const toDate = (day: string) => new Date(`${day}T00:00:00`);
 
 /** INQ-01: the flights of a multi-city trip, in order. A new one starts where the last one ends. */
-export default function TripLegs({ form, earliest }: { form: UseFormReturn<InquiryFormValues>; earliest?: string }) {
+export default function TripLegs({ form, earliest, website }: { form: UseFormReturn<InquiryFormValues>; earliest?: string; website?: boolean }) {
   const { fields, append, remove } = useFieldArray({ control: form.control, name: 'legs' });
   const legs = form.watch('legs');
   const errors = form.formState.errors.legs;
@@ -31,7 +31,7 @@ export default function TripLegs({ form, earliest }: { form: UseFormReturn<Inqui
                     <FormLabel htmlFor={`legs-${i}-${k}`}>
                       Flight {i + 1} {k === 'origin' ? 'from' : 'to'}
                     </FormLabel>
-                    <AirportPicker id={`legs-${i}-${k}`} value={field.value} onChange={field.onChange} invalid={!!fieldState.error} placeholder="Airport or city" />
+                    <AirportPicker website={website} id={`legs-${i}-${k}`} value={field.value} onChange={field.onChange} invalid={!!fieldState.error} placeholder="Airport or city" />
                     <FormMessage />
                   </FormItem>
                 )}

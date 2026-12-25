@@ -138,6 +138,9 @@ export default function SettingsPage() {
             <CardTitle>Work rules</CardTitle>
           </CardHeader>
           <CardContent className="grid gap-4 sm:grid-cols-2">
+            <label className="flex items-center gap-3 text-sm sm:col-span-2">
+              <Switch checked={form.websiteInquiriesEnabled} onCheckedChange={(v: boolean) => set('websiteInquiriesEnabled', v)} /> Visitors can send inquiries from the website
+            </label>
             <Field id="s-overdue" label="Inquiry overdue after (hours)" hint="An unanswered inquiry is flagged after this long">
               <Input id="s-overdue" type="number" min={0.25} step={0.25} value={shown(form.inquiryOverdueHours)} onChange={(e) => set('inquiryOverdueHours', num(e.target.value))} />
             </Field>

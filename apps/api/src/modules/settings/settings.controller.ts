@@ -57,6 +57,7 @@ export class UpdateSettingsDto {
   @ApiPropertyOptional() @IsOptional() @IsBoolean() supportConfirmationsEnabled?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() inquiryFollowUpsEnabled?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() telegramSelfRegistrationEnabled?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() websiteInquiriesEnabled?: boolean;
   @ApiPropertyOptional() @IsOptional() @ValidateNested() @Type(() => EscalationHoursDto) supportEscalationHours?: EscalationHoursDto;
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(1) @Max(90) supportAutoCloseDays?: number;
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) @Max(30) travelCompletedAfterDays?: number;

@@ -133,6 +133,31 @@ export function validateTrip(t: {
   }
 }
 
+/** INQ-01: the trip of a new inquiry, checked and in the form it is stored. Shared by staff and the website (CR-001). */
+export function resolveTrip(dto: Pick<CreateInquiryDto, 'tripType' | 'origin' | 'destination' | 'travelDate' | 'returnDate' | 'legs' | 'adults' | 'children' | 'infants'>) {
+  const legs: TripLeg[] | null = dto.legs?.length ? dto.legs.map(({ origin, destination, date }) => ({ origin, destination, date: date.slice(0, 10) })) : null;
+  if (legs) validateLegs(dto.tripType, legs);
+  // With planned flights the trip is the first of them, and the way home (if any) is one of them.
+  const origin = legs?.[0].origin ?? dto.origin;
+  const destination = legs?.[0].destination ?? dto.destination;
+  const travelDate = legs?.[0].date ?? dto.travelDate.slice(0, 10);
+  const returnDate = !legs && dto.returnDate ? dto.returnDate.slice(0, 10) : null;
+  validateTrip({
+    tripType: dto.tripType,
+    origin,
+    destination,
+    travelDate,
+    returnDate,
+    adults: dto.adults ?? 1,
+    children: dto.children ?? 0,
+    infants: dto.infants ?? 0,
+  });
+  if (travelDate < eatToday()) {
+    throw bad('TRAVEL_DATE_IN_PAST', 'Travel date cannot be in the past');
+  }
+  return { legs, origin, destination, travelDate, returnDate };
+}
+
 function assertFollowUpInFuture(iso: string) {
   if (new Date(iso).getTime() < Date.now() - FOLLOW_UP_GRACE_MS) {
     throw bad('FOLLOW_UP_IN_PAST', 'Follow-up time must be in the future');
@@ -415,26 +440,7 @@ export class InquiriesService {
 
   /** INQ-01: register an inquiry for an existing, active customer. */
   async create(dto: CreateInquiryDto, actor: InquiryActor) {
-    const legs: TripLeg[] | null = dto.legs?.length ? dto.legs.map(({ origin, destination, date }) => ({ origin, destination, date: date.slice(0, 10) })) : null;
-    if (legs) validateLegs(dto.tripType, legs);
-    // With planned flights the trip is the first of them, and the way home (if any) is one of them.
-    const origin = legs?.[0].origin ?? dto.origin;
-    const destination = legs?.[0].destination ?? dto.destination;
-    const travelDate = legs?.[0].date ?? dto.travelDate.slice(0, 10);
-    const returnDate = !legs && dto.returnDate ? dto.returnDate.slice(0, 10) : null;
-    validateTrip({
-      tripType: dto.tripType,
-      origin,
-      destination,
-      travelDate,
-      returnDate,
-      adults: dto.adults ?? 1,
-      children: dto.children ?? 0,
-      infants: dto.infants ?? 0,
-    });
-    if (travelDate < eatToday()) {
-      throw bad('TRAVEL_DATE_IN_PAST', 'Travel date cannot be in the past');
-    }
+    const { legs, origin, destination, travelDate, returnDate } = resolveTrip(dto);
     if (dto.nextFollowUpAt) assertFollowUpInFuture(dto.nextFollowUpAt);
     if (dto.assignedTo && actor.role === UserRole.SALES_AGENT && dto.assignedTo !== actor.id) {
       throw new ForbiddenException({

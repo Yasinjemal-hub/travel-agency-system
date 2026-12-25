@@ -50,6 +50,7 @@ export interface AgencySettings {
   supportConfirmationsEnabled: boolean;
   inquiryFollowUpsEnabled: boolean;
   telegramSelfRegistrationEnabled: boolean;
+  websiteInquiriesEnabled: boolean;
   supportEscalationHours: { LOW: number; MEDIUM: number; HIGH: number; URGENT: number };
   supportAutoCloseDays: number;
   travelCompletedAfterDays: number;

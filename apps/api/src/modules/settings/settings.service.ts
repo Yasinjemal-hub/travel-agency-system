@@ -37,6 +37,8 @@ export interface AgencySettings {
    * to be open as well (CUSTOMER_PORTAL_ENABLED).
    */
   telegramSelfRegistrationEnabled: boolean;
+  /** CR-001 (WEB-05): visitors may send inquiries from the website. Off: the form says to contact the agency. */
+  websiteInquiriesEnabled: boolean;
   /** SUP-05: escalate an unresolved case after this many hours, per priority. */
   supportEscalationHours: Record<'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT', number>;
   /** SUP-03: a Resolved case is closed automatically after this many days. */
@@ -61,6 +63,7 @@ export const SETTING_DEFAULTS: AgencySettings = {
   supportConfirmationsEnabled: true,
   inquiryFollowUpsEnabled: true,
   telegramSelfRegistrationEnabled: false,
+  websiteInquiriesEnabled: true,
   supportEscalationHours: { LOW: 72, MEDIUM: 24, HIGH: 8, URGENT: 2 },
   supportAutoCloseDays: 7,
   travelCompletedAfterDays: 1,
@@ -83,6 +86,7 @@ export const SETTING_KEYS: Record<keyof AgencySettings, string> = {
   supportConfirmationsEnabled: 'support_confirmations_enabled',
   inquiryFollowUpsEnabled: 'inquiry_follow_ups_enabled',
   telegramSelfRegistrationEnabled: 'telegram_self_registration_enabled',
+  websiteInquiriesEnabled: 'website_inquiries_enabled',
   supportEscalationHours: 'support_escalation_hours',
   supportAutoCloseDays: 'support_auto_close_days',
   travelCompletedAfterDays: 'travel_completed_after_days',

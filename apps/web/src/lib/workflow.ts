@@ -168,11 +168,14 @@ export const isCaseFinished = (s: CaseStatus) => s === 'RESOLVED' || s === 'CLOS
 
 /** Shared by inquiries and support cases. */
 export const CHANNELS = ['walk-in', 'phone', 'telegram', 'email', 'other'] as const;
-export const CHANNEL_LABEL: Record<(typeof CHANNELS)[number], string> = {
+/** Inquiries can also come from the website form (CR-001). */
+export const INQUIRY_CHANNELS = ['walk-in', 'phone', 'telegram', 'email', 'website', 'other'] as const;
+export const CHANNEL_LABEL: Record<(typeof INQUIRY_CHANNELS)[number], string> = {
   'walk-in': 'Walk-in',
   phone: 'Phone',
   telegram: 'Telegram',
   email: 'E-mail',
+  website: 'Website',
   other: 'Other',
 };
 
