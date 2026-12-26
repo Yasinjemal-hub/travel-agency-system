@@ -82,7 +82,8 @@ export interface InquiryDetail extends Omit<InquiryListItem, '_count' | 'agent' 
   customer: { id: string; fullName: string; phone: string; email: string | null; isActive: boolean; telegramChats: unknown[] };
   /** The latest options message sent through Telegram and what became of it. */
   optionsMessage: { status: DeliveryStatus; failureKind: string | null; createdAt: string; sentAt: string | null } | null;
-  internalNotes: { id: string; body: string; createdAt: string; author: Person | null }[];
+  /** Left out by the API for support and finance: they read inquiries, but not the sales team's notes. */
+  internalNotes?: { id: string; body: string; createdAt: string; author: Person | null }[];
 }
 
 export interface InquiryListParams {
