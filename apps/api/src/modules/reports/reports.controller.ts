@@ -234,7 +234,7 @@ export class ReportsController {
   @Get(':reportKey')
   @RequirePermission('REPORTS', 'READ')
   @RateLimit({ scope: 'standard-report', limit: 60, windowSeconds: 60 })
-  @ApiOperation({ summary: 'RPT-02, 04-09: inquiry-summary, sales-by-airline, sales-by-destination, customer-history, upcoming-departures, pending-payments, cancelled-refunded, support-performance. format=json (screen), xlsx, pdf or csv' })
+  @ApiOperation({ summary: 'RPT-02, 04-09: inquiry-summary, sales-by-airline, sales-by-destination, customer-history, upcoming-departures, pending-payments, payment-receipts, cancelled-refunded, support-performance. format=json (screen), xlsx, pdf or csv' })
   async standardReport(
     @Param('reportKey') key: string,
     @Query() query: StandardReportQueryDto,

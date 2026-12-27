@@ -130,6 +130,8 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
       ['support', 'GET', '/reports/sales-by-airline'],
       ['support', 'GET', '/reports/sales'],
       ['finance', 'GET', '/reports/support-performance'],
+      ['agent', 'GET', '/reports/payment-receipts'],
+      ['support', 'GET', '/reports/payment-receipts'],
       ['finance', 'POST', `/support-cases/${some}/escalate`, { escalatedTo: some, reason: 'reason' }],
       ['manager', 'PATCH', '/settings', { agencyName: 'x' }],
     ];
@@ -205,6 +207,32 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
       const photo = await upload(`/support-cases/${caseId}/attachments`, 'support', PDF, 'tag.pdf');
       expect(photo.status).toBe(201);
       expect((await raw('GET', `/files/${photo.body.id}`, 'finance')).status).toBe((await call('GET', `/support-cases/${caseId}`, 'finance')).status);
+    });
+
+    it('SAL-03: the agent\'s receipt reaches finance and the receipts report, and stays once the payment is confirmed', async () => {
+      const paidAt = '2019-05-05T09:00:00.000Z'; // a day no other test uses
+      const record = async () => (await call('POST', `/sales/${saleId}/payments`, 'agent', { amount: 50, method: 'BANK_TRANSFER', paidAt })).body.payment;
+      const [paid, bare, rejected] = [await record(), await record(), await record()];
+      expect((await call('PATCH', `/payments/${rejected.id}/status`, 'finance', { status: 'CANCELLED', reason: 'Recorded by mistake' })).status).toBe(200);
+      const file = (await upload(`/payments/${paid.id}/attachments`, 'agent', PDF, 'slip.pdf')).body;
+      expect(file.canRemove).toBe(true);
+      expect((await call('GET', `/payments/${paid.id}/attachments`, 'finance')).body.data).toMatchObject([{ id: file.id, ownerId: paid.id }]);
+      expect((await raw('GET', `/files/${file.id}`, 'finance')).status).toBe(200);
+
+      expect((await call('PATCH', `/payments/${paid.id}/status`, 'finance', { status: 'CONFIRMED' })).status).toBe(200);
+      expect((await call('GET', `/payments/${paid.id}/attachments`, 'agent')).body.data[0].canRemove).toBe(false);
+      expect((await call('DELETE', `/files/${file.id}`, 'agent')).status).toBe(403);
+
+      for (const who of ['admin', 'manager', 'finance'] as Who[]) {
+        const r = (await call('GET', '/reports/payment-receipts?from=2019-05-05&to=2019-05-05', who)).body;
+        expect(r.totals).toEqual({ Payments: 2, 'With receipt': 1, 'Missing receipt': 1 });
+        expect(r.rows.find((x: any) => x.paymentId === paid.id)).toMatchObject({ status: 'CONFIRMED', receiptCount: 1, receipt: file.fileName, amount: '50.00' });
+        expect(r.rows.find((x: any) => x.paymentId === bare.id)).toMatchObject({ receiptCount: 0, receipt: 'Missing' });
+      }
+      const csv = await (await raw('GET', '/reports/payment-receipts?from=2019-05-05&to=2019-05-05&format=csv', 'finance')).text();
+      expect(csv).toContain(file.fileName);
+      expect(csv).not.toContain(paid.id);
+      expect((await call('DELETE', `/files/${file.id}`, 'manager')).status).toBe(200);
     });
   });
 

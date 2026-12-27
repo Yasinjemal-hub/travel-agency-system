@@ -254,7 +254,7 @@ export const useUpdatePassenger = () =>
 export const useRemovePassenger = () => useSaleMutation((id: string) => apiFetch(`/passengers/${id}`, { method: 'DELETE' }));
 export const useRecordPayment = (saleId: string) =>
   useSaleMutation((body: { amount: number; method: PaymentMethod; currency?: string; transactionReference?: string; channel?: string; paidAt?: string; note?: string }) =>
-    apiFetch(`/sales/${saleId}/payments`, { method: 'POST', body }),
+    apiFetch<{ payment: Payment }>(`/sales/${saleId}/payments`, { method: 'POST', body }),
   );
 export const usePaymentStatus = () =>
   useSaleMutation(({ id, ...body }: { id: string; status: 'CONFIRMED' | 'FAILED' | 'CANCELLED'; reason?: string }) =>

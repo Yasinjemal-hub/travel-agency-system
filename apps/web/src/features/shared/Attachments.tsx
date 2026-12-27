@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, FileText, Image as ImageIcon, Loader2, Paperclip, Trash2, Upload } from 'lucide-react';
+import { Download, Eye, FileText, Image as ImageIcon, Loader2, Paperclip, Trash2, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { useConfirm } from '@/components/app/ConfirmDialog';
 import { EmptyState, ErrorState } from '@/components/app/States';
@@ -10,13 +10,15 @@ import { apiBlob, apiFetch, saveBlob } from '@/lib/api';
 import { errorText } from '@/lib/errors';
 import { fileProblem, fileSize } from '@/lib/files';
 import { formatDateTime } from '@/lib/format';
+import { FileDialog } from './Receipts';
 
-interface AttachmentItem {
+export interface AttachmentItem {
   id: string;
   fileName: string;
   mimeType: string;
   sizeBytes: number;
   ownerType: string;
+  ownerId: string;
   createdAt: string;
   uploadedBy: { id: string; name: string } | null;
   canRemove: boolean;
@@ -24,18 +26,28 @@ interface AttachmentItem {
 
 type Owner = 'sales' | 'payments' | 'support-cases';
 
+export const uploadFile = (owner: Owner, id: string, file: File) => {
+  const form = new FormData();
+  form.append('file', file);
+  return apiFetch<AttachmentItem>(`/${owner}/${id}/attachments`, { method: 'POST', body: form });
+};
+
+export const useAttachments = (owner: Owner, id: string) =>
+  useQuery({
+    queryKey: ['attachments', owner, id],
+    queryFn: ({ signal }) => apiFetch<{ data: AttachmentItem[] }>(`/${owner}/${id}/attachments`, { signal }),
+  });
+
 /** Choose and upload one or more files; each failure is reported by name and the others still go through. */
 export function UploadButton({ owner, id, label = 'Add files', size }: { owner: Owner; id: string; label?: string; size?: 'sm' }) {
   const qc = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const upload = useMutation({
-    mutationFn: (file: File) => {
-      const form = new FormData();
-      form.append('file', file);
-      return apiFetch(`/${owner}/${id}/attachments`, { method: 'POST', body: form });
+    mutationFn: (file: File) => uploadFile(owner, id, file),
+    onSuccess: () => {
+      for (const k of ['attachments', 'reports']) qc.invalidateQueries({ queryKey: [k] });
     },
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['attachments'] }),
   });
 
   const run = async (files: File[]) => {
@@ -85,10 +97,8 @@ export function Attachments({ owner, id, canAdd }: { owner: Owner; id: string; c
   const qc = useQueryClient();
   const confirm = useConfirm();
   const [busy, setBusy] = useState<string>();
-  const list = useQuery({
-    queryKey: ['attachments', owner, id],
-    queryFn: ({ signal }) => apiFetch<{ data: AttachmentItem[] }>(`/${owner}/${id}/attachments`, { signal }),
-  });
+  const [viewing, setViewing] = useState<AttachmentItem>();
+  const list = useAttachments(owner, id);
 
   const download = async (a: AttachmentItem) => {
     setBusy(a.id);
@@ -142,6 +152,9 @@ export function Attachments({ owner, id, canAdd }: { owner: Owner; id: string; c
                   {a.uploadedBy ? ` · ${a.uploadedBy.name}` : ''}
                 </div>
               </div>
+              <Button variant="ghost" size="icon" aria-label={`View ${a.fileName}`} onClick={() => setViewing(a)}>
+                <Eye className="size-4" />
+              </Button>
               <Button variant="ghost" size="icon" aria-label={`Download ${a.fileName}`} disabled={busy === a.id} onClick={() => download(a)}>
                 <Download className="size-4" />
               </Button>
@@ -154,6 +167,7 @@ export function Attachments({ owner, id, canAdd }: { owner: Owner; id: string; c
           ))}
         </ul>
       )}
+      {viewing && <FileDialog file={viewing} onClose={() => setViewing(undefined)} />}
     </>
   );
 }

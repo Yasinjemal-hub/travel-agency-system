@@ -36,6 +36,7 @@ export const STANDARD_REPORTS = {
   'customer-history': { title: 'Customer Purchase History', roles: [ADMIN, MANAGER, SALES_AGENT, FINANCE_OFFICER] },
   'upcoming-departures': { title: 'Upcoming Departures', roles: [ADMIN, MANAGER, SALES_AGENT] },
   'pending-payments': { title: 'Pending Payments', roles: [ADMIN, MANAGER, SALES_AGENT, FINANCE_OFFICER] },
+  'payment-receipts': { title: 'Payment Receipts', roles: [ADMIN, MANAGER, FINANCE_OFFICER] },
   'cancelled-refunded': { title: 'Cancelled and Refunded Tickets', roles: [ADMIN, MANAGER, SALES_AGENT, FINANCE_OFFICER] },
   'support-performance': { title: 'Support Performance', roles: [ADMIN, MANAGER, SUPPORT_AGENT] },
 } satisfies Record<string, { title: string; roles: UserRole[] }>;
@@ -138,6 +139,7 @@ export class StandardReportsService {
       case 'customer-history': return this.customerHistory(q, actor);
       case 'upcoming-departures': return this.upcomingDepartures(q, actor, now);
       case 'pending-payments': return this.pendingPayments(q, actor);
+      case 'payment-receipts': return this.paymentReceipts(q);
       case 'cancelled-refunded': return this.cancelledRefunded(q, actor);
       case 'support-performance': return this.supportPerformance(q);
     }
@@ -443,6 +445,53 @@ export class StandardReportsService {
       ],
       rows,
       totals: { Sales: rows.length, ...due.totals('Amount due'), ...paid.totals('Paid'), ...open.totals('Balance') },
+      filters: [],
+    };
+  }
+
+  /** SAL-03: each payment with the receipts stored for it. Refunds are money going out and have none; a rejected payment is only listed when it has one. */
+  private async paymentReceipts(q: StandardReportQueryDto): Promise<Built> {
+    const where: Prisma.PaymentWhereInput = { paidAt: range(q), isRefund: false };
+    const [payments, files] = await Promise.all([
+      this.prisma.payment.findMany({
+        where,
+        orderBy: [{ paidAt: 'desc' }, { paymentReference: 'desc' }],
+        select: {
+          id: true, paymentReference: true, paidAt: true, amount: true, currency: true, method: true, status: true,
+          sale: { select: { reference: true, customer: { select: { fullName: true } } } },
+          receiver: { select: { name: true } },
+          confirmer: { select: { name: true } },
+        },
+      }),
+      this.prisma.attachment.findMany({ where: { ownerType: 'payment', sale: { payments: { some: where } } }, orderBy: { createdAt: 'asc' }, select: { ownerId: true, fileName: true } }),
+    ]);
+    const receipts = new Map<string, string[]>();
+    for (const f of files) receipts.set(f.ownerId, [...(receipts.get(f.ownerId) ?? []), f.fileName]);
+    const rejected: PaymentStatus[] = [PaymentStatus.FAILED, PaymentStatus.CANCELLED];
+    const listed = payments.filter((p) => receipts.has(p.id) || !rejected.includes(p.status));
+    const withReceipt = listed.filter((p) => receipts.has(p.id)).length;
+    return {
+      columns: [
+        { key: 'paidAt', header: 'Paid at', width: 17 },
+        { key: 'payment', header: 'Payment', width: 16 },
+        { key: 'sale', header: 'Sale', width: 16 },
+        { key: 'customer', header: 'Customer', width: 22 },
+        { key: 'method', header: 'Method', width: 15 },
+        { key: 'amount', header: 'Amount', align: 'right' },
+        { key: 'currency', header: 'Currency', width: 10 },
+        { key: 'status', header: 'Status', width: 12 },
+        { key: 'recordedBy', header: 'Recorded by', width: 18 },
+        { key: 'confirmedBy', header: 'Confirmed by', width: 18 },
+        { key: 'receipt', header: 'Receipt', width: 26 },
+      ],
+      rows: listed.map((p) => ({
+        // not columns: what the screen needs to open the receipt
+        paymentId: p.id, receiptCount: receipts.get(p.id)?.length ?? 0,
+        paidAt: dmy(p.paidAt, true), payment: p.paymentReference, sale: p.sale.reference, customer: p.sale.customer.fullName, method: p.method,
+        amount: toMoney(p.amount), currency: p.currency, status: p.status, recordedBy: p.receiver?.name ?? '', confirmedBy: p.confirmer?.name ?? '',
+        receipt: receipts.get(p.id)?.join(', ') ?? 'Missing',
+      })),
+      totals: { Payments: listed.length, 'With receipt': withReceipt, 'Missing receipt': listed.length - withReceipt },
       filters: [],
     };
   }

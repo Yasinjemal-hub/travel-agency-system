@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { Download, Loader2, Rows3, Rows4 } from 'lucide-react';
+import { Download, Eye, Loader2, Rows3, Rows4 } from 'lucide-react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { useAuth } from '@/auth/AuthProvider';
@@ -17,13 +17,16 @@ import { errorText } from '@/lib/errors';
 import { formatReportValue } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import CustomerPicker from '../customers/CustomerPicker';
+import { ReceiptDialog } from '../shared/Receipts';
 import { STANDARD_REPORTS } from './standardReports';
+
+type ReportRow = Record<string, string | number | null>;
 
 interface StandardReport {
   key: string;
   title: string;
   columns: { key: string; header: string; align?: 'right' }[];
-  rows: Record<string, string | number | null>[];
+  rows: ReportRow[];
   totals: Record<string, string | number>;
   filters: string[];
   choices?: { airlines: string[]; destinations: string[] };
@@ -48,6 +51,7 @@ function Report({ reportKey }: { reportKey: string }) {
   const { user } = useAuth();
   const [sp, setSp] = useSearchParams();
   const [exporting, setExporting] = useState(false);
+  const [receiptOf, setReceiptOf] = useState<ReportRow>();
   const def = STANDARD_REPORTS.find((r) => r.key === reportKey);
   const allowed = !!def && !!user && def.roles.includes(user.role);
   const query = {
@@ -149,8 +153,22 @@ function Report({ reportKey }: { reportKey: string }) {
       ) : !r ? (
         <Skeleton aria-busy className="h-72 w-full rounded-xl" />
       ) : (
-        <ReportResult report={r} busy={report.isFetching} />
+        <ReportResult
+          report={r}
+          busy={report.isFetching}
+          action={
+            def.receipts
+              ? (row) =>
+                  Number(row.receiptCount) > 0 && (
+                    <Button size="sm" variant="outline" aria-label={`View receipt of ${row.payment}`} onClick={() => setReceiptOf(row)}>
+                      <Eye className="size-4" /> View
+                    </Button>
+                  )
+              : undefined
+          }
+        />
       )}
+      {receiptOf && <ReceiptDialog paymentId={String(receiptOf.paymentId)} title={`Receipt of ${receiptOf.payment} · ${receiptOf.customer}`} onClose={() => setReceiptOf(undefined)} />}
     </>
   );
 }
@@ -159,7 +177,7 @@ type Density = 'comfortable' | 'compact';
 const DENSITY_KEY = 'report-density';
 
 /** Totals as tiles, then the rows. Values are the server's; only their display gets thousands separators. */
-function ReportResult({ report: r, busy }: { report: StandardReport; busy: boolean }) {
+function ReportResult({ report: r, busy, action }: { report: StandardReport; busy: boolean; action?: (row: ReportRow) => ReactNode }) {
   const [density, setDensity] = useState<Density>(() => (localStorage.getItem(DENSITY_KEY) === 'compact' ? 'compact' : 'comfortable'));
   const choose = (d: Density) => {
     setDensity(d);
@@ -225,6 +243,11 @@ function ReportResult({ report: r, busy }: { report: StandardReport; busy: boole
                       {c.header}
                     </th>
                   ))}
+                  {action && (
+                    <th scope="col" className={cn('sticky top-0 z-10 border-b bg-slate-50/95', cell)}>
+                      <span className="sr-only">Actions</span>
+                    </th>
+                  )}
                 </tr>
               </thead>
               <tbody>
@@ -242,6 +265,7 @@ function ReportResult({ report: r, busy }: { report: StandardReport; busy: boole
                         {c.align === 'right' ? formatReportValue(row[c.key]) : (row[c.key] ?? '')}
                       </td>
                     ))}
+                    {action && <td className={cn('border-b border-border/70 text-right', cell)}>{action(row)}</td>}
                   </tr>
                 ))}
               </tbody>
@@ -260,6 +284,7 @@ function ReportResult({ report: r, busy }: { report: StandardReport; busy: boole
                         {j === 0 ? 'Total' : footer[j] !== undefined ? formatReportValue(footer[j]) : ''}
                       </td>
                     ))}
+                    {action && <td className={cn('sticky bottom-0 border-t-2 border-slate-300 bg-slate-100/95', cell)} />}
                   </tr>
                 </tfoot>
               )}

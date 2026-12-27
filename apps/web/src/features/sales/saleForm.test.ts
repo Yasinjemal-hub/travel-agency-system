@@ -4,6 +4,7 @@ import {
   EMPTY_PASSENGER,
   EMPTY_SALE,
   EMPTY_SEGMENT,
+  canAddReceipt,
   duplicatePassenger,
   editSaleBody,
   overpaidBy,
@@ -134,5 +135,20 @@ describe('payments', () => {
     const s = refundSchema(20000);
     expect(issues(s.safeParse({ amount: '20000.01', reason: 'changed plans', method: 'CASH', transactionReference: '' }))).toHaveProperty('amount', 'At most 20,000.00');
     expect(issues(s.safeParse({ amount: '100', reason: 'no', method: 'CASH', transactionReference: '' }))).toHaveProperty('reason', 'At least 3 characters');
+  });
+});
+
+describe('canAddReceipt', () => {
+  const p = { status: 'PENDING', receivedBy: { id: 'agent-1', name: 'Agent' } } as const;
+  it('sales and administrators add it; finance only on a payment they recorded themselves; readers never', () => {
+    expect(canAddReceipt({ id: 'agent-1', role: 'SALES_AGENT' }, p)).toBe(true);
+    expect(canAddReceipt({ id: 'a', role: 'ADMIN' }, p)).toBe(true);
+    expect(canAddReceipt({ id: 'fin-1', role: 'FINANCE_OFFICER' }, p)).toBe(false);
+    expect(canAddReceipt({ id: 'fin-1', role: 'FINANCE_OFFICER' }, { ...p, receivedBy: { id: 'fin-1', name: 'Finance' } })).toBe(true);
+    expect(canAddReceipt({ id: 'm', role: 'MANAGER' }, p)).toBe(false);
+    expect(canAddReceipt(null, p)).toBe(false);
+  });
+  it('not on a payment that failed or was cancelled', () => {
+    expect(canAddReceipt({ id: 'a', role: 'ADMIN' }, { ...p, status: 'CANCELLED' })).toBe(false);
   });
 });

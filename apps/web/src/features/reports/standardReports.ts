@@ -9,6 +9,8 @@ export interface StandardReportDef {
   /** Can be narrowed to one airline or destination. */
   trip?: boolean;
   customer?: boolean;
+  /** Rows are payments whose receipts can be opened. */
+  receipts?: boolean;
   /** Looks forward: without dates, the next 7 days. */
   ahead?: boolean;
 }
@@ -24,6 +26,7 @@ export const STANDARD_REPORTS: readonly StandardReportDef[] = [
   { key: 'customer-history', title: 'Customer purchase history', about: 'One customer’s sales and payments.', roles: MONEY, customer: true },
   { key: 'upcoming-departures', title: 'Upcoming departures', about: 'Passengers leaving soon and whether their reminder was sent.', roles: SALES, ahead: true },
   { key: 'pending-payments', title: 'Pending payments', about: 'Sales that still have a balance to pay. Only confirmed payments count.', roles: MONEY },
+  { key: 'payment-receipts', title: 'Payment receipts', about: 'Every payment with the receipt stored for it, by the day it was paid. Missing receipts are marked.', roles: ['ADMIN', 'MANAGER', 'FINANCE_OFFICER'], receipts: true },
   { key: 'cancelled-refunded', title: 'Cancelled and refunded tickets', about: 'By the day the ticket was cancelled, or of the refund when the sale goes ahead.', roles: MONEY },
   {
     key: 'support-performance',

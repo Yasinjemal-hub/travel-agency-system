@@ -1,8 +1,9 @@
 import { z } from 'zod';
 import { ApiError } from '@/lib/api';
 import { formatMoney } from '@/lib/format';
+import { can, type Role } from '@/lib/permissions';
 import { PAYMENT_METHODS } from '@/lib/workflow';
-import type { CreateSalePayload, Gender, PassengerInput, PassengerType, SaleDetail, UpdateSalePayload } from './api';
+import type { CreateSalePayload, Gender, PassengerInput, PassengerType, Payment, SaleDetail, UpdateSalePayload } from './api';
 
 // Form state keeps numbers as the typed text; payload builders convert them.
 
@@ -274,3 +275,10 @@ export const refundSchema = (max: number) =>
     transactionReference: reference,
   });
 export type RefundValues = z.infer<ReturnType<typeof refundSchema>>;
+
+/**
+ * Who may add a receipt: whoever recorded the payment, the sales agent of the sale and administrators. Finance only checks the
+ * receipts of others, so that the person who confirms a payment is not the one who supplies its proof.
+ */
+export const canAddReceipt = (user: { id: string; role: Role } | null | undefined, p: Pick<Payment, 'status' | 'receivedBy'>) =>
+  !!user && can(user.role, 'PAYMENTS', 'CREATE') && !['FAILED', 'CANCELLED'].includes(p.status) && (user.role !== 'FINANCE_OFFICER' || p.receivedBy?.id === user.id);

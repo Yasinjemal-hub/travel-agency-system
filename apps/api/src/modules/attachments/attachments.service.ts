@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { Attachment, CaseStatus, Prisma, UserRole } from '@prisma/client';
+import { Attachment, CaseStatus, PaymentStatus, Prisma, UserRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { hasPermission, PermissionAction, ResourceArea } from '../../common/constants/permissions.matrix';
 import { SupportCasesService } from '../support/support-cases.service';
@@ -49,13 +49,22 @@ export class AttachmentsService {
     return { saleId: sale.id, closed: false };
   }
 
-  private canRemove(a: Pick<Attachment, 'createdBy'>, actor: FileActor) {
-    return actor.role === UserRole.ADMIN || actor.role === UserRole.MANAGER || a.createdBy === actor.id;
+  /** The payments among these files' owners that are already decided: their receipts are the proof of that decision. */
+  private async decidedPayments(rows: Array<Pick<Attachment, 'ownerType' | 'ownerId'>>): Promise<Set<string>> {
+    const ids = [...new Set(rows.filter((r) => r.ownerType === 'payment').map((r) => r.ownerId))];
+    if (!ids.length) return new Set();
+    return new Set((await this.prisma.payment.findMany({ where: { id: { in: ids }, status: { not: PaymentStatus.PENDING } }, select: { id: true } })).map((p) => p.id));
+  }
+
+  /** The uploader may remove a file, except the receipt of a payment that is no longer pending. */
+  private canRemove(a: Pick<Attachment, 'createdBy' | 'ownerId'>, actor: FileActor, decided: Set<string>) {
+    return actor.role === UserRole.ADMIN || actor.role === UserRole.MANAGER || (a.createdBy === actor.id && !decided.has(a.ownerId));
   }
 
   private async present(rows: Attachment[], actor: FileActor) {
     const ids = [...new Set(rows.map((r) => r.createdBy).filter((x): x is string => !!x))];
     const users = ids.length ? await this.prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : [];
+    const decided = await this.decidedPayments(rows);
     return rows.map((r) => ({
       id: r.id,
       fileName: r.fileName,
@@ -65,7 +74,7 @@ export class AttachmentsService {
       ownerId: r.ownerId,
       createdAt: r.createdAt,
       uploadedBy: users.find((u) => u.id === r.createdBy) ?? null,
-      canRemove: this.canRemove(r, actor),
+      canRemove: this.canRemove(r, actor, decided),
     }));
   }
 
@@ -122,7 +131,13 @@ export class AttachmentsService {
 
   async remove(id: string, actor: FileActor) {
     const row = await this.load(id, actor);
-    if (!this.canRemove(row, actor)) throw new ForbiddenException({ code: 'FILE_REMOVE_FORBIDDEN', message: 'Only the person who uploaded the file, a manager or an administrator can remove it' });
+    const decided = await this.decidedPayments([row]);
+    if (!this.canRemove(row, actor, decided)) {
+      throw new ForbiddenException({
+        code: 'FILE_REMOVE_FORBIDDEN',
+        message: decided.size ? 'This payment is already decided: only a manager or an administrator can remove its receipt' : 'Only the person who uploaded the file, a manager or an administrator can remove it',
+      });
+    }
     await this.prisma.$transaction(async (tx) => {
       const { count } = await tx.attachment.deleteMany({ where: { id } });
       if (count) await this.audit(tx, actor, 'ATTACHMENT_REMOVED', row, this.facts(row), null);

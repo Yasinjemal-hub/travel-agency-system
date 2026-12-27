@@ -1,7 +1,8 @@
 import { useRef, useState, type ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useForm, useWatch, type Resolver } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { AlertTriangle, Ban, Check, ChevronDown, CircleDollarSign, Clock, CreditCard, Loader2, Pencil, Plane, Plus, Receipt, Trash2, Undo2, UserPlus, Users, Wallet, X } from 'lucide-react';
+import { AlertTriangle, Ban, Check, ChevronDown, CircleDollarSign, Clock, CreditCard, Eye, Loader2, Pencil, Plane, Plus, Receipt, Trash2, Undo2, UserPlus, Users, Wallet, X } from 'lucide-react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { useAuth } from '@/auth/AuthProvider';
@@ -23,11 +24,13 @@ import { Textarea } from '@/components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { ApiError } from '@/lib/api';
 import { applyApiErrors, errorText } from '@/lib/errors';
+import { fileProblem } from '@/lib/files';
 import { formatCalendarDate, formatDateTime, formatMoney, isoToEatParts } from '@/lib/format';
 import { SALES_ROLES, can, isManagerial } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 import { PAYMENT_METHODS, PAYMENT_METHOD_LABEL, PAYMENT_STATUS, TICKET_STATUS, isSaleClosed, saleStatusChoices, type PaymentMethod, type TicketStatus } from '@/lib/workflow';
-import { Attachments, UploadButton } from '../shared/Attachments';
+import { Attachments, UploadButton, uploadFile, useAttachments } from '../shared/Attachments';
+import { ReceiptDialog } from '../shared/Receipts';
 import { Field, HistoryTimeline, StaffCombobox } from '../shared/records';
 import {
   GENDER_LABEL,
@@ -55,6 +58,7 @@ import {
 } from './api';
 import {
   EMPTY_PASSENGER,
+  canAddReceipt,
   duplicatePassenger,
   editSaleBody,
   editSaleSchema,
@@ -931,6 +935,10 @@ function PaymentsTab({ sale, payments, available, loading, error, onRetry }: { s
   const [refunding, setRefunding] = useState<Payment | null>(null);
   const [rejecting, setRejecting] = useState<{ p: Payment; to: 'FAILED' | 'CANCELLED' } | null>(null);
   const [deciding, setDeciding] = useState<string>();
+  const [confirming, setConfirming] = useState<Payment | null>(null);
+  const [viewing, setViewing] = useState<Payment | null>(null);
+  const files = useAttachments('sales', sale.id);
+  const hasReceipt = (p: Payment) => files.data?.data.some((f) => f.ownerType === 'payment' && f.ownerId === p.id);
 
   const decide = async (p: Payment, to: 'CONFIRMED' | 'FAILED' | 'CANCELLED', reason?: string) => {
     setDeciding(p.id);
@@ -938,6 +946,7 @@ function PaymentsTab({ sale, payments, available, loading, error, onRetry }: { s
       await setStatus.mutateAsync({ id: p.id, status: to, reason });
       toast.success(to === 'CONFIRMED' ? `${p.paymentReference} confirmed` : `${p.paymentReference} marked ${PAYMENT_STATUS[to].label.toLowerCase()}`);
       setRejecting(null);
+      setConfirming(null);
     } catch (e) {
       toast.error(errorText(e, 'Could not update the payment.'));
     } finally {
@@ -988,10 +997,18 @@ function PaymentsTab({ sale, payments, available, loading, error, onRetry }: { s
                   {p.isRefund ? '− ' : ''}
                   {formatMoney(Math.abs(Number(p.amount)), p.currency)}
                 </span>
-                {can(user?.role, 'PAYMENTS', 'CREATE') && <UploadButton owner="payments" id={p.id} label="Add receipt" size="sm" />}
+                {hasReceipt(p) ? (
+                  <Button size="sm" variant="outline" onClick={() => setViewing(p)}>
+                    <Eye className="size-4" /> View receipt
+                  </Button>
+                ) : !files.data ? null : canAddReceipt(user, p) ? (
+                  <UploadButton owner="payments" id={p.id} label="Add receipt" size="sm" />
+                ) : (
+                  <span className="text-xs text-muted-foreground">No receipt</span>
+                )}
                 {canManage && p.status === 'PENDING' && (
                   <span className="inline-flex gap-1">
-                    <Button size="sm" disabled={!!deciding} onClick={() => decide(p, 'CONFIRMED')}>
+                    <Button size="sm" disabled={!!deciding} onClick={() => setConfirming(p)}>
                       {deciding === p.id ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Check className="size-4" />} Confirm
                     </Button>
                     <DropdownMenu>
@@ -1022,6 +1039,25 @@ function PaymentsTab({ sale, payments, available, loading, error, onRetry }: { s
         </ul>
       )}
       {recording && <RecordPaymentDialog sale={sale} available={available} onClose={() => setRecording(false)} />}
+      {viewing && <ReceiptDialog paymentId={viewing.id} title={`Receipt of ${viewing.paymentReference}`} details={<PaymentFacts p={viewing} />} canAdd={viewing.status === 'PENDING' && canAddReceipt(user, viewing)} onClose={() => setViewing(null)} />}
+      {confirming && (
+        <ReceiptDialog
+          paymentId={confirming.id}
+          title={`Confirm ${confirming.paymentReference}`}
+          details={<PaymentFacts p={confirming} />}
+          onClose={() => setConfirming(null)}
+          footer={
+            <>
+              <Button variant="outline" onClick={() => setConfirming(null)}>
+                Cancel
+              </Button>
+              <Button disabled={!!deciding} onClick={() => decide(confirming, 'CONFIRMED')}>
+                {deciding ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Check className="size-4" />} Confirm payment
+              </Button>
+            </>
+          }
+        />
+      )}
       {refunding && <RefundDialog payment={refunding} onClose={() => setRefunding(null)} />}
       {rejecting && (
         <ReasonDialog
@@ -1034,6 +1070,28 @@ function PaymentsTab({ sale, payments, available, loading, error, onRetry }: { s
         />
       )}
     </>
+  );
+}
+
+/** What the receipt has to match. */
+function PaymentFacts({ p }: { p: Payment }) {
+  const facts: [string, ReactNode][] = [
+    ['Amount', formatMoney(Math.abs(Number(p.amount)), p.currency)],
+    ['Method', [PAYMENT_METHOD_LABEL[p.method] ?? p.method, p.channel].filter(Boolean).join(' · ')],
+    ['Transaction reference', p.transactionReference ?? '—'],
+    ['Paid at', formatDateTime(p.paidAt)],
+    ['Recorded by', p.receivedBy?.name ?? '—'],
+    ...(p.note ? ([['Note', p.note]] as [string, ReactNode][]) : []),
+  ];
+  return (
+    <dl className="grid grid-cols-2 gap-x-4 gap-y-2 rounded-lg border bg-muted/40 p-3 text-sm sm:grid-cols-3">
+      {facts.map(([k, v]) => (
+        <div key={k} className="min-w-0">
+          <dt className="text-xs text-muted-foreground">{k}</dt>
+          <dd className="font-medium break-words">{v}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -1058,14 +1116,18 @@ function MethodSelect({ value, onChange }: { value: PaymentMethod; onChange: (m:
 
 function RecordPaymentDialog({ sale, available, onClose }: { sale: SaleDetail; available?: string; onClose: () => void }) {
   const record = useRecordPayment(sale.id);
+  const qc = useQueryClient();
+  const [receipt, setReceipt] = useState<File | null>(null);
+  const [saving, setSaving] = useState(false);
   const inFlight = useRef(false);
   const form = useForm<PaymentValues>({ resolver: zodResolver(paymentSchema), defaultValues: { amount: '', method: 'MOBILE_MONEY', channel: '', transactionReference: '', note: '' } });
   const extra = overpaidBy(useWatch({ control: form.control, name: 'amount' }), available);
   const submit = async (v: PaymentValues) => {
     if (inFlight.current) return;
     inFlight.current = true;
+    setSaving(true);
     try {
-      await record.mutateAsync({
+      const { payment } = await record.mutateAsync({
         amount: Number(v.amount),
         method: v.method,
         currency: sale.currency,
@@ -1074,12 +1136,24 @@ function RecordPaymentDialog({ sale, available, onClose }: { sale: SaleDetail; a
         paidAt: v.paidAt || undefined,
         note: v.note.trim() || undefined,
       });
-      toast.success('Payment recorded. It counts once finance confirms it.');
+      let stored = true;
+      if (receipt) {
+        // The payment is saved by now: a failed upload must not look like a failed payment, or it would be recorded twice.
+        try {
+          await uploadFile('payments', payment.id, receipt);
+        } catch (e) {
+          stored = false;
+          toast.error(`${payment.paymentReference} is recorded, but its receipt was not saved: ${errorText(e, 'the upload failed')} Use "Add receipt" on the payment.`, { duration: 15_000 });
+        }
+        for (const k of ['attachments', 'reports']) void qc.invalidateQueries({ queryKey: [k] });
+      }
+      if (stored) toast.success(`Payment recorded${receipt ? ' with its receipt' : ''}. It counts once finance confirms it.`);
       onClose();
     } catch (e) {
       if (!applyApiErrors(form, e)) toast.error(errorText(e, 'Could not record the payment.'));
     } finally {
       inFlight.current = false;
+      setSaving(false);
     }
   };
   return (
@@ -1153,6 +1227,29 @@ function RecordPaymentDialog({ sale, available, onClose }: { sale: SaleDetail; a
                 </FormItem>
               )}
             />
+            <div className="grid gap-2 sm:col-span-2">
+              <label htmlFor="payment-receipt" className="text-sm font-medium">
+                Customer receipt
+              </label>
+              <Input
+                id="payment-receipt"
+                type="file"
+                accept=".pdf,.jpg,.jpeg,.png"
+                aria-describedby="payment-receipt-hint"
+                onChange={(e) => {
+                  const f = e.target.files?.[0] ?? null;
+                  const problem = f && fileProblem(f);
+                  if (problem) {
+                    toast.error(problem);
+                    e.target.value = '';
+                  }
+                  setReceipt(problem ? null : f);
+                }}
+              />
+              <p id="payment-receipt-hint" className="text-sm text-muted-foreground">
+                Bank slip or screenshot. PDF, JPG or PNG, up to 10 MB. Finance checks it before confirming.
+              </p>
+            </div>
           </form>
         </Form>
         {extra > 0 && (
@@ -1164,8 +1261,8 @@ function RecordPaymentDialog({ sale, available, onClose }: { sale: SaleDetail; a
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button type="submit" form="record-payment" disabled={record.isPending}>
-            {record.isPending && <Loader2 className="size-4 animate-spin" aria-hidden />} Record payment
+          <Button type="submit" form="record-payment" disabled={saving}>
+            {saving && <Loader2 className="size-4 animate-spin" aria-hidden />} Record payment
           </Button>
         </DialogFooter>
       </DialogContent>
