@@ -393,6 +393,7 @@ async function main() {
   await fillIn(modalItem('Amount (ETB)'), 20000);
   await fillIn(modalItem('Channel'), 'Telebirr');
   await fillIn(modalItem('Transaction reference'), 'TX-' + TAG.toUpperCase());
+  await page.locator('#payment-receipt').setInputFiles({ name: 'slip.png', mimeType: 'image/png', buffer: await page.screenshot({ clip: { x: 0, y: 0, width: 200, height: 120 } }) });
   await page.locator('[role="dialog"]').getByRole('button', { name: 'Record payment' }).click();
   ok('agent records a payment (awaiting confirmation)', await toastHas('Payment recorded'));
   await page.locator('[role="dialog"]').waitFor({ state: 'detached', timeout: 10000 }).catch(() => {});
@@ -444,7 +445,13 @@ async function main() {
   await login('fin');
   await go(saleUrl);
   const payRow = (t) => page.locator('main ul[aria-label="Payments"] > li').filter({ hasText: t });
+  ok('finance sees the receipt instead of adding one', await payRow('20,000.00').getByRole('button', { name: 'View receipt' }).waitFor({ timeout: 15000 }).then(async () => !(await page.getByRole('button', { name: 'Add receipt' }).first().isVisible()), () => false));
+  await payRow('1,000.00').getByRole('button', { name: 'Confirm' }).click();
+  ok('finance is warned about a payment without a receipt', await page.locator('[role="dialog"]').getByText('No receipt was added').waitFor({ timeout: 15000 }).then(() => true, () => false));
+  await page.locator('[role="dialog"]').getByRole('button', { name: 'Cancel', exact: true }).click();
   await payRow('20,000.00').getByRole('button', { name: 'Confirm' }).click();
+  ok('the receipt is shown next to the payment', await page.locator('[role="dialog"] img[alt="slip.png"]').waitFor({ timeout: 15000 }).then(() => true, () => false));
+  await page.locator('[role="dialog"]').getByRole('button', { name: 'Confirm payment' }).click();
   ok('finance confirms the payment', await toastHas('confirmed'));
   await page.waitForTimeout(800);
   ok('outstanding now 33,000', await page.getByText('33,000.00').first().isVisible());
