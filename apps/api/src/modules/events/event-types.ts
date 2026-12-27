@@ -7,6 +7,8 @@
  */
 export const EVENT = {
   CUSTOMER_CREATED: 'customer.created',
+  /** CR-002: somebody without a profile wrote to the bot for the first time. */
+  TELEGRAM_CONTACT_CREATED: 'telegram_contact.created',
   INQUIRY_CREATED: 'inquiry.created',
   INQUIRY_ASSIGNED: 'inquiry.assigned',
   INQUIRY_FOLLOW_UP_SCHEDULED: 'inquiry.follow_up_scheduled',
@@ -38,6 +40,10 @@ export type EventType = (typeof EVENT)[keyof typeof EVENT];
 export interface CustomerCreatedPayload {
   customerId: string;
   createdBy: string | null;
+}
+
+export interface TelegramContactPayload {
+  contactId: string;
 }
 
 export interface InquiryPayload {
@@ -169,6 +175,7 @@ export interface SupportCaseUnassignedPayload extends SupportCasePayload {
 
 export interface EventPayloads {
   'customer.created': CustomerCreatedPayload;
+  'telegram_contact.created': TelegramContactPayload;
   'inquiry.created': InquiryPayload;
   'inquiry.assigned': InquiryPayload;
   'inquiry.follow_up_scheduled': InquiryPayload;

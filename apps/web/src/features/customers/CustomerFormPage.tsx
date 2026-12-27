@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useForm, type Resolver } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { AlertCircle } from 'lucide-react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { useAuth } from '@/auth/AuthProvider';
 import { DatePicker } from '@/components/app/DatePickers';
@@ -32,6 +32,8 @@ export default function CustomerFormPage() {
   const isEdit = !!id;
   const { user } = useAuth();
   const navigate = useNavigate();
+  /** Known name and phone, e.g. from a Telegram contact. */
+  const prefill = (useLocation().state as { prefill?: Pick<CustomerFormValues, 'fullName' | 'phone'> } | null)?.prefill;
   const customer = useCustomer(id);
   const create = useCreateCustomer();
   const update = useUpdateCustomer(id ?? '');
@@ -40,7 +42,7 @@ export default function CustomerFormPage() {
   const form = useForm<CustomerFormValues>({
     // the schema requires name and phone; the shared form type keeps them optional for the payload helpers
     resolver: zodResolver(customerFormSchema) as unknown as Resolver<CustomerFormValues>,
-    defaultValues: EMPTY,
+    defaultValues: isEdit ? EMPTY : { ...EMPTY, ...prefill },
   });
 
   const [initialised, setInitialised] = useState(false);

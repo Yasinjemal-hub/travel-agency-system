@@ -4,10 +4,10 @@ import { visibleNav } from './nav';
 const WORK = ['/customers', '/inquiries', '/sales', '/support', '/inbox'];
 
 describe('visibleNav', () => {
-  it('every staff role sees the five Work items in this order', () => {
+  it('every staff role sees the five Work items in this order, and those who register customers also see Telegram contacts', () => {
     for (const role of ['ADMIN', 'MANAGER', 'SALES_AGENT', 'SUPPORT_AGENT', 'FINANCE_OFFICER'] as const) {
       const work = visibleNav(role).find((g) => g.label === 'Work');
-      expect([role, work?.items.map((i) => i.to)]).toEqual([role, WORK]);
+      expect([role, work?.items.map((i) => i.to)]).toEqual([role, role === 'FINANCE_OFFICER' ? WORK : [...WORK, '/telegram-contacts']]);
     }
   });
 

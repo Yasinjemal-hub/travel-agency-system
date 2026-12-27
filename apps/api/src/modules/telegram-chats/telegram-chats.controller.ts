@@ -1,7 +1,9 @@
-import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiHeader, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ChatActor, TelegramChatsService } from './telegram-chats.service';
 import { ChangeTelegramChatStatusDto, LinkTelegramDto, UpdateTelegramProfileDto, VerifyTelegramDto } from './dto/telegram-chat.dto';
+import { TelegramContactsService } from './telegram-contacts.service';
+import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 import { TelegramBotGuard } from './telegram-bot.guard';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
@@ -24,7 +26,20 @@ const actorOf = (user: { id: string; role: ChatActor['role'] }, audit?: AuditCon
 @ApiTags('Telegram chats')
 @Controller('telegram-chats')
 export class TelegramChatsController {
-  constructor(private readonly chats: TelegramChatsService) {}
+  constructor(
+    private readonly chats: TelegramChatsService,
+    private readonly contacts: TelegramContactsService,
+  ) {}
+
+  /** For the roles that register customers (finance only reads them). */
+  @Get('contacts')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @ApiBearerAuth()
+  @RequirePermission('CUSTOMERS', 'CREATE')
+  @ApiOperation({ summary: 'People who wrote to the bot and are not linked to a customer yet, with their latest messages (CR-002)' })
+  newContacts(@Query() query: PaginationQueryDto, @CurrentUser() user: any) {
+    return this.contacts.list(query, user.role);
+  }
 
   @Post('link')
   @UseGuards(JwtAuthGuard, PermissionsGuard)

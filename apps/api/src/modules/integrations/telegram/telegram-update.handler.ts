@@ -3,6 +3,7 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { structuredLog } from '../../../common/logging/structured-log';
 import { shortHash } from '../../../common/logging/redact';
 import { TelegramChatsService } from '../../telegram-chats/telegram-chats.service';
+import { contactPhone, TelegramContactsService } from '../../telegram-chats/telegram-contacts.service';
 import { TOKEN_RE } from '../../telegram-chats/telegram-chat-rules';
 import { IntegrationsConfig } from '../common/integrations.config';
 import { STAFF_PAYLOAD_PREFIX, StaffTelegramLinkService } from '../common/staff-telegram-link.service';
@@ -32,8 +33,17 @@ export const REPLIES = {
   help: `Send a message here to reach our travel team.\n/stop - stop announcements and offers (trip messages still arrive)\n/start - turn them back on\n/help - this message`,
   stopped: 'You will no longer receive announcements and offers here. Messages about your own trips will still arrive. Send /start at any time to turn announcements back on.',
   resumed: 'Welcome back! Announcements are switched on again for this chat.',
+  /** CR-002: the answer to somebody who is not linked to a customer yet. */
+  contactWelcome: `Welcome to ${AGENCY_NAME}! Tell us here where and when you want to fly. Our travel agents can see your Telegram name and what you write.\n\nPlease also tap "Share my phone number" below, so that an agent can contact you.\n\nIf an agent gave you a personal link, open it to connect this chat.`,
+  contactReceived: 'Thank you, our travel agents can see your message. Please tap "Share my phone number" below if you have not done so yet, so that an agent can contact you.',
+  phoneSaved: 'Thank you! An agent will contact you on this number.',
+  phoneNotYours: 'Please use the "Share my phone number" button to send your own number.',
   askAgency: `Welcome to ${AGENCY_NAME}. To link this chat, please contact the agency for a new link.`,
 } as const;
+
+/** Telegram asks the person to confirm before the number is sent. */
+export const SHARE_PHONE_KEYBOARD = { keyboard: [[{ text: 'Share my phone number', request_contact: true }]], resize_keyboard: true, one_time_keyboard: true };
+const REMOVE_KEYBOARD = { remove_keyboard: true };
 
 export const minutesLeft = (d: Date) => Math.max(1, Math.round((d.getTime() - Date.now()) / 60000));
 
@@ -67,6 +77,7 @@ const mapVerifyError = (e: any): string => {
  * Interprets one Telegram update (from the webhook or from long polling; identical for both).
  *  - /start <token>         link a customer (existing verification) or a staff member (`staff_` tokens)
  *  - any text from a linked customer -> stored as an incoming message for the agents
+ *  - /start, text or a shared phone number from anyone else -> kept as a Telegram contact for staff (CR-002)
  *  - the user blocked / removed the bot -> that chat is marked unreachable (no more sends)
  */
 @Injectable()
@@ -82,6 +93,7 @@ export class TelegramUpdateHandler {
     private readonly registration: TelegramRegistrationService,
     @Optional() private readonly conversations?: ConversationsService,
     @Optional() private readonly settings?: SettingsService,
+    @Optional() private readonly contacts?: TelegramContactsService,
   ) {}
 
   async handle(update: Record<string, any>): Promise<void> {
@@ -95,10 +107,16 @@ export class TelegramUpdateHandler {
     if (start) return this.onStart(m, chatId, start[1]);
     if (/^\/help(?:@\w+)?\s*$/.test(text)) return this.onHelp(chatId);
     if (/^\/stop(?:@\w+)?\s*$/.test(text)) return this.onStop(chatId);
+    if (m.contact) return this.onSharedPhone(m, chatId);
     if (!text) return; // stickers, photos...: not handled in this phase
 
     const chat = await this.prisma.telegramChat.findUnique({ where: { chatId } });
     if (!chat || !chat.isVerified || !chat.customerId) {
+      if (await this.saveContact(m, chatId)) {
+        const { first } = await this.contacts!.addMessage(chatId, text);
+        if (first) await this.reply(chatId, REPLIES.contactReceived, SHARE_PHONE_KEYBOARD); // once a day, not after every line
+        return;
+      }
       await this.reply(chatId, REPLIES.notLinked);
       return;
     }
@@ -121,6 +139,22 @@ export class TelegramUpdateHandler {
     // run, the customer still gets the plain receipt: the message is stored for the agents and must not go unanswered.
     if (isNew === true) await this.reply(chatId, REPLIES.conversationStarted);
     else if (isNew === null) await this.reply(chatId, REPLIES.received);
+  }
+
+  /** CR-002: remembers who wrote. False when contacts are not kept here, or for a staff member's own chat. */
+  private async saveContact(m: Record<string, any>, chatId: bigint): Promise<boolean> {
+    return !!(await this.contacts?.save({ telegramUserId: BigInt(m.from.id), chatId, username: m.from.username, firstName: m.from.first_name, lastName: m.from.last_name }));
+  }
+
+  /** A shared phone number. Only the sender's own: Telegram puts the owner's id on the card, and anybody can forward a card. */
+  private async onSharedPhone(m: Record<string, any>, chatId: bigint) {
+    const chat = await this.prisma.telegramChat.findUnique({ where: { chatId } });
+    if (chat?.isVerified || !(await this.saveContact(m, chatId))) return;
+    const phone = m.contact.user_id === m.from.id ? contactPhone(m.contact.phone_number) : null;
+    if (!phone) return this.reply(chatId, REPLIES.phoneNotYours, SHARE_PHONE_KEYBOARD);
+    await this.contacts!.setPhone(BigInt(m.from.id), phone);
+    structuredLog(this.log, 'log', 'telegram contact shared a phone number', { chat: shortHash(chatId) });
+    return this.reply(chatId, REPLIES.phoneSaved, REMOVE_KEYBOARD);
   }
 
   private async onStart(m: Record<string, any>, chatId: bigint, payload?: string) {
@@ -155,10 +189,12 @@ export class TelegramUpdateHandler {
       structuredLog(this.log, 'log', 'telegram chat resumed by customer', { chat: shortHash(chatId) });
       return this.reply(chatId, REPLIES.resumed);
     }
+    const saved = !existing?.isVerified && (await this.saveContact(m, chatId));
+    const askAgency = async () => (saved ? this.reply(chatId, await this.named(REPLIES.contactWelcome), SHARE_PHONE_KEYBOARD) : this.reply(chatId, await this.named(REPLIES.askAgency)));
     // Customers never log in (SRS section 2): with the portal closed there is nothing to register for and no link to send.
-    if (!customerPortalEnabled()) return this.reply(chatId, existing?.isVerified ? REPLIES.stillLinked : await this.named(REPLIES.askAgency));
+    if (!customerPortalEnabled()) return existing?.isVerified ? this.reply(chatId, REPLIES.stillLinked) : askAgency();
     // TG-02: an unknown chat is only ever linked through a staff-issued link, unless self-registration is switched on.
-    if (!existing?.isVerified && !(await this.settings?.get())?.telegramSelfRegistrationEnabled) return this.reply(chatId, await this.named(REPLIES.askAgency));
+    if (!existing?.isVerified && !(await this.settings?.get())?.telegramSelfRegistrationEnabled) return askAgency();
     try {
       const out = await this.registration.onStart({
         telegramUserId: BigInt(m.from.id),
@@ -213,9 +249,9 @@ export class TelegramUpdateHandler {
   }
 
   /** A reply is a courtesy: if it fails, the update itself was still handled and must not be retried. */
-  private async reply(chatId: bigint, text: string) {
+  private async reply(chatId: bigint, text: string, keyboard?: Record<string, unknown>) {
     try {
-      await this.telegram.api?.sendMessage(chatId.toString(), text);
+      await (keyboard ? this.telegram.api?.sendMessage(chatId.toString(), text, false, keyboard) : this.telegram.api?.sendMessage(chatId.toString(), text));
     } catch (e) {
       structuredLog(this.log, 'warn', 'telegram reply failed', { chat: shortHash(chatId), kind: (e as any)?.kind });
     }

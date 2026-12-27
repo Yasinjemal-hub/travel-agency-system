@@ -1228,13 +1228,18 @@ d('Phase 4: notification events, customer delivery, reminders, preferences (real
       await prisma.customer.delete({ where: { id: cust } });
     });
 
-    it('text from a linked customer is stored for the agents; a stranger is told how to link', async () => {
+    it('text from a linked customer is stored for the agents; a stranger is kept as a contact and asked for a phone number (CR-002)', async () => {
       await handler.handle(update(`${TAG} Can I change my seat?`, chatId));
       expect((await prisma.incomingMessage.findMany({ where: { customerId } })).map((m) => m.text)).toContain(`${TAG} Can I change my seat?`);
       const n = botReplies.length;
-      await handler.handle(update('hello?', freshTg()));
+      const stranger = freshTg();
+      await handler.handle(update('hello?', stranger));
       expect(botReplies.length).toBe(n + 1);
-      expect(botReplies.at(-1)![1]).toBe(REPLIES.notLinked);
+      expect(botReplies.at(-1)![1]).toBe(REPLIES.contactReceived);
+      expect(await prisma.telegramContact.count({ where: { chatId: stranger } })).toBe(1);
+      expect(await prisma.incomingMessage.findMany({ where: { chatId: stranger } })).toMatchObject([{ text: 'hello?', customerId: null }]);
+      await prisma.incomingMessage.deleteMany({ where: { chatId: stranger } });
+      await prisma.telegramContact.deleteMany({ where: { chatId: stranger } });
     });
 
     it('a customer who blocks the bot is marked unreachable immediately, so nothing more is sent', async () => {

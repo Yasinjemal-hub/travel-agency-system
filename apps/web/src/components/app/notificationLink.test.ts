@@ -10,6 +10,10 @@ describe('notificationHref', () => {
     expect(notificationHref({ relatedType: 'conversations', relatedId: 'v1', customerId: 'c1' })).toBe('/inbox/v1');
   });
 
+  it('opens the list for a new Telegram contact', () => {
+    expect(notificationHref({ relatedType: 'telegram_contacts', relatedId: 't1', customerId: null })).toBe('/telegram-contacts');
+  });
+
   it('falls back to the customer when the record has no page of its own (e.g. a payment)', () => {
     expect(notificationHref({ relatedType: 'payments', relatedId: 'p1', customerId: 'c1' })).toBe('/customers/c1');
   });

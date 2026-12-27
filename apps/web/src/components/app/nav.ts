@@ -13,6 +13,7 @@ import {
   Send,
   ShieldCheck,
   TrendingUp,
+  UserPlus,
   Users,
 } from 'lucide-react';
 // Sidebar icons: Akar Icons (MIT), https://akaricons.com
@@ -61,6 +62,8 @@ export const NAV_GROUPS: NavGroup[] = [
       { to: '/sales', label: 'Sales', icon: Receipt, area: 'SALES' },
       { to: '/support', label: 'Support cases', icon: ChatQuestion, area: 'SUPPORT' },
       { to: '/inbox', label: 'Agent inbox', icon: Inbox, area: 'CONVERSATIONS' },
+      // CR-002: for the roles that register customers
+      { to: '/telegram-contacts', label: 'Telegram contacts', icon: UserPlus, checkRole: (role) => can(role, 'CUSTOMERS', 'CREATE') },
     ],
   },
   {

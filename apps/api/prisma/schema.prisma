@@ -167,6 +167,23 @@ model TelegramChat {
   @@map("telegram_chats")
 }
 
+/// CR-002: somebody who wrote to the bot and is not linked to a customer yet. Seen by staff only; never a delivery address.
+/// Their messages are the incoming_messages rows of the same chat with no customer.
+model TelegramContact {
+  id             String   @id @default(uuid()) @db.Uuid
+  telegramUserId BigInt   @unique @map("telegram_user_id")
+  chatId         BigInt   @unique @map("chat_id")
+  username       String?  @db.VarChar(255)
+  firstName      String?  @map("first_name") @db.VarChar(255)
+  lastName       String?  @map("last_name") @db.VarChar(255)
+  phone          String?  @db.VarChar(20) // E.164; only when the person shared their own number through Telegram
+  lastSeenAt     DateTime @default(now()) @map("last_seen_at") @db.Timestamptz
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([lastSeenAt], map: "idx_telegram_contacts_last_seen")
+  @@map("telegram_contacts")
+}
+
 model IncomingMessage {
   id         String   @id @default(uuid()) @db.Uuid
   chatId     BigInt   @map("chat_id")
@@ -178,6 +195,7 @@ model IncomingMessage {
   customer Customer? @relation(fields: [customerId], references: [id], onDelete: Cascade)
 
   @@index([customerId, receivedAt], map: "idx_incoming_messages_customer_received")
+  @@index([chatId, receivedAt], map: "idx_incoming_messages_chat_received")
   @@map("incoming_messages")
 }
 

@@ -62,12 +62,13 @@ export class TelegramApi {
     return body.result as T;
   }
 
-  sendMessage(chatId: string, text: string, html = false) {
+  sendMessage(chatId: string, text: string, html = false, replyMarkup?: Record<string, unknown>) {
     return this.call<{ message_id: number }>('sendMessage', {
       chat_id: chatId,
       text,
       disable_web_page_preview: true,
       ...(html ? { parse_mode: 'HTML' } : {}),
+      ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
     });
   }
 

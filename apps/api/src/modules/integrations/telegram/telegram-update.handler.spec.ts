@@ -1,10 +1,10 @@
-import { REPLIES, TelegramUpdateHandler } from './telegram-update.handler';
+import { REPLIES, SHARE_PHONE_KEYBOARD, TelegramUpdateHandler } from './telegram-update.handler';
 import { TelegramWebhookGuard } from './telegram-webhook.controller';
 
 const TOKEN43 = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNO12'; // 43 chars: a customer token
 const STAFF_TOKEN = `staff_${TOKEN43}`;
 
-function setup(over: { chat?: any; verify?: jest.Mock; staffVerify?: jest.Mock; onStart?: jest.Mock; conversations?: any; selfRegistration?: boolean; agency?: { agencyName?: string; agencyPhone?: string } } = {}) {
+function setup(over: { chat?: any; verify?: jest.Mock; staffVerify?: jest.Mock; onStart?: jest.Mock; conversations?: any; contacts?: any; selfRegistration?: boolean; agency?: { agencyName?: string; agencyPhone?: string } } = {}) {
   const sent: Array<[string, string]> = [];
   const prisma: any = {
     telegramChat: { findUnique: jest.fn().mockResolvedValue(over.chat ?? null), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
@@ -14,7 +14,7 @@ function setup(over: { chat?: any; verify?: jest.Mock; staffVerify?: jest.Mock; 
   const staffLinks: any = { verify: over.staffVerify ?? jest.fn().mockResolvedValue({ userId: 'u1' }), forgetChat: jest.fn().mockResolvedValue({ count: 1 }) };
   const telegram: any = { api: { sendMessage: jest.fn(async (chat: string, text: string) => sent.push([chat, text])) } };
   const registration: any = { onStart: over.onStart ?? jest.fn().mockResolvedValue({ kind: 'link', url: 'https://x.test/register/telegram/T', expiresAt: new Date(Date.now() + 30 * 60_000) }) };
-  const handler = new TelegramUpdateHandler(prisma, chats, staffLinks, telegram, {} as any, registration, over.conversations, { get: async () => ({ telegramSelfRegistrationEnabled: over.selfRegistration ?? true, ...over.agency }) } as any);
+  const handler = new TelegramUpdateHandler(prisma, chats, staffLinks, telegram, {} as any, registration, over.conversations, { get: async () => ({ telegramSelfRegistrationEnabled: over.selfRegistration ?? true, ...over.agency }) } as any, over.contacts);
   return { handler, prisma, chats, staffLinks, sent, registration };
 }
 
@@ -295,5 +295,83 @@ describe('bot commands /help and /stop (TG)', () => {
     expect(prisma.telegramChat.updateMany).toHaveBeenCalledWith({ where: { chatId: 555n }, data: { broadcastOptOut: false } });
     expect(registration.onStart).not.toHaveBeenCalled();
     expect(sent[0][1]).toMatch(/switched on again/);
+  });
+});
+
+describe('people who are not linked yet (CR-002)', () => {
+  const portalBefore = process.env.CUSTOMER_PORTAL_ENABLED;
+  beforeEach(() => { process.env.CUSTOMER_PORTAL_ENABLED = 'false'; });
+  afterAll(() => {
+    if (portalBefore === undefined) delete process.env.CUSTOMER_PORTAL_ENABLED;
+    else process.env.CUSTOMER_PORTAL_ENABLED = portalBefore;
+  });
+  const contacts = (saved = true, first = true) => ({ save: jest.fn().mockResolvedValue(saved), addMessage: jest.fn().mockResolvedValue({ stored: true, first }), setPhone: jest.fn().mockResolvedValue(undefined) });
+  const card = (over: Record<string, unknown> = {}) => msg(undefined, { contact: { phone_number: '251911223344', user_id: 777, ...over } });
+  const keyboardOf = (handler: any) => handler.telegram.api.sendMessage.mock.calls[0][3];
+
+  it('/start saves the person and asks for the phone number', async () => {
+    const c = contacts();
+    const { handler, sent } = setup({ contacts: c });
+    await handler.handle(msg('/start'));
+    expect(c.save).toHaveBeenCalledWith({ telegramUserId: 777n, chatId: 555n, username: 'abebe', firstName: 'Abebe', lastName: undefined });
+    expect(sent).toEqual([['555', REPLIES.contactWelcome]]);
+    expect(keyboardOf(handler)).toBe(SHARE_PHONE_KEYBOARD);
+  });
+
+  it('/start with self-registration on saves the person and still sends the registration link', async () => {
+    process.env.CUSTOMER_PORTAL_ENABLED = 'true';
+    const c = contacts();
+    const { handler, sent } = setup({ contacts: c });
+    await handler.handle(msg('/start'));
+    expect(c.save).toHaveBeenCalled();
+    expect(sent[0][1]).toContain('/register/telegram/T');
+  });
+
+  it('a linked customer is not saved as a contact', async () => {
+    const c = contacts();
+    const { handler } = setup({ contacts: c, chat: { isVerified: true, customerId: 'cust-1' } });
+    await handler.handle(msg('/start'));
+    await handler.handle(msg('hello'));
+    await handler.handle(card());
+    expect(c.save).not.toHaveBeenCalled();
+    expect(c.addMessage).not.toHaveBeenCalled();
+    expect(c.setPhone).not.toHaveBeenCalled();
+  });
+
+  it('a message is stored, and answered only the first time', async () => {
+    const one = setup({ contacts: contacts(true, true) });
+    await one.handler.handle(msg('I want to fly to Dubai'));
+    expect(one.sent).toEqual([['555', REPLIES.contactReceived]]);
+    const c = contacts(true, false);
+    const two = setup({ contacts: c });
+    await two.handler.handle(msg('Next week'));
+    expect(c.addMessage).toHaveBeenCalledWith(555n, 'Next week');
+    expect(two.sent).toEqual([]);
+  });
+
+  it('keeps the sender\'s own phone number, and nobody else\'s', async () => {
+    const c = contacts();
+    const own = setup({ contacts: c });
+    await own.handler.handle(card());
+    expect(c.setPhone).toHaveBeenCalledWith(777n, '+251911223344');
+    expect(own.sent).toEqual([['555', REPLIES.phoneSaved]]);
+    for (const bad of [{ user_id: 888 }, { user_id: undefined }, { phone_number: '12' }]) {
+      const other = contacts();
+      const { handler, sent } = setup({ contacts: other });
+      await handler.handle(card(bad));
+      expect(other.setPhone).not.toHaveBeenCalled();
+      expect(sent).toEqual([['555', REPLIES.phoneNotYours]]);
+    }
+  });
+
+  it('a staff member\'s own chat is not a contact', async () => {
+    const c = contacts(false);
+    const { handler, sent } = setup({ contacts: c });
+    await handler.handle(msg('/start'));
+    await handler.handle(msg('hello'));
+    await handler.handle(card());
+    expect(c.addMessage).not.toHaveBeenCalled();
+    expect(c.setPhone).not.toHaveBeenCalled();
+    expect(sent).toEqual([['555', REPLIES.askAgency], ['555', REPLIES.notLinked]]);
   });
 });

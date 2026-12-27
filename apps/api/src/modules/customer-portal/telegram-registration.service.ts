@@ -6,6 +6,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { PassportCryptoService } from '../../common/crypto/passport-crypto.service';
 import { customerPassportColumns } from '../customers/customer-passport';
 import { generateLinkToken, hashToken, TOKEN_RE } from '../telegram-chats/telegram-chat-rules';
+import { adoptContactMessages } from '../telegram-chats/telegram-contacts.service';
 import { recordEvent } from '../events/record-event';
 import { EVENT } from '../events/event-types';
 import { RegisterCustomerDto } from './dto/register.dto';
@@ -162,6 +163,7 @@ export class TelegramRegistrationService {
             linkedAt: now,
           },
         });
+        await adoptContactMessages(tx, row.chatId, created.id);
         await tx.telegramRegistrationToken.update({ where: { id: row.id }, data: { consumedByCustomerId: created.id } });
         // Same event an agent-created customer raises: staff are told, and the customer gets the welcome e-mail (if they have one and have not opted out).
         await recordEvent(tx, { type: EVENT.CUSTOMER_CREATED, aggregateType: 'customers', aggregateId: created.id, actorId: null, payload: { customerId: created.id, createdBy: null }, dedupeKey: `customer.created:${created.id}` });

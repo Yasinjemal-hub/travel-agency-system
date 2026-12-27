@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, GoneException, Injectable, NotF
 import { Prisma, TelegramChat, UserRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ChangeTelegramChatStatusDto, UpdateTelegramProfileDto, VerifyTelegramDto } from './dto/telegram-chat.dto';
+import { adoptContactMessages } from './telegram-contacts.service';
 import { generateLinkToken, hashToken, maskId, TTL_MINUTES } from './telegram-chat-rules';
 
 export interface ChatActor {
@@ -96,6 +97,7 @@ export class TelegramChatsService {
         });
         if (claim.count !== 1) throw err(BadRequestException, 'INVALID_TOKEN', 'This link is invalid or has already been used');
 
+        await adoptContactMessages(tx, BigInt(dto.chatId), customerId);
         const done = await tx.telegramChat.findUniqueOrThrow({ where: { id: pending.id } });
         await this.audit(tx, actor, 'TELEGRAM_VERIFIED', done.id, null, { customerId, telegramUserId: maskId(done.telegramUserId) });
         return done;

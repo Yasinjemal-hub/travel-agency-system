@@ -11,6 +11,7 @@ import AppShell from './components/app/AppShell';
 import CustomerListPage from './features/customers/CustomerListPage';
 import CustomerFormPage from './features/customers/CustomerFormPage';
 import CustomerDetailPage from './features/customers/CustomerDetailPage';
+import TelegramContactsPage from './features/telegram-contacts/TelegramContactsPage';
 import ConversationsInboxPage from './features/conversations/ConversationsInboxPage';
 import InquiryListPage from './features/inquiries/InquiryListPage';
 import InquiryFormPage from './features/inquiries/InquiryFormPage';
@@ -123,6 +124,7 @@ export default function App() {
         <Route path="/support" element={<SupportListPage />} />
         <Route path="/support/new" element={<SupportFormPage />} />
         <Route path="/support/:id" element={<SupportDetailPage />} />
+        <Route path="/telegram-contacts" element={<TelegramContactsPage />} />
         <Route path="/inbox" element={<ConversationsInboxPage />} />
         <Route path="/inbox/:id" element={<ConversationsInboxPage />} />
         <Route path="/staff" element={<StaffListPage />} />

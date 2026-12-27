@@ -41,6 +41,18 @@ const RULES: Record<string, Rule> = {
     },
   ],
 
+  [EVENT.TELEGRAM_CONTACT_CREATED]: (e: StoredEvent<'telegram_contact.created'>) => [
+    {
+      type: UserNotificationType.NEW_CUSTOMER,
+      title: 'New Telegram contact',
+      message: 'Somebody without a customer profile wrote to the Telegram bot. Open Telegram contacts to see who it is.',
+      eventKey: e.dedupeKey,
+      roles: [UserRole.ADMIN, UserRole.MANAGER],
+      relatedType: 'telegram_contacts',
+      relatedId: e.payload.contactId,
+    },
+  ],
+
   [EVENT.INQUIRY_CREATED]: (e: StoredEvent<'inquiry.created'>) => {
     const p: InquiryPayload = e.payload;
     return [

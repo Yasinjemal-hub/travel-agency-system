@@ -25,7 +25,8 @@ describe('CustomersService (CUS-01, CUS-02, CUS-06)', () => {
         delete: jest.fn(),
       },
       sale: { count: jest.fn().mockResolvedValue(0) },
-      telegramChat: { deleteMany: jest.fn() },
+      telegramChat: { findMany: jest.fn().mockResolvedValue([]), deleteMany: jest.fn() },
+      telegramContact: { deleteMany: jest.fn() },
       inquiry: { deleteMany: jest.fn() },
       supportCase: { deleteMany: jest.fn() },
       notification: { deleteMany: jest.fn() },
@@ -290,12 +291,14 @@ describe('CustomersService (CUS-01, CUS-02, CUS-06)', () => {
     it('hard-deletes related rows + customer atomically for ADMIN without sales, and audits it', async () => {
       prisma.customer.findUnique.mockResolvedValue(existing);
       prisma.customer.delete.mockResolvedValue(existing);
+      prisma.telegramChat.findMany.mockResolvedValue([{ chatId: 555n }]);
 
       const res = await service.remove('cust-1', UserRole.ADMIN, audit);
 
       expect(res).toEqual({ message: 'Customer deleted', id: 'cust-1' });
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);
       expect(prisma.telegramChat.deleteMany).toHaveBeenCalled();
+      expect(prisma.telegramContact.deleteMany).toHaveBeenCalledWith({ where: { chatId: { in: [555n] } } });
       expect(prisma.incomingMessage.deleteMany).toHaveBeenCalledWith({ where: { customerId: 'cust-1' } });
       expect(prisma.customer.delete).toHaveBeenCalledWith({ where: { id: 'cust-1' } });
       expect(prisma.auditLog.create.mock.calls[0][0].data).toMatchObject({ action: 'DELETE', after: null });
