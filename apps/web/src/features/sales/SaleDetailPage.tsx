@@ -22,7 +22,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { ApiError } from '@/lib/api';
+import { ApiError, apiFetch } from '@/lib/api';
 import { applyApiErrors, errorText } from '@/lib/errors';
 import { fileProblem } from '@/lib/files';
 import { formatCalendarDate, formatDateTime, formatMoney, isoToEatParts } from '@/lib/format';
@@ -74,6 +74,7 @@ import {
   type RefundValues,
 } from './saleForm';
 import { Reminders, RescheduleDialog } from './FlightChanges';
+import { reminderNote, type ReminderRow } from './reminderNote';
 import { missingFlightText } from './flights';
 
 const TABS = ['payments', 'flights', 'passengers', 'files', 'history'] as const;
@@ -367,8 +368,10 @@ function IssueTicketsDialog({ sale, onClose }: { sale: SaleDetail; onClose: () =
         tickets: sale.passengers.map((p) => ({ passengerId: p.id, ticketNumber: clean(numbers[p.id] ?? '') })),
         issuedAt,
       });
-      toast.success(`Tickets issued for ${sale.reference}`);
       onClose();
+      // The reminder goes out hours before the flight: say when, so nobody waits for it now.
+      const reminders = await apiFetch<{ data: ReminderRow[] }>(`/sales/${sale.id}/reminders`).catch(() => null);
+      toast.success(`Tickets issued for ${sale.reference}`, { description: reminders ? reminderNote(reminders.data) : undefined });
     } catch (e) {
       toast.error(staleAware(e, 'Could not issue the tickets.'));
     }
