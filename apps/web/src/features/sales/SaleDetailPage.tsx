@@ -1229,7 +1229,7 @@ function RecordPaymentDialog({ sale, available, onClose }: { sale: SaleDetail; a
             />
             <div className="grid gap-2 sm:col-span-2">
               <label htmlFor="payment-receipt" className="text-sm font-medium">
-                Customer receipt
+                Customer receipt (optional)
               </label>
               <Input
                 id="payment-receipt"

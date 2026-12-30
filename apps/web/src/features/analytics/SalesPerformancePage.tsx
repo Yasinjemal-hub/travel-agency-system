@@ -195,7 +195,7 @@ export default function SalesPerformancePage() {
 
       {/* Filter Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-3 shadow-card">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           {/* Agent Filter (Admin / Manager only) */}
           {!isAgent && (
             <Select value={selectedAgentId} onValueChange={setSelectedAgentId}>
@@ -225,7 +225,8 @@ export default function SalesPerformancePage() {
             </SelectContent>
           </Select>
 
-          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          {/* On phones From and To each take a line: side by side they are wider than a 320 px screen. */}
+          <div className="grid w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-1.5 text-xs text-muted-foreground sm:flex sm:w-auto">
             <span>From:</span>
             <DatePicker value={startDate} onChange={setStartDate} aria-label="Start date" />
             <span>To:</span>
