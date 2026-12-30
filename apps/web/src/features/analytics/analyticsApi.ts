@@ -1,4 +1,5 @@
 import { apiFetch } from '@/lib/api';
+import { PAYMENT_METHODS, type PaymentMethod } from '@/lib/workflow';
 
 export interface AnalyticsQuery {
   [key: string]: string | number | boolean | undefined | null;
@@ -43,15 +44,6 @@ export interface CurrencyFinancialMetrics {
   fullyRefundedPaymentsCount: number;
   pendingPaymentsCount: number;
   pendingPaymentsAmount: string;
-  paymentMethods?: Record<
-    string,
-    {
-      count: number;
-      totalGrossAmount: string;
-      totalRefundedAmount: string;
-      netAmount: string;
-    }
-  >;
 }
 
 export interface MonthlySalesMetric {
@@ -100,6 +92,30 @@ export interface DashboardAnalyticsResponse {
 
 export async function fetchDashboardAnalytics(query: AnalyticsQuery = {}): Promise<DashboardAnalyticsResponse> {
   return apiFetch<DashboardAnalyticsResponse>('/analytics/dashboard', { query });
+}
+
+export interface PaymentMethodTotal {
+  method: PaymentMethod;
+  gross: string;
+  net: string;
+}
+
+/**
+ * Confirmed money per payment method, from the totals of the payment report (one small request per method). With dates,
+ * these are the payments received in the period, while the dashboard counts the payments of sales made in it.
+ */
+export async function fetchPaymentMethodTotals(query: { startDate?: string; endDate?: string; currency: string }, signal?: AbortSignal): Promise<PaymentMethodTotal[]> {
+  const rows = await Promise.all(
+    PAYMENT_METHODS.map(async (method) => {
+      const r = await apiFetch<{ summary: { totalsByCurrency: Record<string, { grossConfirmed: string; netCollected: string }> } }>('/reports/payments', {
+        query: { ...query, paymentMethod: method, page: 1, pageSize: 1 },
+        signal,
+      });
+      const t = r.summary.totalsByCurrency[query.currency];
+      return { method, gross: t?.grossConfirmed ?? '0.00', net: t?.netCollected ?? '0.00' };
+    }),
+  );
+  return rows.filter((r) => Number(r.gross) > 0).sort((a, b) => Number(b.gross) - Number(a.gross));
 }
 
 export async function fetchFinancialAnalytics(query: AnalyticsQuery = {}): Promise<Record<string, CurrencyFinancialMetrics>> {

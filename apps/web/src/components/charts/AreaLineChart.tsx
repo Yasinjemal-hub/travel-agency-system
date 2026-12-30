@@ -43,7 +43,7 @@ export function AreaLineChart({
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
       if (entry) {
-        setWidth(Math.max(280, entry.contentRect.width));
+        setWidth(Math.max(200, entry.contentRect.width)); // a chart card on a 320 px screen is about 240 px wide inside
       }
     });
     observer.observe(containerRef.current);

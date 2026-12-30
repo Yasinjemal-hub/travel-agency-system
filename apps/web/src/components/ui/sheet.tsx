@@ -49,8 +49,13 @@ const SheetContent = React.forwardRef<any, React.ComponentProps<typeof SheetPrim
   children,
   side = "right",
   showCloseButton = true,
+  onOpenAutoFocus,
+  onCloseAutoFocus,
   ...props
 }, ref) {
+  // Radix returns the focus to the SheetTrigger. A sheet opened by other means has none, and the focus fell to <body>:
+  // remember what had it on opening, and give it back.
+  const opener = React.useRef<HTMLElement | null>(null)
   return (
     <SheetPortal>
       <SheetOverlay />
@@ -68,6 +73,16 @@ const SheetContent = React.forwardRef<any, React.ComponentProps<typeof SheetPrim
             "inset-x-0 bottom-0 h-auto border-t data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom",
           className
         )}
+        onOpenAutoFocus={(e) => {
+          opener.current = document.activeElement as HTMLElement | null
+          onOpenAutoFocus?.(e)
+        }}
+        onCloseAutoFocus={(e) => {
+          onCloseAutoFocus?.(e)
+          if (e.defaultPrevented || !opener.current?.isConnected || opener.current === document.body) return
+          e.preventDefault()
+          opener.current.focus()
+        }}
         {...props} ref={ref}
       >
         {children}

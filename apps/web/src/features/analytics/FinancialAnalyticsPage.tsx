@@ -24,11 +24,12 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { StatusBadge } from '@/components/app/StatusBadge';
 import { formatMoney, formatDateTime } from '@/lib/format';
-import { PAYMENT_STATUS, type PaymentStatus } from '@/lib/workflow';
+import { PAYMENT_METHOD_LABEL, PAYMENT_STATUS, type PaymentStatus } from '@/lib/workflow';
 import { apiFetch } from '@/lib/api';
 import { toPaymentReport } from '../reports/adapters';
 import {
   fetchDashboardAnalytics,
+  fetchPaymentMethodTotals,
   type CurrencyFinancialMetrics,
   type DashboardAnalyticsResponse,
 } from './analyticsApi';
@@ -61,7 +62,8 @@ export default function FinancialAnalyticsPage() {
   const [startDate, setStartDate] = useState<string | undefined>(undefined);
   const [endDate, setEndDate] = useState<string | undefined>(undefined);
 
-  // 1. Fetch Dashboard Analytics (Financials & Monthly trends)
+  // 1. Fetch Dashboard Analytics (Financials & Monthly trends). Every currency at once: asking for one currency would
+  // leave the others out of the answer, and out of the currency tabs.
   const {
     data: dashboardData,
     isLoading: isFinancialsLoading,
@@ -69,8 +71,8 @@ export default function FinancialAnalyticsPage() {
     error: financialsError,
     refetch,
   } = useQuery<DashboardAnalyticsResponse>({
-    queryKey: ['analytics', 'financials', { startDate, endDate, currency: activeCurrency }],
-    queryFn: () => fetchDashboardAnalytics({ startDate, endDate, currency: activeCurrency }),
+    queryKey: ['analytics', 'financials', { startDate, endDate }],
+    queryFn: () => fetchDashboardAnalytics({ startDate, endDate }),
     enabled: !!user && allowedRoles.includes(user.role),
   });
 
@@ -84,22 +86,25 @@ export default function FinancialAnalyticsPage() {
     enabled: !!user && allowedRoles.includes(user.role),
   });
 
+  // 3. Collected money per payment method: the dashboard answer has no such split, the payment report does.
+  const methodTotals = useQuery({
+    queryKey: ['reports', 'payments', 'by-method', { startDate, endDate, currency: activeCurrency }],
+    queryFn: ({ signal }) => fetchPaymentMethodTotals({ startDate, endDate, currency: activeCurrency }, signal),
+    enabled: !!user && allowedRoles.includes(user.role),
+  });
+
   // Guard against unauthorized roles
   if (user && !allowedRoles.includes(user.role)) {
     return <Forbidden message="Financial analytics is restricted to Managers, Finance Officers, and Administrators." />;
   }
 
   const financials = dashboardData?.financials ?? {};
-  const availableCurrencies = Object.keys(financials).length > 0 ? Object.keys(financials) : ['ETB', 'USD', 'EUR', 'GBP'];
+  // The chosen currency keeps its tab even when the period has no sales in it.
+  const availableCurrencies = Object.keys(financials).length > 0 ? [...new Set([...Object.keys(financials), activeCurrency])].sort() : ['ETB', 'USD', 'EUR', 'GBP'];
 
   // Current selected currency metrics
-  const activeMetrics: CurrencyFinancialMetrics | null = useMemo(() => {
-    if (financials[activeCurrency]) return financials[activeCurrency];
-    const firstKey = Object.keys(financials)[0];
-    return firstKey ? financials[firstKey] : null;
-  }, [financials, activeCurrency]);
-
-  const currencyCode = activeMetrics?.currency || activeCurrency;
+  const activeMetrics: CurrencyFinancialMetrics | null = financials[activeCurrency] ?? null;
+  const currencyCode = activeCurrency;
 
   // Presets
   const setQuickRange = (preset: string) => {
@@ -152,16 +157,15 @@ export default function FinancialAnalyticsPage() {
 
   // Payment Methods Breakdown
   const paymentMethodsList = useMemo(() => {
-    if (!activeMetrics?.paymentMethods) return [];
     const colors = ['#1769AA', '#2563EB', '#38BDF8', '#10B981', '#F59E0B', '#8B5CF6'];
-    return Object.entries(activeMetrics.paymentMethods).map(([method, stats], i) => ({
-      label: method.replace('_', ' '),
-      value: parseFloat(stats.totalGrossAmount || '0'),
-      formattedValue: formatMoney(stats.totalGrossAmount, currencyCode),
-      subLabel: `${stats.count} payments | Net: ${formatMoney(stats.netAmount, currencyCode)}`,
+    return (methodTotals.data ?? []).map((m, i) => ({
+      label: PAYMENT_METHOD_LABEL[m.method],
+      value: parseFloat(m.gross),
+      formattedValue: formatMoney(m.gross, currencyCode),
+      subLabel: `Net: ${formatMoney(m.net, currencyCode)}`,
       color: colors[i % colors.length],
     }));
-  }, [activeMetrics, currencyCode]);
+  }, [methodTotals.data, currencyCode]);
 
   // Monthly Revenue Trend
   const monthlyRevenueData = useMemo(() => {
@@ -185,7 +189,10 @@ export default function FinancialAnalyticsPage() {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => refetch()}
+            onClick={() => {
+              refetch();
+              methodTotals.refetch();
+            }}
             disabled={isFinancialsLoading || isRefetching}
             className="gap-2"
           >
@@ -197,10 +204,10 @@ export default function FinancialAnalyticsPage() {
 
       {/* Currency Switcher Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-card p-4 shadow-card">
-        <div className="flex items-center gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
           <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">Currency Portfolio:</span>
           <Tabs value={activeCurrency} onValueChange={setActiveCurrency}>
-            <TabsList className="bg-muted/60">
+            <TabsList className="h-auto! max-w-full flex-wrap justify-start bg-muted/60">
               {availableCurrencies.map((c) => {
                 const count = financials[c]?.totalSalesCount ?? 0;
                 return (
@@ -217,7 +224,7 @@ export default function FinancialAnalyticsPage() {
         </div>
 
         {/* Date Filter Toolbar */}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Select defaultValue="all" onValueChange={setQuickRange}>
             <SelectTrigger className="h-9 w-32 text-xs">
               <SelectValue placeholder="Period" />
@@ -229,7 +236,8 @@ export default function FinancialAnalyticsPage() {
               <SelectItem value="this-year">This Year</SelectItem>
             </SelectContent>
           </Select>
-          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          {/* On phones From and To each take a line: side by side they are wider than a 320 px screen. */}
+          <div className="grid w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-1.5 text-xs text-muted-foreground sm:flex sm:w-auto">
             <span>From:</span>
             <DatePicker value={startDate} onChange={setStartDate} aria-label="Start date" />
             <span>To:</span>
@@ -332,10 +340,10 @@ export default function FinancialAnalyticsPage() {
 
         <ChartCard
           title="Payment Method Distribution"
-          subtitle={`Gross collected volume by channel (${currencyCode})`}
-          loading={isFinancialsLoading}
-          error={financialsError}
-          onRetry={() => refetch()}
+          subtitle={`${startDate || endDate ? 'Payments received in the chosen dates' : 'Gross collected volume'} by channel (${currencyCode})`}
+          loading={methodTotals.isLoading}
+          error={methodTotals.error}
+          onRetry={() => methodTotals.refetch()}
           empty={paymentMethodsList.length === 0}
         >
           <BarChart

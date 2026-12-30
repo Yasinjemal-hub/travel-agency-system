@@ -38,7 +38,8 @@ const BLUE = '#0B63B6';
 /** Telegram bot customers register through (same value as TELEGRAM_BOT_USERNAME in apps/api/.env). Optional. */
 const BOT_USERNAME = (import.meta.env.VITE_TELEGRAM_BOT_USERNAME as string | undefined)?.replace(/^@/, '').trim() || '';
 const inputClass =
-  'h-11 rounded-lg border-slate-200 bg-white! pl-11 text-sm text-slate-900 placeholder:text-slate-400 focus-visible:ring-[#0B63B6]';
+  'h-11 rounded-lg border-slate-200 bg-white! pl-11 text-sm text-slate-900 placeholder:text-slate-600 focus-visible:ring-[#0B63B6]';
+const labelClass = 'block text-sm font-semibold text-slate-700';
 
 function GoogleIcon() {
   return (
@@ -229,12 +230,15 @@ export default function LoginPage() {
           <form onSubmit={form.handleSubmit(onSubmit)} className="mt-5 space-y-3.5" noValidate>
             {/* Email */}
             <div className="space-y-1.5">
+              <label htmlFor="login-email" className={labelClass}>
+                Email address
+              </label>
               <div className="relative">
                 <Mail className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-slate-500" aria-hidden />
                 <Input
+                  id="login-email"
                   type="email"
-                  placeholder="Email Address"
-                  aria-label="Email address"
+                  placeholder="name@example.com"
                   autoComplete="username"
                   aria-invalid={!!emailError}
                   aria-describedby={emailError ? 'login-email-error' : undefined}
@@ -251,12 +255,15 @@ export default function LoginPage() {
 
             {/* Password */}
             <div className="space-y-1.5">
+              <label htmlFor="login-password" className={labelClass}>
+                Password
+              </label>
               <div className="relative">
                 <Lock className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-slate-500" aria-hidden />
                 <Input
+                  id="login-password"
                   type={showPassword ? 'text' : 'password'}
-                  placeholder="Password"
-                  aria-label="Password"
+                  placeholder="Enter your password"
                   autoComplete="current-password"
                   aria-invalid={!!passwordError}
                   aria-describedby={passwordError ? 'login-password-error' : undefined}

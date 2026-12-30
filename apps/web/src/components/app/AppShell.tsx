@@ -5,13 +5,11 @@ import {
   LogOut,
   Menu,
   UserRound,
-  Search,
 } from 'lucide-react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/auth/AuthProvider';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -23,6 +21,7 @@ import {
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
 import { YasinLogo } from '@/components/brand/YasinLogo';
 import { cn } from '@/lib/utils';
+import { HeaderSearch } from './HeaderSearch';
 import { NotificationsBell } from './NotificationsBell';
 import { visibleNav } from './nav';
 
@@ -34,7 +33,6 @@ export default function AppShell() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [drawer, setDrawer] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => setDrawer(false), [pathname]);
 
@@ -138,16 +136,7 @@ export default function AppShell() {
               <Menu className="size-5" />
             </Button>
 
-            <div className="relative w-full max-w-xs sm:max-w-sm">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-slate-400" />
-              <Input
-                type="text"
-                placeholder="Search..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="h-9 w-full rounded-lg border-slate-200 bg-slate-50 pl-9 text-xs sm:text-sm text-slate-800 placeholder:text-slate-400 focus-visible:bg-white focus-visible:ring-[#0284C7]"
-              />
-            </div>
+            <HeaderSearch />
           </div>
 
           {/* Right: Notifications & User Profile */}
@@ -156,7 +145,11 @@ export default function AppShell() {
 
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <div className="flex cursor-pointer items-center gap-2.5 rounded-full border border-slate-200 bg-white py-1 pl-1 pr-2.5 shadow-xs transition hover:bg-slate-50">
+                <button
+                  type="button"
+                  aria-label={`Account menu: ${user?.name || 'Admin'}`}
+                  className="flex cursor-pointer items-center gap-2.5 rounded-full border border-slate-200 bg-white py-1 pl-1 pr-2.5 shadow-xs transition outline-none hover:bg-slate-50 focus-visible:ring-[3px] focus-visible:ring-[#0284C7]/50"
+                >
                   <Avatar className="size-7">
                     <AvatarFallback className="bg-[#0284C7] text-xs font-bold text-white">
                       {initials(user?.name)}
@@ -165,8 +158,8 @@ export default function AppShell() {
                   <span className="hidden sm:inline font-semibold text-xs text-slate-800">
                     {user?.name || 'Admin'}
                   </span>
-                  <ChevronDown className="size-3.5 text-slate-400" />
-                </div>
+                  <ChevronDown className="size-3.5 text-slate-400" aria-hidden />
+                </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-56">
                 <DropdownMenuLabel className="font-normal">

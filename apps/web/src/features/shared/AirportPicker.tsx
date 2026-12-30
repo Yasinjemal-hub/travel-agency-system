@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { AsyncCombobox } from '@/components/app/AsyncCombobox';
 import { apiFetch } from '@/lib/api';
+import { lookupEmptyText } from '@/lib/lookup';
 import { airportLabel, airportOptions, type AirportChoice } from './airports';
 
 const search = (query: Record<string, string | number>, signal: AbortSignal) => apiFetch<AirportChoice[]>('/airports/search', { query, signal });
@@ -33,7 +34,7 @@ export default function AirportPicker({ value, onChange, id, invalid, placeholde
       loading={found.isFetching}
       onSearch={setTerm}
       placeholder={placeholder}
-      emptyText={website && q.length < 2 ? 'Type a city or airport' : 'No airport found. Type its 3-letter code.'}
+      emptyText={website && q.length < 2 ? 'Type a city or airport' : lookupEmptyText(found, 'No airport found. Type its 3-letter code.')}
       selectedLabel={value ? (current.data?.[0] ? airportLabel(current.data[0]) : value) : undefined}
       invalid={invalid}
     />

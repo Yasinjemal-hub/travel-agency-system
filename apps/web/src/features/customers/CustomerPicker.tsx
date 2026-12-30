@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { AsyncCombobox } from '@/components/app/AsyncCombobox';
+import { lookupEmptyText } from '@/lib/lookup';
 import { useCustomers } from './api';
 import type { CustomerListParams } from './types';
 
@@ -28,8 +29,9 @@ export default function CustomerPicker({
   invalid?: boolean;
 }) {
   const [term, setTerm] = useState('');
-  const { data, isFetching } = useCustomers(pickerParams(term));
-  const options = (data?.data ?? []).filter((c) => c.id !== excludeId).map((c) => ({ value: c.id, label: `${c.fullName} · ${c.phone}` }));
+  const found = useCustomers(pickerParams(term));
+  // While offline the list still holds the matches of the previous term: do not offer them for this one.
+  const options = (found.isPaused && found.isPlaceholderData ? [] : (found.data?.data ?? [])).filter((c) => c.id !== excludeId).map((c) => ({ value: c.id, label: `${c.fullName} · ${c.phone}` }));
 
   return (
     <AsyncCombobox
@@ -37,10 +39,10 @@ export default function CustomerPicker({
       value={value}
       onChange={(v) => onChange?.(v, options.find((o) => o.value === v)?.label)}
       options={options}
-      loading={isFetching}
+      loading={found.isFetching}
       onSearch={setTerm}
       placeholder={placeholder}
-      emptyText="No matching active customers"
+      emptyText={lookupEmptyText(found, 'No matching active customers')}
       invalid={invalid}
     />
   );
