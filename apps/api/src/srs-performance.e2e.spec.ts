@@ -123,6 +123,7 @@ d('performance and capacity (PER-01, PER-02)', () => {
         }),
       )
     ).flat();
+    console.table(LISTS.map((path) => ({ path, p95: Math.round(p95(all.filter((r) => r.path === path).map((r) => r.ms))) })));
     console.log(`20 users, ${all.length} requests, p95 ${Math.round(p95(all.map((r) => r.ms)))} ms`);
     expect(all.filter((r) => r.status !== 200)).toEqual([]);
     expect(p95(all.map((r) => r.ms))).toBeLessThan(1000);

@@ -386,16 +386,21 @@ export class CustomersService {
     const total = Number(countRows[0]?.total ?? 0);
     const ids = idRows.map((r) => r.id);
 
-    const rows = ids.length
+    // Counted for this page only: Prisma's own _count in an include counts the whole table for every page (PER-01).
+    const by = { by: ['customerId' as const], where: { customerId: { in: ids } }, _count: { _all: true as const } };
+    const [inquiries, sales, supportCases] = ids.length ? await Promise.all([this.prisma.inquiry.groupBy(by), this.prisma.sale.groupBy(by), this.prisma.supportCase.groupBy(by)]) : [[], [], []];
+    const countOf = (groups: Array<{ customerId: string | null; _count: { _all: number } }>, id: string) => groups.find((g) => g.customerId === id)?._count._all ?? 0;
+
+    const found = ids.length
       ? await this.prisma.customer.findMany({
           where: { id: { in: ids } },
           include: {
             telegramChats: TELEGRAM_SUMMARY,
             assignedAgent: AGENT_SUMMARY,
-            _count: { select: { inquiries: true, sales: true, supportCases: true } },
           },
         })
       : [];
+    const rows = found.map((r) => ({ ...r, _count: { inquiries: countOf(inquiries, r.id), sales: countOf(sales, r.id), supportCases: countOf(supportCases, r.id) } }));
     const byId = new Map(rows.map((r) => [r.id, r]));
     const data = ids.map((id) => byId.get(id)).filter((r): r is (typeof rows)[number] => !!r);
 

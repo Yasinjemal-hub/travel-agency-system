@@ -551,6 +551,29 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
     expect(log.after).toContain('Airline changed the time');
   });
 
+  it('PER-01: sales and inquiries are found by name, phone, PNR and reference, with the right totals and only for the right people', async () => {
+    const c = await newCustomer('Searchable Person');
+    const inq = (await call('POST', '/inquiries', 'agent', { customerId: c.id, assignedTo: ids.agent, tripType: 'ONE_WAY', origin: 'ADD', destination: 'DXB', travelDate: plus(30), adults: 1, channel: 'phone' })).body;
+    const pnr = randomBytes(3).toString('hex').toUpperCase();
+    const s = await newSale(c.id, { pnr, inquiryId: inq.id });
+    const usd = await newSale(c.id, { currency: 'USD' });
+    const find = async (path: string, q: string, who: Who = 'manager') => {
+      const { body } = await call('GET', `${path}?q=${encodeURIComponent(q)}`, who);
+      return { ids: body.data.map((x: any) => x.id).sort(), total: body.total };
+    };
+    const both = { ids: [s.id, usd.id].sort(), total: 2 };
+    const one = { ids: [s.id], total: 1 };
+    const phone = `${c.phone.slice(0, 7)} ${c.phone.slice(7, 10)}-${c.phone.slice(10)}`;
+    expect(await find('/sales', `${TAG} searchable`)).toEqual(both);
+    expect(await find('/sales', phone)).toEqual(both);
+    expect(await find('/sales', pnr.toLowerCase())).toEqual(one);
+    expect(await find('/sales', s.reference)).toEqual(one);
+    expect(await find('/sales', inq.reference)).toEqual(one);
+    expect(await find('/sales', `${TAG} searchable`, 'agent2')).toEqual({ ids: [], total: 0 });
+    for (const q of [`${TAG} searchable`, phone, inq.reference]) expect(await find('/inquiries', q)).toEqual({ ids: [inq.id], total: 1 });
+    expect(await find('/inquiries', `${TAG} searchable`, 'agent2')).toEqual({ ids: [], total: 0 });
+  });
+
   it('SAL-04 / SAL-08: cancelling an issued sale stops its reminder for good; the refund closes the sale and is in the report', async () => {
     const c = await newCustomer('Cancelled trip');
     await link(c.id);

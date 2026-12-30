@@ -15,6 +15,7 @@ import { hasPermission } from '../../common/constants/permissions.matrix';
 import { SALES_ROLES } from '../../common/constants/sales-roles';
 import { auditTime } from '../../common/utils/audit-time';
 import { eatToday } from '../../common/utils/eat-date';
+import { customerMatches, likeTerm, whereAll } from '../../common/utils/list-search';
 import { changedFields } from '../customers/customers.service';
 import { PassengersService, PASSENGER_SELECT } from '../passengers/passengers.service';
 import { expectedPassengers } from '../passengers/passenger-rules';
@@ -91,7 +92,6 @@ const LIST_INCLUDE = {
   customer: { select: { id: true, fullName: true, phone: true } },
   salesAgent: { select: { id: true, name: true } },
   inquiry: { select: { id: true, reference: true } },
-  _count: { select: { segments: true, passengers: true } },
 } satisfies Prisma.SaleInclude;
 
 /** Audit snapshot: the sale's own columns plus its travel details. */
@@ -280,54 +280,62 @@ export class SalesService {
   /** List / search / filter, with per-currency totals of everything matching (SAL-10: never mixed). */
   async findAll(query: SaleListQueryDto, actor: SalesActor) {
     const { page = 1, pageSize = 25 } = query;
-    const and: Prisma.SaleWhereInput[] = [];
+    const conds: Prisma.Sql[] = [];
+    const inStatus = (statuses: readonly TicketStatus[]) => Prisma.sql`s.ticket_status IN (${Prisma.join(statuses.map((v) => Prisma.sql`${v}::"TicketStatus"`))})`;
 
-    if (actor.role === UserRole.SALES_AGENT) and.push({ salesAgentId: actor.id });
-    if (query.salesAgentId) and.push({ salesAgentId: query.salesAgentId === 'me' ? actor.id : query.salesAgentId });
-    if (query.status) and.push({ ticketStatus: query.status });
-    if (query.customerId) and.push({ customerId: query.customerId });
-    if (query.inquiryId) and.push({ inquiryId: query.inquiryId });
-    if (query.currency) and.push({ currency: query.currency });
-    if (query.confirmed === 'true') and.push({ ticketStatus: { in: [...CONFIRMED_SALE_STATUSES] } });
-    if (query.issuedFrom) and.push({ issuedAt: { gte: new Date(`${query.issuedFrom.slice(0, 10)}T00:00:00.000+03:00`) } });
-    if (query.issuedTo) and.push({ issuedAt: { lte: new Date(`${query.issuedTo.slice(0, 10)}T23:59:59.999+03:00`) } });
-    if (query.saleDateFrom) and.push({ saleDate: { gte: new Date(query.saleDateFrom.slice(0, 10)) } });
-    if (query.saleDateTo) and.push({ saleDate: { lte: new Date(query.saleDateTo.slice(0, 10)) } });
+    if (actor.role === UserRole.SALES_AGENT) conds.push(Prisma.sql`s.sales_agent_id = ${actor.id}::uuid`);
+    if (query.salesAgentId) conds.push(Prisma.sql`s.sales_agent_id = ${query.salesAgentId === 'me' ? actor.id : query.salesAgentId}::uuid`);
+    if (query.status) conds.push(inStatus([query.status]));
+    if (query.customerId) conds.push(Prisma.sql`s.customer_id = ${query.customerId}::uuid`);
+    if (query.inquiryId) conds.push(Prisma.sql`s.inquiry_id = ${query.inquiryId}::uuid`);
+    if (query.currency) conds.push(Prisma.sql`s.currency = ${query.currency}`);
+    if (query.confirmed === 'true') conds.push(inStatus(CONFIRMED_SALE_STATUSES));
+    if (query.issuedFrom) conds.push(Prisma.sql`s.issued_at >= ${new Date(`${query.issuedFrom.slice(0, 10)}T00:00:00.000+03:00`)}`);
+    if (query.issuedTo) conds.push(Prisma.sql`s.issued_at <= ${new Date(`${query.issuedTo.slice(0, 10)}T23:59:59.999+03:00`)}`);
+    if (query.saleDateFrom) conds.push(Prisma.sql`s.sale_date >= ${query.saleDateFrom.slice(0, 10)}::date`);
+    if (query.saleDateTo) conds.push(Prisma.sql`s.sale_date <= ${query.saleDateTo.slice(0, 10)}::date`);
 
     const q = query.q?.trim();
     if (q) {
-      and.push({
-        OR: [
-          { reference: { contains: q, mode: 'insensitive' } },
-          { pnr: { contains: q, mode: 'insensitive' } },
-          { customer: { fullName: { contains: q, mode: 'insensitive' } } },
-          { customer: { phone: { contains: q.replace(/[\s-]/g, '') } } },
-          { inquiry: { reference: { contains: q, mode: 'insensitive' } } },
-        ],
-      });
+      const like = likeTerm(q);
+      conds.push(Prisma.sql`(s.reference ILIKE ${like} OR s.pnr ILIKE ${like} OR ${customerMatches(Prisma.sql`s.customer_id`, q)}
+        OR s.inquiry_id = ANY((SELECT array_agg(id) FROM inquiries WHERE reference ILIKE ${like})::uuid[]))`);
     }
 
-    const where: Prisma.SaleWhereInput = and.length ? { AND: and } : {};
+    const where = whereAll(conds);
     const [field, dir] = (query.sort ?? 'createdAt:desc').split(':') as [SaleSortField, 'asc' | 'desc' | undefined];
+    const columns: Record<SaleSortField, Prisma.Sql> = {
+      createdAt: Prisma.sql`s.created_at`,
+      saleDate: Prisma.sql`s.sale_date`,
+      amountDue: Prisma.sql`s.amount_due`,
+      updatedAt: Prisma.sql`s.updated_at`,
+    };
+    const direction = dir === 'asc' ? Prisma.sql`ASC` : Prisma.sql`DESC`;
 
-    const [rows, total, sums] = await Promise.all([
-      this.prisma.sale.findMany({
-        where,
-        skip: (page - 1) * pageSize,
-        take: pageSize,
-        orderBy: [{ [field]: dir ?? 'desc' }, { id: 'asc' }],
-        include: LIST_INCLUDE,
-      }),
-      this.prisma.sale.count({ where }),
-      this.prisma.sale.groupBy({ by: ['currency'], where, _sum: { amountDue: true }, _count: { _all: true }, orderBy: { currency: 'asc' } }),
+    const [idRows, sums] = await Promise.all([
+      this.prisma.$queryRaw<Array<{ id: string }>>(
+        Prisma.sql`SELECT s.id FROM sales s ${where} ORDER BY ${columns[field]} ${direction}, s.id ASC LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`,
+      ),
+      this.prisma.$queryRaw<Array<{ currency: string; count: number; amountDue: Prisma.Decimal }>>(
+        Prisma.sql`SELECT s.currency, count(*)::int AS count, sum(s.amount_due) AS "amountDue" FROM sales s ${where} GROUP BY s.currency ORDER BY s.currency`,
+      ),
     ]);
+    const ids = idRows.map((r) => r.id);
+    const found = ids.length ? await this.prisma.sale.findMany({ where: { id: { in: ids } }, include: LIST_INCLUDE }) : [];
+    const byId = new Map(found.map((r) => [r.id, r]));
+    const rows = ids.map((id) => byId.get(id)).filter((r): r is (typeof found)[number] => !!r);
+
+    // Counted for this page only: Prisma's own _count in an include counts the whole table for every page (PER-01).
+    const by = { by: ['saleId' as const], where: { saleId: { in: rows.map((r) => r.id) } }, _count: { _all: true as const } };
+    const [segments, passengers] = rows.length ? await Promise.all([this.prisma.saleSegment.groupBy(by), this.prisma.passenger.groupBy(by)]) : [[], []];
+    const countOf = (groups: Array<{ saleId: string | null; _count: { _all: number } }>, id: string) => groups.find((g) => g.saleId === id)?._count._all ?? 0;
 
     return {
-      data: rows,
-      total,
+      data: rows.map((r) => ({ ...r, _count: { segments: countOf(segments, r.id), passengers: countOf(passengers, r.id) } })),
+      total: sums.reduce((n, s) => n + s.count, 0), // every sale has a currency
       page,
       pageSize,
-      totalsByCurrency: sums.map((s) => ({ currency: s.currency, count: s._count._all, amountDue: s._sum.amountDue })),
+      totalsByCurrency: sums,
     };
   }
 

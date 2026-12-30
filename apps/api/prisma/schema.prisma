@@ -287,6 +287,9 @@ model Inquiry {
   conversations Conversation[]
   publicLink    InquiryPublicLink?
 
+  @@index([reference(ops: raw("gin_trgm_ops"))], type: Gin, map: "idx_inquiries_reference_trgm")
+  @@index([preferredAirline(ops: raw("gin_trgm_ops"))], type: Gin, map: "idx_inquiries_airline_trgm")
+  @@index([notes(ops: raw("gin_trgm_ops"))], type: Gin, map: "idx_inquiries_notes_trgm")
   @@index([status, assignedTo])
   @@index([assignedTo, status], map: "idx_inquiries_assigned_status")
   @@index([customerId, createdAt], map: "idx_inquiries_customer_created")
@@ -407,6 +410,9 @@ model Sale {
   paymentReminders PaymentReminder[]
   conversations    Conversation[]
 
+  @@index([reference(ops: raw("gin_trgm_ops"))], type: Gin, map: "idx_sales_reference_trgm")
+  @@index([pnr(ops: raw("gin_trgm_ops"))], type: Gin, map: "idx_sales_pnr_trgm")
+  @@index([createdAt], map: "idx_sales_created_at")
   @@index([customerId], map: "idx_sales_customer_id")
   @@index([salesAgentId, createdAt], map: "idx_sales_agent_created")
   @@index([ticketStatus, createdAt], map: "idx_sales_status_created")

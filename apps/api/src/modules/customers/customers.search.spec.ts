@@ -134,10 +134,14 @@ describe('CustomersService.findAll (query building)', () => {
   it('hydrates rows in the id order returned by SQL', async () => {
     const prisma: any = {
       $queryRaw: jest.fn().mockResolvedValueOnce([{ id: 'b' }, { id: 'a' }]).mockResolvedValueOnce([{ total: 2 }]),
-      customer: { findMany: jest.fn().mockResolvedValue([{ id: 'a', telegramChats: [], _count: { inquiries: 0, sales: 0, supportCases: 0 } }, { id: 'b', telegramChats: [], _count: { inquiries: 0, sales: 0, supportCases: 0 } }]) },
+      customer: { findMany: jest.fn().mockResolvedValue([{ id: 'a', telegramChats: [] }, { id: 'b', telegramChats: [] }]) },
+      inquiry: { groupBy: jest.fn().mockResolvedValue([{ customerId: 'a', _count: { _all: 3 } }]) },
+      sale: { groupBy: jest.fn().mockResolvedValue([{ customerId: 'b', _count: { _all: 2 } }]) },
+      supportCase: { groupBy: jest.fn().mockResolvedValue([]) },
     };
     const res = await new CustomersService(prisma, testCrypto()).findAll({} as any);
     expect(res.data.map((c: any) => c.id)).toEqual(['b', 'a']);
+    expect(res.data.map((c: any) => c._count)).toEqual([{ inquiries: 0, sales: 2, supportCases: 0 }, { inquiries: 3, sales: 0, supportCases: 0 }]);
     expect(res.total).toBe(2);
   });
 });

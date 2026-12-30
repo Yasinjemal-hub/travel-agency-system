@@ -70,9 +70,9 @@ function createFakePrisma() {
       const [limit, offset] = q.values.slice(-2);
       return [...customers.keys()].slice(offset, offset + limit).map((id) => ({ id }));
     }),
-    sale: { count: jest.fn(async () => 0), findMany: jest.fn(async () => []) },
-    inquiry: { findMany: jest.fn(async () => []), deleteMany: jest.fn() },
-    supportCase: { findMany: jest.fn(async () => []), deleteMany: jest.fn() },
+    sale: { groupBy: jest.fn(async () => []), count: jest.fn(async () => 0), findMany: jest.fn(async () => []) },
+    inquiry: { groupBy: jest.fn(async () => []), findMany: jest.fn(async () => []), deleteMany: jest.fn() },
+    supportCase: { groupBy: jest.fn(async () => []), findMany: jest.fn(async () => []), deleteMany: jest.fn() },
     notification: { findMany: jest.fn(async () => []), deleteMany: jest.fn() },
     incomingMessage: { findMany: jest.fn(async () => []), deleteMany: jest.fn() },
     auditLog: {

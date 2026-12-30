@@ -23,6 +23,7 @@ import { changedFields } from '../customers/customers.service';
 import { SALES_ROLES } from '../../common/constants/sales-roles';
 import { auditTime } from '../../common/utils/audit-time';
 import { eatToday } from '../../common/utils/eat-date';
+import { customerMatches, likeTerm, whereAll } from '../../common/utils/list-search';
 import {
   CreateInquiryDto,
   UpdateInquiryDto,
@@ -89,7 +90,6 @@ const LIST_INCLUDE = {
   customer: { select: { id: true, fullName: true, phone: true } },
   agent: { select: { id: true, name: true } },
   sale: { select: { id: true, reference: true } },
-  _count: { select: { options: true } },
 } satisfies Prisma.InquiryInclude;
 
 export { eatToday };
@@ -344,65 +344,73 @@ export class InquiriesService {
   async findAll(query: InquiryListQueryDto, actor: InquiryActor) {
     const { page = 1, pageSize = 25, status, customerId, followUpDue, overdue } = query;
     const now = new Date();
-    const and: Prisma.InquiryWhereInput[] = [];
+    const conds: Prisma.Sql[] = [];
+    const list = (statuses: readonly InquiryStatus[]) => Prisma.join(statuses.map((v) => Prisma.sql`${v}::"InquiryStatus"`));
 
-    if (actor.role === UserRole.SALES_AGENT) {
-      and.push({ OR: [{ assignedTo: actor.id }, { assignedTo: null }] });
-    }
+    if (actor.role === UserRole.SALES_AGENT) conds.push(Prisma.sql`(i.assigned_to = ${actor.id}::uuid OR i.assigned_to IS NULL)`);
 
     const assigned = query.myInquiries === 'true' ? 'me' : query.assignedTo;
-    if (assigned === 'me') and.push({ assignedTo: actor.id });
-    else if (assigned === 'unassigned') and.push({ assignedTo: null });
-    else if (assigned) and.push({ assignedTo: assigned });
+    if (assigned === 'me') conds.push(Prisma.sql`i.assigned_to = ${actor.id}::uuid`);
+    else if (assigned === 'unassigned') conds.push(Prisma.sql`i.assigned_to IS NULL`);
+    else if (assigned) conds.push(Prisma.sql`i.assigned_to = ${assigned}::uuid`);
 
-    if (status) and.push({ status });
-    if (customerId) and.push({ customerId });
+    if (status) conds.push(Prisma.sql`i.status IN (${list([status])})`);
+    if (customerId) conds.push(Prisma.sql`i.customer_id = ${customerId}::uuid`);
 
-    if (query.awaiting === 'true') and.push({ status: { in: [...AWAITING_RESPONSE_STATUSES] } });
-    if (query.createdFrom) and.push({ createdAt: { gte: new Date(`${query.createdFrom.slice(0, 10)}T00:00:00.000+03:00`) } });
-    if (query.createdTo) and.push({ createdAt: { lte: new Date(`${query.createdTo.slice(0, 10)}T23:59:59.999+03:00`) } });
-    if (followUpDue === 'true') {
-      and.push({ nextFollowUpAt: { lte: now }, status: { notIn: [...CLOSED_STATUSES] } });
-    }
+    if (query.awaiting === 'true') conds.push(Prisma.sql`i.status IN (${list(AWAITING_RESPONSE_STATUSES)})`);
+    if (query.createdFrom) conds.push(Prisma.sql`i.created_at >= ${new Date(`${query.createdFrom.slice(0, 10)}T00:00:00.000+03:00`)}`);
+    if (query.createdTo) conds.push(Prisma.sql`i.created_at <= ${new Date(`${query.createdTo.slice(0, 10)}T23:59:59.999+03:00`)}`);
+    if (followUpDue === 'true') conds.push(Prisma.sql`i.next_follow_up_at <= ${now} AND i.status NOT IN (${list(CLOSED_STATUSES)})`);
     if (overdue === 'true') {
-      and.push({
-        respondedAt: null,
-        status: { in: [...AWAITING_RESPONSE_STATUSES] },
-        createdAt: { lt: new Date(now.getTime() - (this.settings ? (await this.settings.get()).inquiryOverdueHours * 3_600_000 : OVERDUE_AFTER_MS)) },
-      });
+      const before = new Date(now.getTime() - (this.settings ? (await this.settings.get()).inquiryOverdueHours * 3_600_000 : OVERDUE_AFTER_MS));
+      conds.push(Prisma.sql`i.responded_at IS NULL AND i.status IN (${list(AWAITING_RESPONSE_STATUSES)}) AND i.created_at < ${before}`);
     }
 
     const q = query.q?.trim();
     if (q) {
-      const or: Prisma.InquiryWhereInput[] = [
-        { reference: { contains: q, mode: 'insensitive' } },
-        { customer: { fullName: { contains: q, mode: 'insensitive' } } },
-        { customer: { phone: { contains: q.replace(/[\s-]/g, '') } } },
-        { preferredAirline: { contains: q, mode: 'insensitive' } },
-        { notes: { contains: q, mode: 'insensitive' } },
+      const like = likeTerm(q);
+      const or = [
+        Prisma.sql`i.reference ILIKE ${like}`,
+        customerMatches(Prisma.sql`i.customer_id`, q),
+        Prisma.sql`i.preferred_airline ILIKE ${like}`,
+        Prisma.sql`i.notes ILIKE ${like}`,
       ];
       if (/^[A-Za-z]{3}$/.test(q)) {
         const iata = q.toUpperCase();
-        or.push({ origin: iata }, { destination: iata }, { legs: { array_contains: [{ destination: iata }] } }, { legs: { array_contains: [{ origin: iata }] } });
+        const leg = (key: 'origin' | 'destination') => Prisma.sql`i.legs @> ${JSON.stringify([{ [key]: iata }])}::jsonb`;
+        or.push(Prisma.sql`i.origin = ${iata}`, Prisma.sql`i.destination = ${iata}`, leg('destination'), leg('origin'));
       }
-      and.push({ OR: or });
+      conds.push(Prisma.sql`(${Prisma.join(or, ' OR ')})`);
     }
 
-    const where: Prisma.InquiryWhereInput = and.length ? { AND: and } : {};
-
+    const where = whereAll(conds);
     const [field, dir] = (query.sort ?? 'createdAt:desc').split(':') as [InquirySortField, 'asc' | 'desc' | undefined];
-    const order = dir ?? 'desc';
-    const orderBy: Prisma.InquiryOrderByWithRelationInput[] = [
-      field === 'nextFollowUpAt' ? { nextFollowUpAt: { sort: order, nulls: 'last' } } : { [field]: order },
-      { id: 'asc' },
-    ];
+    const columns: Record<InquirySortField, Prisma.Sql> = {
+      createdAt: Prisma.sql`i.created_at`,
+      updatedAt: Prisma.sql`i.updated_at`,
+      travelDate: Prisma.sql`i.travel_date`,
+      nextFollowUpAt: Prisma.sql`i.next_follow_up_at`,
+    };
+    const direction = dir === 'asc' ? Prisma.sql`ASC` : Prisma.sql`DESC`;
+    const nulls = field === 'nextFollowUpAt' ? Prisma.sql` NULLS LAST` : Prisma.empty;
 
-    const [rows, total] = await Promise.all([
-      this.prisma.inquiry.findMany({ where, skip: (page - 1) * pageSize, take: pageSize, orderBy, include: LIST_INCLUDE }),
-      this.prisma.inquiry.count({ where }),
+    const [idRows, countRows] = await Promise.all([
+      this.prisma.$queryRaw<Array<{ id: string }>>(
+        Prisma.sql`SELECT i.id FROM inquiries i ${where} ORDER BY ${columns[field]} ${direction}${nulls}, i.id ASC LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`,
+      ),
+      this.prisma.$queryRaw<Array<{ total: number }>>(Prisma.sql`SELECT count(*)::int AS total FROM inquiries i ${where}`),
     ]);
+    const total = countRows[0]?.total ?? 0;
+    const ids = idRows.map((r) => r.id);
+    const found = ids.length ? await this.prisma.inquiry.findMany({ where: { id: { in: ids } }, include: LIST_INCLUDE }) : [];
+    const byId = new Map(found.map((r) => [r.id, r]));
+    const rows = ids.map((id) => byId.get(id)).filter((r): r is (typeof found)[number] => !!r);
 
-    return { data: rows.map((r) => this.present(r)), total, page, pageSize };
+    // Counted for this page only: Prisma's own _count in an include counts the whole table for every page (PER-01).
+    const options = rows.length ? await this.prisma.inquiryOption.groupBy({ by: ['inquiryId'], where: { inquiryId: { in: rows.map((r) => r.id) } }, _count: { _all: true } }) : [];
+    const optionsOf = (id: string) => options.find((o) => o.inquiryId === id)?._count._all ?? 0;
+
+    return { data: rows.map((r) => this.present({ ...r, _count: { options: optionsOf(r.id) } })), total, page, pageSize };
   }
 
   /** GET /inquiries/:id/history: status changes, (re)assignments, edits, options, notes, conversion. */
