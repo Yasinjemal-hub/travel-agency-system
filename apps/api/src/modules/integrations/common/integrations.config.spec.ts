@@ -160,9 +160,23 @@ describe('integration configuration (validated once, in one place)', () => {
           },
         );
 
-        it('production boot is refused when the delivery mode is missing (a misconfiguration never starts silently)', () => {
-          const env = { ...base, NODE_ENV: 'production' } as unknown as NodeJS.ProcessEnv;
-          expect(() => assertConfigForBoot(loadIntegrationsConfig(env), env)).toThrow(/EMAIL_DELIVERY_MODE/);
+        it('production starts with wrong e-mail settings, but e-mail is off and the reason is reported', () => {
+          for (const wrong of [{}, { EMAIL_DELIVERY_MODE: 'live', EMAIL_ALLOWED_RECIPIENTS: OWNER }, { EMAIL_DELIVERY_MODE: 'live', EMAIL_PROVIDER: 'resend' }, { EMAIL_DELIVERY_MODE: 'live', EMAIL_FROM: '' }, { EMAIL_DELIVERY_MODE: 'test' }]) {
+            const env = { ...base, NODE_ENV: 'production', ...wrong } as unknown as NodeJS.ProcessEnv;
+            const c = loadIntegrationsConfig(env);
+            expect(() => assertConfigForBoot(c, env)).not.toThrow();
+            expect(c.smtp.enabled).toBe(false);
+            expect(c.problems.length).toBeGreaterThan(0);
+          }
+        });
+        it('a wrong Telegram setting still stops production, also next to a wrong e-mail setting', () => {
+          const env = { ...base, NODE_ENV: 'production', TELEGRAM_BOT_TOKEN: TOKEN, TELEGRAM_MODE: 'webhook' } as unknown as NodeJS.ProcessEnv;
+          expect(() => assertConfigForBoot(loadIntegrationsConfig(env), env)).toThrow(/Telegram/);
+        });
+        it('quotes and spaces copied into a hosting dashboard are ignored', () => {
+          const c = load({ NODE_ENV: 'production', EMAIL_PROVIDER: ' Resend ', RESEND_API_KEY: '"re_abcdefgh12345"', EMAIL_FROM: "'no-reply@agency.example' ", EMAIL_DELIVERY_MODE: '"live"' });
+          expect(c.problems).toEqual([]);
+          expect(c.smtp).toMatchObject({ enabled: true, provider: 'resend', apiKey: 're_abcdefgh12345', from: 'no-reply@agency.example' });
         });
         it('development with the same mistake only warns (the API starts with e-mail off)', () => {
           const env = { ...base, NODE_ENV: 'development', EMAIL_DELIVERY_MODE: 'live' } as unknown as NodeJS.ProcessEnv;

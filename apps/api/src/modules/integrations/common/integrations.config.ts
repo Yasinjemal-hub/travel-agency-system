@@ -87,7 +87,12 @@ export interface LoadedConfig {
   problems: string[];
 }
 
-export function loadIntegrationsConfig(env: NodeJS.ProcessEnv = process.env): LoadedConfig {
+/** Hosting dashboards keep quotes and spaces that .env files drop: `"re_abc" ` means re_abc. */
+const tidyMailValues = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
+  Object.fromEntries(Object.entries(env).map(([k, v]) => [k, /^(EMAIL|SMTP|RESEND)_/.test(k) ? v?.trim().replace(/^(["'])([^"']*)\1$/, '$2').trim() : v])) as NodeJS.ProcessEnv;
+
+export function loadIntegrationsConfig(rawEnv: NodeJS.ProcessEnv = process.env): LoadedConfig {
+  const env = tidyMailValues(rawEnv);
   const problems: string[] = [];
 
   // ── Telegram ──
@@ -184,10 +189,16 @@ export function loadIntegrationsConfig(env: NodeJS.ProcessEnv = process.env): Lo
   return { telegram, smtp, problems };
 }
 
-/** In production a half-configured integration is a deployment mistake: stop the boot instead of silently not sending. */
+const isMailProblem = (p: string) => p.startsWith('E-mail');
+
+/**
+ * In production a half-configured Telegram bot stops the boot. Wrong e-mail settings do not: e-mail stays off (nothing is
+ * sent, each message is recorded as SKIPPED) and the log says why, but staff can keep working.
+ */
 export function assertConfigForBoot(cfg: LoadedConfig, env: NodeJS.ProcessEnv = process.env) {
-  if (env.NODE_ENV === 'production' && cfg.problems.length) {
-    throw new Error(`Invalid integration configuration:\n - ${cfg.problems.join('\n - ')}`);
+  const fatal = cfg.problems.filter((p) => !isMailProblem(p));
+  if (env.NODE_ENV === 'production' && fatal.length) {
+    throw new Error(`Invalid integration configuration:\n - ${fatal.join('\n - ')}`);
   }
 }
 
@@ -204,7 +215,10 @@ export class IntegrationsConfig {
     this.telegram = cfg.telegram;
     this.smtp = cfg.smtp;
     this.problems = cfg.problems;
-    for (const p of cfg.problems) this.log.warn(p);
+    for (const p of cfg.problems) {
+      if (isMailProblem(p) && process.env.NODE_ENV === 'production') this.log.error(`E-MAIL IS OFF until this setting is corrected: ${p}`);
+      else this.log.warn(p);
+    }
     if (this.smtp.enabled) {
       const n = this.smtp.allowedRecipients.length;
       if (n) this.log.warn(`E-mail TEST MODE: e-mail is sent ONLY to ${n} allowed recipient(s) (EMAIL_ALLOWED_RECIPIENTS); every other recipient is skipped`);
