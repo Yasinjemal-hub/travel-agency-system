@@ -274,7 +274,7 @@ export default function CustomerListPage() {
         <FilterSelect label="Telegram" value={params.hasTelegram} options={TELEGRAM} onChange={(v) => update({ hasTelegram: v as CustomerListParams['hasTelegram'] })} />
         <FilterSelect label="Upcoming travel" value={params.hasUpcomingTravel} options={TRAVEL} onChange={(v) => update({ hasUpcomingTravel: v as CustomerListParams['hasUpcomingTravel'] })} />
         <DatePicker id="created-from" placeholder="Registered from" value={params.createdFrom} onChange={(v) => update({ createdFrom: v })} />
-        <DatePicker id="created-to" placeholder="Registered to" value={params.createdTo} onChange={(v) => update({ createdTo: v })} />
+        <DatePicker id="created-to" placeholder="Registered to" value={params.createdTo} min={params.createdFrom} onChange={(v) => update({ createdTo: v })} />
       </FilterBar>
 
       <DataTable<CustomerListItem>

@@ -96,7 +96,7 @@ export default function BroadcastDialog({ onClose }: { onClose: (sent: boolean) 
               {aud.kind === 'travel' && (
                 <div className="mt-3 grid gap-4 sm:grid-cols-2">
                   <Field label="Departs from">{(fid) => <DatePicker id={fid} value={aud.departFrom} onChange={(v) => change({ departFrom: v })} placeholder="Any date" />}</Field>
-                  <Field label="Departs until">{(fid) => <DatePicker id={fid} value={aud.departTo} onChange={(v) => change({ departTo: v })} placeholder="Any date" />}</Field>
+                  <Field label="Departs until">{(fid) => <DatePicker id={fid} value={aud.departTo} min={aud.departFrom} onChange={(v) => change({ departTo: v })} placeholder="Any date" />}</Field>
                   <Field label="Flying to" hint="Airport code, e.g. DXB">
                     {(fid) => <Input id={fid} maxLength={3} className="font-mono uppercase" value={aud.destination} onChange={(e) => change({ destination: e.target.value })} />}
                   </Field>

@@ -139,7 +139,7 @@ export default function SaleListPage() {
         <FilterSelect label="Status" anyLabel="All statuses" value={params.status} options={STATUS_OPTIONS} onChange={(v) => update({ status: v as TicketStatus | undefined })} />
         {!isAgent && <FilterSelect label="Sales agent" anyLabel="Any agent" value={params.salesAgentId} options={[{ value: 'me', label: 'My sales' }]} onChange={(v) => update({ salesAgentId: v })} />}
         <DatePicker id="sold-from" placeholder="Sold from" value={params.saleDateFrom} onChange={(v) => update({ saleDateFrom: v })} />
-        <DatePicker id="sold-to" placeholder="Sold to" value={params.saleDateTo} onChange={(v) => update({ saleDateTo: v })} />
+        <DatePicker id="sold-to" placeholder="Sold to" value={params.saleDateTo} min={params.saleDateFrom} onChange={(v) => update({ saleDateTo: v })} />
       </FilterBar>
 
       <DataTable<SaleListItem>

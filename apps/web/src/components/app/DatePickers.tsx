@@ -25,9 +25,10 @@ interface Common {
 }
 
 /** A calendar day, value "YYYY-MM-DD", shown DD/MM/YYYY. */
-export function DatePicker({ value, onChange, id, placeholder = 'Pick a date', invalid, disabled, yearRange }: Common & { value?: string; onChange: (v?: string) => void }) {
+export function DatePicker({ value, onChange, id, placeholder = 'Pick a date', invalid, disabled, yearRange, min }: Common & { value?: string; onChange: (v?: string) => void; /** First day that can be picked, "YYYY-MM-DD": the start of a From/To range. */ min?: string }) {
   const [open, setOpen] = useState(false);
   const day = toDay(value);
+  const first = toDay(min);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <div className="relative min-w-0">
@@ -47,9 +48,9 @@ export function DatePicker({ value, onChange, id, placeholder = 'Pick a date', i
         <Calendar
           mode="single"
           selected={day}
-          defaultMonth={day}
+          defaultMonth={day ?? first}
           weekStartsOn={1}
-          disabled={disabled}
+          disabled={first ? (d) => d < first || !!disabled?.(d) : disabled}
           captionLayout={yearRange ? 'dropdown' : 'label'}
           startMonth={yearRange ? new Date(yearRange[0], 0) : undefined}
           endMonth={yearRange ? new Date(yearRange[1], 11) : undefined}

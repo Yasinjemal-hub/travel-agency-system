@@ -186,6 +186,7 @@ export default function CustomerReportsPage() {
           <span>To:</span>
           <DatePicker
             value={endDate}
+            min={startDate}
             onChange={(d) => {
               setEndDate(d);
               setPage(1);

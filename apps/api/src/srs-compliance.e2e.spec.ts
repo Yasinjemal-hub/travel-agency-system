@@ -551,6 +551,39 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
     expect(log.after).toContain('Airline changed the time');
   });
 
+  it('SAL-04 / SAL-08: cancelling an issued sale stops its reminder for good; the refund closes the sale and is in the report', async () => {
+    const c = await newCustomer('Cancelled trip');
+    await link(c.id);
+    const s = await newSale(c.id, { pnr: 'ABC123' });
+    const p = await call('POST', `/sales/${s.id}/payments`, 'finance', { amount: 1000, method: 'CASH' });
+    expect((await call('PATCH', `/payments/${p.body.payment.id}/status`, 'finance', { status: 'CONFIRMED' })).status).toBe(200);
+    const now = async () => (await call('GET', `/sales/${s.id}`, 'agent')).body;
+    const paid = await now();
+    const tickets = paid.passengers.map((x: any) => ({ passengerId: x.id, ticketNumber: String(++chatSeq).slice(-13).padStart(13, '7') }));
+    expect((await call('POST', `/sales/${s.id}/issue-tickets`, 'agent', { version: paid.version, tickets })).status).toBeLessThan(300);
+    const reminders = async () => ((await call('GET', `/sales/${s.id}/reminders`, 'agent')).body.data as any[]).map((r) => r.status);
+    expect(await reminders()).toEqual(['QUEUED']);
+
+    const status = async (body: object) => call('PATCH', `/sales/${s.id}/status`, 'manager', { version: (await now()).version, ...body });
+    expect((await status({ status: 'CANCELLED', reason: 'Customer changed plans' })).status).toBe(200);
+    expect(await reminders()).toEqual(['CANCELLED']);
+    expect((await status({ status: 'REFUNDED' })).status).toBeGreaterThanOrEqual(400); // no refund entry yet
+    expect((await call('POST', `/payments/${p.body.payment.id}/refund`, 'finance', { amount: 1000, reason: 'Trip cancelled' })).status).toBe(201);
+    expect((await status({ status: 'REFUNDED' })).status).toBe(200);
+    expect((await now()).ticketStatus).toBe('REFUNDED');
+
+    // the time of the reminder comes and goes
+    const { DepartureRemindersService } = await import('./modules/scheduler/departure-reminders.service');
+    const due = new Date(Date.now() + 9 * 864e5 + 60_000);
+    await app.get(DepartureRemindersService, { strict: false }).runDue(due);
+    expect(await prisma.domainEvent.count({ where: { aggregateId: s.id, type: 'sale.departure_reminder' } })).toBe(0);
+    expect(await reminders()).toEqual(['CANCELLED']);
+
+    const rows = (await call('GET', `/reports/cancelled-refunded?from=${eatToday()}&to=${eatToday()}`, 'finance')).body.rows.filter((r: any) => r.reference === s.reference);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ status: 'REFUNDED', refunded: '1000.00' });
+  });
+
   it('SAL-07: a sale that owes money again after a part refund cannot be issued until it is paid', async () => {
     const c = await newCustomer('Part refund');
     const s = await newSale(c.id, { pnr: 'ABC123' });

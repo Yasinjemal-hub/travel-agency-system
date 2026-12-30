@@ -209,7 +209,7 @@ function History() {
           onChange={(v) => update({ channel: v })}
         />
         <DatePicker value={params.from} onChange={(v) => update({ from: v })} placeholder="From date" />
-        <DatePicker value={params.to} onChange={(v) => update({ to: v })} placeholder="To date" />
+        <DatePicker value={params.to} min={params.from} onChange={(v) => update({ to: v })} placeholder="To date" />
       </FilterBar>
       {params.broadcastId && <p className="mb-3 text-sm text-muted-foreground">Showing one broadcast. Clear the filters to see every message.</p>}
       <DataTable<MessageRow>

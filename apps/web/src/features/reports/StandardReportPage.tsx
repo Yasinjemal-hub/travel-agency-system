@@ -127,7 +127,7 @@ function Report({ reportKey }: { reportKey: string }) {
         </div>
         <div className="grid w-44 gap-1.5 text-sm">
           <label htmlFor="r-to">To</label>
-          <DatePicker id="r-to" value={query.to} onChange={(v) => set({ to: v })} placeholder={def.ahead ? '7 days later' : 'Any date'} />
+          <DatePicker id="r-to" value={query.to} min={query.from} onChange={(v) => set({ to: v })} placeholder={def.ahead ? '7 days later' : 'Any date'} />
         </div>
         {def.interval && (
           <div className="w-40">

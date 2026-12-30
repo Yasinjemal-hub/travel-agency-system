@@ -241,7 +241,7 @@ export default function FinancialAnalyticsPage() {
             <span>From:</span>
             <DatePicker value={startDate} onChange={setStartDate} aria-label="Start date" />
             <span>To:</span>
-            <DatePicker value={endDate} onChange={setEndDate} aria-label="End date" />
+            <DatePicker value={endDate} min={startDate} onChange={setEndDate} aria-label="End date" />
           </div>
         </div>
       </div>

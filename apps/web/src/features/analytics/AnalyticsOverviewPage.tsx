@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { AlarmClock, ArrowDownRight, ArrowUpRight, CalendarClock, CircleDollarSign, LifeBuoy, MailCheck, MailX, Minus, Plane, PlaneTakeoff, Receipt, RefreshCw, Ticket, Users, type LucideIcon } from 'lucide-react';
+import { AlarmClock, ArrowDownRight, ArrowUpRight, CalendarClock, CircleDollarSign, LifeBuoy, MailCheck, MailX, Minus, Plane, PlaneTakeoff, Receipt, RefreshCw, Ticket, Users, X, type LucideIcon } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { DatePicker } from '@/components/app/DatePickers';
 import { AreaLineChart, ChartCard } from '@/components/charts';
@@ -70,8 +70,13 @@ export default function AnalyticsOverviewPage() {
             </div>
             <span className="text-sm text-muted-foreground">to</span>
             <div className="w-40">
-              <DatePicker id="d-to" value={query.to ?? data?.period.to} onChange={(v) => set('to', v)} />
+              <DatePicker id="d-to" value={query.to ?? data?.period.to} min={query.from ?? data?.period.from} onChange={(v) => set('to', v)} />
             </div>
+            {(query.from || query.to) && (
+              <Button variant="ghost" size="sm" onClick={() => setSp({}, { replace: true })}>
+                <X className="size-4" /> Clear dates
+              </Button>
+            )}
             <Button variant="outline" size="icon" aria-label="Refresh dashboard" onClick={() => refetch()}>
               <RefreshCw className={cn('size-4', isFetching && 'animate-spin')} />
             </Button>
