@@ -5,6 +5,7 @@ import { DeliveryOutcome, DeliveryProvider, OutboundMessage } from '../common/de
 import { IntegrationsConfig, recipientAllowed } from '../common/integrations.config';
 import { ProviderError } from '../common/provider-error';
 import { ProviderRegistry } from '../common/provider-registry';
+import { ResendTransport } from './resend.transport';
 
 /** The part of a nodemailer transport we use (so tests can supply a fake without any network). */
 export interface MailTransport {
@@ -19,6 +20,7 @@ const oneLine = (s: string) => s.replace(/[\r\n]+/g, ' ').trim();
 
 /** Translates nodemailer / SMTP failures to the error kinds the delivery layer understands. */
 export function classifySmtpError(e: any): ProviderError {
+  if (e instanceof ProviderError) return e; // already classified (Resend)
   const code: string | undefined = e?.code;
   const smtp: number | undefined = typeof e?.responseCode === 'number' ? e.responseCode : undefined;
   const tag = `smtp send failed (${smtp ?? code ?? 'error'})`;
@@ -31,11 +33,10 @@ export function classifySmtpError(e: any): ProviderError {
 
 export const MAIL_TRANSPORT_FACTORY = Symbol('MAIL_TRANSPORT_FACTORY');
 
-/** The e-mail implementation of DeliveryProvider (SMTP via nodemailer). It registers itself; nothing else knows it. */
+/** The e-mail implementation of DeliveryProvider: SMTP via nodemailer, or Resend's HTTPS API (EMAIL_PROVIDER=resend). It registers itself; nothing else knows it. */
 @Injectable()
 export class SmtpProvider implements DeliveryProvider, OnModuleInit {
   readonly channel = NotificationChannel.EMAIL;
-  readonly name = 'smtp';
   private transport?: MailTransport;
 
   constructor(
@@ -44,6 +45,10 @@ export class SmtpProvider implements DeliveryProvider, OnModuleInit {
     /** Test seam only; production uses the real transport below. */
     @Optional() @Inject(MAIL_TRANSPORT_FACTORY) private readonly factory?: (cfg: IntegrationsConfig['smtp']) => MailTransport,
   ) {}
+
+  get name() {
+    return this.config.smtp.provider ?? 'smtp';
+  }
 
   onModuleInit() {
     this.registry.register(this);
@@ -63,6 +68,7 @@ export class SmtpProvider implements DeliveryProvider, OnModuleInit {
       const c = this.config.smtp;
       this.transport =
         this.factory?.(c) ??
+        (c.provider === 'resend' ? new ResendTransport(c) : undefined) ??
         (nodemailer.createTransport({
           host: c.host,
           port: c.port,

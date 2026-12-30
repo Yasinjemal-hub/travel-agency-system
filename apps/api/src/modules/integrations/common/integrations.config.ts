@@ -13,6 +13,7 @@ import { z } from 'zod';
  *   TELEGRAM_BOT_USERNAME     used to build deep links
  *   EMAIL_PROVIDER EMAIL_HOST EMAIL_PORT EMAIL_SECURE EMAIL_USERNAME EMAIL_PASSWORD EMAIL_FROM EMAIL_FROM_NAME   (enables e-mail)
  *   EMAIL_CONNECTION_TIMEOUT_MS EMAIL_SOCKET_TIMEOUT_MS                                                   (optional timeouts)
+ *   EMAIL_PROVIDER=resend with RESEND_API_KEY and EMAIL_FROM sends through Resend's HTTPS API; EMAIL_HOST / PORT / USERNAME / PASSWORD are then ignored
  *   The older SMTP_HOST / SMTP_PORT / SMTP_SECURE / SMTP_USER / SMTP_PASSWORD / SMTP_FROM names still work
  *   (EMAIL_* wins when both are set).
  *   QUEUE_ENABLED=false       turns the background workers off
@@ -51,6 +52,10 @@ export interface TelegramConfig {
 
 export interface SmtpConfig {
   enabled: boolean;
+  /** How mail leaves: an SMTP server (default) or Resend's HTTPS API. */
+  provider?: 'smtp' | 'resend';
+  /** Resend only. */
+  apiKey?: string;
   host?: string;
   port: number;
   secure: boolean;
@@ -118,12 +123,16 @@ export function loadIntegrationsConfig(env: NodeJS.ProcessEnv = process.env): Lo
   if (badAllowed.length) problems.push(`E-mail (SMTP): EMAIL_ALLOWED_RECIPIENTS has ${badAllowed.length} invalid address(es)`);
   let smtp: SmtpConfig = { enabled: false, port: 587, secure: false, connectionTimeoutMs: 5_000, socketTimeoutMs: 15_000, allowedRecipients };
   const provider = (env.EMAIL_PROVIDER || 'smtp').toLowerCase();
-  const host = pick('EMAIL_HOST', 'SMTP_HOST');
-  if (!['smtp', 'off', 'none'].includes(provider)) {
-    problems.push(`E-mail (SMTP): EMAIL_PROVIDER "${provider.slice(0, 20)}" is not supported (use "smtp": every provider offers an SMTP relay)`);
-  } else if (host && provider === 'smtp') {
-    const portRaw = pick('EMAIL_PORT', 'SMTP_PORT');
-    const secure = bool(pick('EMAIL_SECURE', 'SMTP_SECURE'), Number(portRaw) === 465);
+  const resend = provider === 'resend';
+  const apiKey = resend ? (env.RESEND_API_KEY ?? '').trim() : undefined;
+  const host = resend ? 'api.resend.com' : pick('EMAIL_HOST', 'SMTP_HOST');
+  if (!['smtp', 'resend', 'off', 'none'].includes(provider)) {
+    problems.push(`E-mail (SMTP): EMAIL_PROVIDER "${provider.slice(0, 20)}" is not supported (use "resend", or "smtp" for any other provider's SMTP relay)`);
+  } else if (resend && !/^re_\w{8,}$/.test(apiKey!)) {
+    problems.push('E-mail (Resend): RESEND_API_KEY is missing or does not look like a Resend key (re_...)');
+  } else if (host && (resend || provider === 'smtp')) {
+    const portRaw = resend ? '443' : pick('EMAIL_PORT', 'SMTP_PORT');
+    const secure = resend || bool(pick('EMAIL_SECURE', 'SMTP_SECURE'), Number(portRaw) === 465);
     const rawFrom = pick('EMAIL_FROM', 'SMTP_FROM');
     // "Yasin Travel" + no-reply@x.com  ->  "Yasin Travel" <no-reply@x.com>.  CR/LF/quotes/angle brackets are removed from the name.
     const fromName = (env.EMAIL_FROM_NAME || '').replace(/[\r\n"<>]+/g, ' ').trim().slice(0, 100);
@@ -132,8 +141,8 @@ export function loadIntegrationsConfig(env: NodeJS.ProcessEnv = process.env): Lo
       host,
       port: portRaw ? Number(portRaw) : secure ? 465 : 587,
       secure,
-      user: pick('EMAIL_USERNAME', 'SMTP_USER'),
-      password: pick('EMAIL_PASSWORD', 'SMTP_PASSWORD'),
+      user: resend ? undefined : pick('EMAIL_USERNAME', 'SMTP_USER'),
+      password: resend ? undefined : pick('EMAIL_PASSWORD', 'SMTP_PASSWORD'),
       from,
       connectionTimeoutMs: env.EMAIL_CONNECTION_TIMEOUT_MS ? Number(env.EMAIL_CONNECTION_TIMEOUT_MS) : 5_000,
       socketTimeoutMs: env.EMAIL_SOCKET_TIMEOUT_MS ? Number(env.EMAIL_SOCKET_TIMEOUT_MS) : 15_000,
@@ -161,12 +170,13 @@ export function loadIntegrationsConfig(env: NodeJS.ProcessEnv = process.env): Lo
                 : deliveryMode === 'live' && allowedRecipients.length
                   ? 'EMAIL_DELIVERY_MODE=live must not have EMAIL_ALLOWED_RECIPIENTS (use test mode to restrict recipients)'
                   : null;
+      const via = { provider: resend ? ('resend' as const) : ('smtp' as const), apiKey };
       const mode = deliveryMode === 'test' || deliveryMode === 'live' ? deliveryMode : undefined;
       if (reason) {
-        smtp = { enabled: false, ...parsed.data, allowedRecipients, deliveryMode: mode };
+        smtp = { enabled: false, ...parsed.data, ...via, allowedRecipients, deliveryMode: mode };
         problems.push(`E-mail (SMTP): DISABLED - ${reason}`);
       } else {
-        smtp = { enabled: true, ...parsed.data, allowedRecipients, deliveryMode: mode };
+        smtp = { enabled: true, ...parsed.data, ...via, allowedRecipients, deliveryMode: mode };
       }
     }
   }

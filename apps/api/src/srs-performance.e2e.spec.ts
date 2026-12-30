@@ -12,7 +12,7 @@ import { randomBytes } from 'crypto';
  */
 const url = process.env.BENCH_DATABASE_URL;
 const d = url && process.env.PERF === '1' ? describe : describe.skip;
-/** How long the 20 users keep working. TC-NFR-009 asks for 15 minutes: PERF_MINUTES=15 JWT_ACCESS_EXPIRY=60m. Default: 15 pages each. */
+/** How long the 20 users keep working. TC-NFR-009 asks for 15 minutes: PERF_MINUTES=15. Default: 15 pages each. */
 const MINUTES = Number(process.env.PERF_MINUTES) || 0;
 jest.setTimeout(600_000 + MINUTES * 60_000);
 const TAG = `perf${Date.now().toString(36)}`;
@@ -27,6 +27,12 @@ d('performance and capacity (PER-01, PER-02)', () => {
     const res = await fetch(`${base}/api/v1${path}`, { headers: { authorization: `Bearer ${tokens[user]}` } });
     await res.arrayBuffer();
     return { path, status: res.status, ms: performance.now() - t };
+  };
+  const signIn = async (i: number) => {
+    (await import('./common/rate-limit/rate-limit.guard')).resetRateLimits();
+    const r = await fetch(`${base}/api/v1/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: `${TAG}-${i}@test.local`, password: 'Passw0rd#1234' }) });
+    expect(r.status).toBe(200);
+    tokens[i] = ((await r.json()) as any).accessToken;
   };
   const p95 = (ms: number[]) => [...ms].sort((a, b) => a - b)[Math.ceil(ms.length * 0.95) - 1];
 
@@ -68,13 +74,7 @@ d('performance and capacity (PER-01, PER-02)', () => {
     app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true, transformOptions: { enableImplicitConversion: true } }));
     await app.listen(0);
     base = (await app.getUrl()).replace('[::1]', 'localhost');
-    const { resetRateLimits } = await import('./common/rate-limit/rate-limit.guard');
-    for (let i = 0; i < 20; i++) {
-      resetRateLimits();
-      const r = await fetch(`${base}/api/v1/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: `${TAG}-${i}@test.local`, password: 'Passw0rd#1234' }) });
-      expect(r.status).toBe(200);
-      tokens.push(((await r.json()) as any).accessToken);
-    }
+    for (let i = 0; i < 20; i++) await signIn(i);
   });
 
   afterAll(async () => {
@@ -92,10 +92,12 @@ d('performance and capacity (PER-01, PER-02)', () => {
 
   it('PER-01: lists and searches answer in under 1 second (95th percentile)', async () => {
     const all: Array<{ path: string; status: number; ms: number }> = [];
-    for (let i = 0; i < 10; i++) for (const p of [...LISTS, ...ADMIN_LISTS]) all.push(await get(p));
+    // 40 of each: with 10, the 95th percentile is just the slowest one.
+    for (let i = 0; i < 40; i++) for (const p of [...LISTS, ...ADMIN_LISTS]) all.push(await get(p));
     expect(all.filter((r) => r.status !== 200)).toEqual([]);
     const rows = [...LISTS, ...ADMIN_LISTS].map((p) => ({ path: p, p95: Math.round(p95(all.filter((r) => r.path === p).map((r) => r.ms))) }));
     console.table(rows);
+    console.log(`slowest: ${all.map((r, n) => ({ ...r, n })).sort((a, b) => b.ms - a.ms).slice(0, 5).map((r) => `request ${r.n + 1} ${r.path} ${Math.round(r.ms)} ms`).join(', ')}`);
     expect(rows.filter((r) => r.p95 >= 1000)).toEqual([]);
   });
 
@@ -115,7 +117,12 @@ d('performance and capacity (PER-01, PER-02)', () => {
       await Promise.all(
         tokens.map(async (_t, user) => {
           const mine = [];
+          let renewAt = Date.now() + (5 + user / 4) * 60_000; // a session lasts 15 minutes; the web app renews it, so must the test
           for (let i = 0; MINUTES ? Date.now() < until : i < 15; i++) {
+            if (Date.now() > renewAt) {
+              await signIn(user);
+              renewAt = Date.now() + 10 * 60_000;
+            }
             mine.push(await get(LISTS[(i + user) % LISTS.length], user));
             await new Promise((r) => setTimeout(r, 500 + Math.random() * 1000)); // a person reads the page
           }

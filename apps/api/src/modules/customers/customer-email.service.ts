@@ -9,7 +9,7 @@ import { SendCustomerEmailDto } from './dto/customer.dto';
 
 /** Why an e-mail cannot be sent, in words staff can act on. */
 const REASONS: Record<string, string> = {
-  EMAIL_NOT_CONFIGURED: 'E-mail is not set up on the server (EMAIL_HOST is missing).',
+  EMAIL_NOT_CONFIGURED: 'E-mail is not set up on the server.',
   CUSTOMER_INACTIVE: 'This customer is deactivated.',
   EMAIL_OPT_OUT: 'This customer has turned e-mail notifications off.',
   NO_EMAIL: 'This customer has no valid e-mail address on file.',

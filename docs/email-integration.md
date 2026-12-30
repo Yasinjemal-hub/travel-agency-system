@@ -39,7 +39,8 @@ All settings are environment variables (see `.env.example`). Leave `EMAIL_HOST` 
 
 | Variable | Meaning |
 |---|---|
-| `EMAIL_PROVIDER` | `smtp` (default) or `off`. Anything else is reported as a configuration problem. |
+| `EMAIL_PROVIDER` | `smtp` (default), `resend` or `off`. Anything else is reported as a configuration problem. |
+| `RESEND_API_KEY` | With `EMAIL_PROVIDER=resend`: mail goes through Resend's HTTPS API (no SMTP port needed) and `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USERNAME`, `EMAIL_PASSWORD` are ignored. `EMAIL_FROM` must be on a domain verified in Resend; `onboarding@resend.dev` works for tests, but only to the address that owns the Resend account. |
 | `EMAIL_HOST`, `EMAIL_PORT` | SMTP server. Port 465 implies TLS. Default port 587 (STARTTLS). |
 | `EMAIL_SECURE` | `true` for implicit TLS (port 465). |
 | `EMAIL_USERNAME`, `EMAIL_PASSWORD` | Credentials; must be set together. Never logged or returned by an API. |
