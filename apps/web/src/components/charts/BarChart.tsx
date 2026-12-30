@@ -136,7 +136,7 @@ export function BarChart({
                 textAnchor="middle"
                 className="fill-muted-foreground text-[10px] font-medium"
               >
-                {d.label}
+                {fitLabel(d.label, gap)}
               </text>
             </g>
           );
@@ -161,6 +161,12 @@ export function BarChart({
       )}
     </div>
   );
+}
+
+/** Cut to the width of its own column (about 6 px a letter at this size), so neighbours never overlap; the tooltip has it in full. */
+export function fitLabel(label: string, width: number) {
+  const max = Math.max(1, Math.floor((width - 4) / 6));
+  return label.length <= max ? label : `${label.slice(0, max - 1).trimEnd()}…`;
 }
 
 /** A bar standing on the baseline: only its data end (the top) is rounded. */

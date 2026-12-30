@@ -938,6 +938,32 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
     expect(await prisma.userNotification.count({ where: { userId: ids.manager, relatedId: made.body.id } })).toBeGreaterThan(0);
   });
 
+  it('SUP-04: a public response reaches the customer on Telegram; an internal note never does', async () => {
+    const { ProviderRegistry } = await import('./modules/integrations/common/provider-registry');
+    const { DomainEventsDispatcher } = await import('./modules/events/domain-events.dispatcher');
+    const sent: Array<{ to: string; body: string }> = [];
+    app.get(ProviderRegistry).register({
+      name: 'fake', channel: NotificationChannel.TELEGRAM, isEnabled: () => true, health: async () => ({ ok: true }),
+      send: async (m: any) => ({ providerMessageId: String(sent.push({ to: String(m.address), body: m.body })) }),
+    } as any);
+    const delivery: any = app.get(CustomerDeliveryService);
+    delivery.throttle = { acquire: async () => 0 };
+
+    const c = await newCustomer('Answered');
+    const chat = await link(c.id);
+    const made = await call('POST', '/support-cases', 'manager', { customerId: c.id, subject: `${TAG} answer`, description: 'x', assignedTo: ids.support });
+    const note = (body: string, isInternal: boolean) => call('POST', `/support-cases/${made.body.id}/notes`, 'support', { body, isInternal });
+    expect((await note('Customer is difficult', true)).status).toBe(201);
+    expect((await note('Your new ticket is ready', false)).status).toBe(201);
+    await app.get(DomainEventsDispatcher).processDue(1000, new Date(Date.now() + 1000));
+    await delivery.processDue(500, new Date(Date.now() + 2000));
+
+    const received = sent.filter((m) => m.to === String(chat.chatId)).map((m) => m.body);
+    expect(received.filter((b) => b.includes('Your new ticket is ready'))).toHaveLength(1);
+    expect(received.join()).not.toContain('difficult');
+    expect(await prisma.notification.count({ where: { customerId: c.id, body: { contains: 'difficult' } } })).toBe(0);
+  });
+
   it('SUP-02: the administrator adds, renames and switches off a category; others may not', async () => {
     const name = `Cat ${TAG}`;
     expect((await call('POST', '/support-cases/categories', 'support', { name })).status).toBe(403);
@@ -1162,6 +1188,9 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
     const cs = (id: string) => prisma.supportCase.findUniqueOrThrow({ where: { id } });
     expect([(await cs(resolvedLongAgo)).status, (await cs(resolvedNow)).status]).toEqual(['CLOSED', 'RESOLVED']);
     expect((await cs(overdue)).escalatedTo).not.toBeNull();
+    const { DomainEventsDispatcher } = await import('./modules/events/domain-events.dispatcher');
+    await app.get(DomainEventsDispatcher).processDue(1000, new Date(Date.now() + 1000));
+    expect(await prisma.userNotification.count({ where: { userId: (await cs(overdue)).escalatedTo!, relatedId: overdue } })).toBeGreaterThan(0);
     expect((await cs(fresh)).escalatedTo).toBeNull();
   });
 
