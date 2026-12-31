@@ -35,6 +35,7 @@ export const PLACEHOLDERS_BY_TYPE: Partial<Record<NotificationType, string[]>> =
   PRE_DEPARTURE_REMINDER: [...COMMON, ...FLIGHT],
   PAYMENT_RECEIPT: [...COMMON, '{reference}', '{payment_reference}', '{amount}'],
   PAYMENT_REMINDER: [...COMMON, '{reference}', '{amount}', '{due_date}'],
+  BOOKING_UPDATE: [...COMMON, '{reference}', '{message}'],
   SUPPORT_CONFIRMATION: [...COMMON, '{case_number}'],
   SUPPORT_RESPONSE: [...COMMON, '{case_number}', '{message}', '{options}'],
   BROADCAST: [...COMMON, '{message}'], // {message}: where the new-broadcast screen puts the announcement

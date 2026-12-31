@@ -1,7 +1,7 @@
 import { customerPortalEnabled } from '../customer-portal/portal-config';
 import { NotificationType } from '@prisma/client';
 import type { EmailTemplateKey } from '../integrations/email/email-templates';
-import { departureReminderKey, reminderKey, upcomingReminderKey } from './customer-messages.rules';
+import { bookingUpdateFor, customerMessagesFor, departureReminderKey, reminderKey, upcomingReminderKey } from './customer-messages.rules';
 import {
   CustomerCreatedPayload,
   DepartureReminderPayload,
@@ -14,6 +14,7 @@ import {
   SupportCasePayload,
   SupportCaseResponsePayload,
   SupportCaseStatusChangedPayload,
+  TicketsIssuedPayload,
 } from './event-types';
 
 /**
@@ -63,6 +64,19 @@ export function customerEmailsFor(event: StoredEvent): CustomerEmailDraft[] {
     case EVENT.PAYMENT_CONFIRMED: {
       const p = event.payload as PaymentPayload;
       return [{ customerId: p.customerId, type: NotificationType.PAYMENT_RECEIPT, template: 'payment_confirmation', data: { paymentReference: p.paymentReference, saleReference: p.saleReference, amount: p.amount, currency: p.currency }, idempotencyKey: key(`customer:${event.dedupeKey}`), relatedType: 'payments', relatedId: p.paymentId, createdBy: event.actorId }];
+    }
+    case EVENT.SALE_CANCELLED:
+    case EVENT.SALE_RESCHEDULED:
+    case EVENT.PAYMENT_REFUNDED: {
+      const { customerId, title, message, relatedType, relatedId } = bookingUpdateFor(event)!;
+      return [{ customerId, type: NotificationType.BOOKING_UPDATE, template: 'notice', data: { title, message }, link: 'trips', idempotencyKey: key(event.dedupeKey), relatedType, relatedId, createdBy: event.actorId }];
+    }
+    case EVENT.SALE_TICKETS_ISSUED: {
+      // The same facts as the Telegram thank-you, for a customer who has only an e-mail address.
+      const p = event.payload as TicketsIssuedPayload;
+      const [m] = customerMessagesFor(event);
+      const message = m.body.split('\n\n').slice(0, -1).join('\n'); // without the signature: the e-mail has its own
+      return [{ customerId: p.customerId, type: NotificationType.THANK_YOU, template: 'notice', data: { title: `Tickets issued for booking ${p.saleReference}`, message }, link: 'trips', idempotencyKey: key(m.idempotencyKey), relatedType: 'sales', relatedId: p.saleId, createdBy: event.actorId }];
     }
     case EVENT.PAYMENT_REMINDER_UPCOMING: {
       const p = event.payload as PaymentOverduePayload;

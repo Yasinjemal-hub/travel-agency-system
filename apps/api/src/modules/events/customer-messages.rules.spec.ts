@@ -2,6 +2,7 @@ import { NotificationType } from '@prisma/client';
 import { customerEmailsFor } from './customer-emails.rules';
 import { AGENCY_SIGNATURE, customerMessagesFor, reminderKey } from './customer-messages.rules';
 import { EVENT, StoredEvent } from './event-types';
+import { renderEmail } from '../integrations/email/email-templates';
 
 const CUSTOMER = 'c0000000-0000-4000-8000-000000000001';
 const ACTOR = 'a0000000-0000-4000-8000-000000000001';
@@ -58,6 +59,39 @@ describe('which events message the customer (the approved set)', () => {
     expect(m.body).toContain('SUP-2026-00001');
     expect(m.body).toContain(AGENCY_SIGNATURE);
     expect(m.idempotencyKey).toBe(customerMessagesFor(ev(EVENT.SUPPORT_CASE_CREATED, supportCase))[0].idempotencyKey);
+  });
+
+  describe('booking updates: Telegram and e-mail say the same', () => {
+    const base = { saleId: 's1', saleReference: 'SAL-2026-00001', customerId: CUSTOMER, reason: 'INTERNAL-REASON' };
+    const flights = [
+      { airline: 'Ethiopian Airlines', flightNo: 'ET600', origin: 'ADD', destination: 'DXB', departAt: '2026-12-20T05:00:00.000Z' },
+      { airline: 'Ethiopian Airlines', flightNo: 'ET601', origin: 'DXB', destination: 'ADD', departAt: '2026-12-27T21:30:00.000Z' },
+    ];
+    it.each([
+      [EVENT.SALE_CANCELLED, { ...base, route: 'ADD-DXB' }, ['SAL-2026-00001 (ADD-DXB) has been cancelled']],
+      [EVENT.SALE_RESCHEDULED, { ...base, flights }, ['ADD-DXB, Ethiopian Airlines ET600: departs 20 Dec 2026 at 08:00', 'DXB-ADD, Ethiopian Airlines ET601: departs 28 Dec 2026 at 00:30']],
+      [EVENT.PAYMENT_REFUNDED, { ...base, paymentId: 'p2', paymentReference: 'PAY-2026-00002', amount: '500.00', currency: 'ETB' }, ['refund of 500.00 ETB for booking SAL-2026-00001', 'PAY-2026-00002']],
+    ])('%s', (type, payload, facts) => {
+      const [tg] = customerMessagesFor(ev(type, payload));
+      const [mail] = customerEmailsFor(ev(type, payload));
+      const sent = renderEmail('notice', mail.data as never).text;
+      for (const m of [tg, mail]) expect(m).toMatchObject({ customerId: CUSTOMER, type: NotificationType.BOOKING_UPDATE, createdBy: ACTOR });
+      for (const fact of facts) {
+        expect(tg.body).toContain(fact);
+        expect(sent).toContain(fact);
+      }
+      expect(tg.body + sent).not.toContain('INTERNAL-REASON');
+      expect(tg.idempotencyKey).not.toBe(mail.idempotencyKey);
+    });
+  });
+
+  it('tickets issued: a customer with only an e-mail address gets the same facts', () => {
+    const issued = { saleId: 's1', saleReference: 'SAL-2026-00001', customerId: CUSTOMER, pnr: 'ABCDEF', departAt: '2026-12-20T05:00:00.000Z', route: 'ADD-DXB', airline: 'Ethiopian', flightNo: 'ET600', tickets: 2 };
+    const [mail] = customerEmailsFor(ev(EVENT.SALE_TICKETS_ISSUED, issued));
+    expect(mail).toMatchObject({ type: NotificationType.THANK_YOU, idempotencyKey: 'email:thank-you:s1' });
+    const { subject, text } = renderEmail('notice', mail.data as never);
+    expect(subject).toContain('SAL-2026-00001');
+    for (const fact of ['ADD-DXB', '20 Dec 2026 at 08:00', 'PNR: ABCDEF']) expect(text).toContain(fact);
   });
 
   it('every other event sends nothing to the customer', () => {

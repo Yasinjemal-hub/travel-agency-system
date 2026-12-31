@@ -25,6 +25,8 @@ export interface AgencySettings {
   thankYouEnabled: boolean;
   /** Payment receipts sent when a payment is confirmed. */
   paymentReceiptsEnabled: boolean;
+  /** Booking cancelled, flights changed, money refunded. */
+  bookingUpdatesEnabled: boolean;
   /** Upcoming and overdue payment reminders. */
   paymentRemindersEnabled: boolean;
   /** "We received your request" when a support case is opened. */
@@ -59,6 +61,7 @@ export const SETTING_DEFAULTS: AgencySettings = {
   departureRemindersEnabled: true,
   thankYouEnabled: true,
   paymentReceiptsEnabled: true,
+  bookingUpdatesEnabled: true,
   paymentRemindersEnabled: true,
   supportConfirmationsEnabled: true,
   inquiryFollowUpsEnabled: true,
@@ -82,6 +85,7 @@ export const SETTING_KEYS: Record<keyof AgencySettings, string> = {
   departureRemindersEnabled: 'departure_reminders_enabled',
   thankYouEnabled: 'thank_you_enabled',
   paymentReceiptsEnabled: 'payment_receipts_enabled',
+  bookingUpdatesEnabled: 'booking_updates_enabled',
   paymentRemindersEnabled: 'payment_reminders_enabled',
   supportConfirmationsEnabled: 'support_confirmations_enabled',
   inquiryFollowUpsEnabled: 'inquiry_follow_ups_enabled',

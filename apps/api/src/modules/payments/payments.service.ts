@@ -455,6 +455,22 @@ export class PaymentsService {
             reason: dto.reason.trim(),
           },
         );
+        await recordEvent(tx, {
+          type: EVENT.PAYMENT_REFUNDED,
+          aggregateType: 'payments',
+          aggregateId: refundRow.id,
+          actorId: actor.id,
+          dedupeKey: `payment.refunded:${refundRow.id}`,
+          payload: {
+            paymentId: refundRow.id,
+            paymentReference: refundRow.paymentReference,
+            saleId: sale.id,
+            saleReference: sale.reference,
+            customerId: sale.customerId,
+            amount: money(amount),
+            currency: original.currency,
+          },
+        });
 
         return {
           refund: this.present(await this.reload(tx, refundRow.id)),

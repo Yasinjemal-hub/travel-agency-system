@@ -23,6 +23,9 @@ export const EVENT = {
   SALE_TICKETS_ISSUED: 'sale.tickets_issued',
   CUSTOMER_MESSAGE_FAILED: 'customer_message.failed',
   SALE_CREATED: 'sale.created',
+  SALE_CANCELLED: 'sale.cancelled',
+  SALE_RESCHEDULED: 'sale.rescheduled',
+  PAYMENT_REFUNDED: 'payment.refunded',
   PAYMENT_RECORDED: 'payment.recorded',
   PAYMENT_CONFIRMED: 'payment.confirmed',
   SUPPORT_CASE_CREATED: 'support_case.created',
@@ -120,6 +123,32 @@ export interface SaleCreatedPayload {
   source: 'direct' | 'inquiry';
 }
 
+export interface SaleCancelledPayload {
+  saleId: string;
+  saleReference: string;
+  customerId: string;
+  /** "ADD-DXB" of the first flight */
+  route: string;
+}
+
+export interface SaleRescheduledPayload {
+  saleId: string;
+  saleReference: string;
+  customerId: string;
+  flights: Array<{ airline: string; flightNo: string; origin: string; destination: string; departAt: string }>;
+}
+
+export interface PaymentRefundedPayload {
+  paymentId: string;
+  paymentReference: string;
+  saleId: string;
+  saleReference: string;
+  customerId: string;
+  /** positive */
+  amount: string;
+  currency: string;
+}
+
 export interface PaymentPayload {
   paymentId: string;
   paymentReference: string;
@@ -188,6 +217,9 @@ export interface EventPayloads {
   'sale.tickets_issued': TicketsIssuedPayload;
   'customer_message.failed': CustomerMessageFailedPayload;
   'sale.created': SaleCreatedPayload;
+  'sale.cancelled': SaleCancelledPayload;
+  'sale.rescheduled': SaleRescheduledPayload;
+  'payment.refunded': PaymentRefundedPayload;
   'payment.recorded': PaymentPayload;
   'payment.confirmed': PaymentPayload;
   'support_case.created': SupportCasePayload;

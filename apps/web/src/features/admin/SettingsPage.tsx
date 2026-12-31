@@ -116,6 +116,9 @@ export default function SettingsPage() {
               <Switch checked={form.paymentReceiptsEnabled} onCheckedChange={(v: boolean) => set('paymentReceiptsEnabled', v)} /> Payment receipt when a payment is confirmed
             </label>
             <label className="flex items-center gap-3 text-sm">
+              <Switch checked={form.bookingUpdatesEnabled} onCheckedChange={(v: boolean) => set('bookingUpdatesEnabled', v)} /> Booking cancelled, flights changed or money refunded
+            </label>
+            <label className="flex items-center gap-3 text-sm">
               <Switch checked={form.departureRemindersEnabled} onCheckedChange={(v: boolean) => set('departureRemindersEnabled', v)} /> Pre-departure reminders
             </label>
             <label className="flex items-center gap-3 text-sm">

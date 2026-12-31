@@ -5,6 +5,9 @@ import {
   EVENT,
   PaymentOverduePayload,
   PaymentPayload,
+  PaymentRefundedPayload,
+  SaleCancelledPayload,
+  SaleRescheduledPayload,
   StoredEvent,
   SupportCasePayload,
   SupportCaseResponsePayload,
@@ -58,6 +61,33 @@ export const upcomingReminderKey = (saleId: string, dueDate: string) => `upcomin
 export const departureReminderKey = (saleId: string, hoursBefore: number, departAtMs: number) =>
   `departure-reminder:${saleId}:${hoursBefore}:${departAtMs}`;
 
+/**
+ * What the customer is told when staff cancel a booking, change its flights or refund money: the same words on Telegram and
+ * by e-mail. The reason staff typed stays inside the agency.
+ */
+export function bookingUpdateFor(event: StoredEvent): { customerId: string; reference: string; title: string; message: string; relatedType: string; relatedId: string } | null {
+  switch (event.type) {
+    case EVENT.SALE_CANCELLED: {
+      const p = event.payload as SaleCancelledPayload;
+      const message = `Your booking ${p.saleReference}${p.route ? ` (${p.route})` : ''} has been cancelled. If you did not expect this, please contact us.`;
+      return { customerId: p.customerId, reference: p.saleReference, title: `Booking ${p.saleReference} cancelled`, message, relatedType: 'sales', relatedId: p.saleId };
+    }
+    case EVENT.SALE_RESCHEDULED: {
+      const p = event.payload as SaleRescheduledPayload;
+      const flights = p.flights.map((f) => `${f.origin}-${f.destination}, ${f.airline} ${f.flightNo}: departs ${dateOf(f.departAt)} at ${timeOf(f.departAt)}`);
+      const message = `The flights of your booking ${p.saleReference} have changed. Your flights are now:\n${flights.join('\n')}\nTimes are Addis Ababa time. Please contact us if they do not suit you.`;
+      return { customerId: p.customerId, reference: p.saleReference, title: `Flight change for booking ${p.saleReference}`, message, relatedType: 'sales', relatedId: p.saleId };
+    }
+    case EVENT.PAYMENT_REFUNDED: {
+      const p = event.payload as PaymentRefundedPayload;
+      const message = `A refund of ${fmt(p.amount, p.currency)} for booking ${p.saleReference} has been recorded (refund ${p.paymentReference}).`;
+      return { customerId: p.customerId, reference: p.saleReference, title: `Refund for booking ${p.saleReference}`, message, relatedType: 'payments', relatedId: p.paymentId };
+    }
+    default:
+      return null;
+  }
+}
+
 export function customerMessagesFor(event: StoredEvent): CustomerMessageDraft[] {
   switch (event.type) {
     case EVENT.PAYMENT_CONFIRMED: {
@@ -102,6 +132,23 @@ export function customerMessagesFor(event: StoredEvent): CustomerMessageDraft[] 
             departure_date: dateOf(p.departAt),
             departure_time: timeOf(p.departAt),
           },
+        },
+      ];
+    }
+    case EVENT.SALE_CANCELLED:
+    case EVENT.SALE_RESCHEDULED:
+    case EVENT.PAYMENT_REFUNDED: {
+      const { customerId, reference, message, relatedType, relatedId } = bookingUpdateFor(event)!;
+      return [
+        {
+          customerId,
+          type: NotificationType.BOOKING_UPDATE,
+          body: `${message}\n\n${AGENCY_SIGNATURE}`,
+          idempotencyKey: `customer:${event.dedupeKey}`,
+          relatedType,
+          relatedId,
+          createdBy: event.actorId,
+          templateData: { reference, message },
         },
       ];
     }

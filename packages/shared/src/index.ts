@@ -59,6 +59,7 @@ export enum NotificationType {
   SUPPORT_RESPONSE = 'SUPPORT_RESPONSE',
   BROADCAST = 'BROADCAST',
   PAYMENT_RECEIPT = 'PAYMENT_RECEIPT',
+  BOOKING_UPDATE = 'BOOKING_UPDATE',
 }
 
 export enum NotificationStatus {

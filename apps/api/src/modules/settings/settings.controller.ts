@@ -56,6 +56,7 @@ export class UpdateSettingsDto {
   @ApiPropertyOptional() @IsOptional() @IsBoolean() paymentRemindersEnabled?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() supportConfirmationsEnabled?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() inquiryFollowUpsEnabled?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() bookingUpdatesEnabled?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() telegramSelfRegistrationEnabled?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() websiteInquiriesEnabled?: boolean;
   @ApiPropertyOptional() @IsOptional() @ValidateNested() @Type(() => EscalationHoursDto) supportEscalationHours?: EscalationHoursDto;

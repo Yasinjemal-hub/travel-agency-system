@@ -666,6 +666,38 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
     expect(rows[0]).toMatchObject({ status: 'REFUNDED', refunded: '1000.00' });
   });
 
+  it('the customer is told once about a flight change, a cancellation and a refund, on Telegram; a trip that is over is corrected quietly', async () => {
+    const { DomainEventsDispatcher } = await import('./modules/events/domain-events.dispatcher');
+    const c = await newCustomer('Told');
+    await link(c.id);
+    const told = async () => {
+      await app.get(DomainEventsDispatcher).processDue(1000, new Date(Date.now() + 1000));
+      return (await prisma.notification.findMany({ where: { customerId: c.id, type: 'BOOKING_UPDATE', channel: 'TELEGRAM' }, orderBy: { createdAt: 'asc' } })).map((n) => `${n.status} ${n.body.split('\n\n')[0]}`);
+    };
+    const flight = (departAt: Date) => ({ airline: 'Ethiopian Airlines', flightNo: 'ET612', origin: 'ADD', destination: 'DXB', departAt: departAt.toISOString(), arriveAt: new Date(departAt.getTime() + 4 * 36e5).toISOString(), travelClass: 'Economy' });
+    const s = await newSale(c.id);
+    const move = (id: string, version: number, departAt: Date) => call('POST', `/sales/${id}/reschedule`, 'agent', { version, reason: 'INTERNAL airline mail', segments: [flight(departAt)] });
+    const later = new Date(Date.now() + 12 * 864e5);
+    const moved = await move(s.id, 1, later);
+    expect(moved.status).toBeLessThan(300);
+    expect((await move(s.id, moved.body.version, later)).status).toBeLessThan(300); // the same flights: nothing new to say
+    const p = await call('POST', `/sales/${s.id}/payments`, 'finance', { amount: 1000, method: 'CASH' });
+    await call('PATCH', `/payments/${p.body.payment.id}/status`, 'finance', { status: 'CONFIRMED' });
+    const { version } = (await call('GET', `/sales/${s.id}`, 'manager')).body;
+    expect((await call('PATCH', `/sales/${s.id}/status`, 'manager', { version, status: 'CANCELLED', reason: 'INTERNAL fraud check' })).status).toBe(200);
+    expect((await call('POST', `/payments/${p.body.payment.id}/refund`, 'finance', { amount: 400, reason: 'INTERNAL fee kept' })).status).toBe(201);
+    const messages = await told();
+    expect(messages).toHaveLength(3);
+    expect(messages.every((m) => m.startsWith('QUEUED ') && !m.includes('INTERNAL'))).toBe(true);
+    expect(messages.join()).toContain('ET612');
+    expect(messages.join()).toContain(`Your booking ${s.reference} (ADD-DXB) has been cancelled`);
+    expect(messages.join()).toContain(`A refund of 400.00 ETB for booking ${s.reference}`);
+
+    const over = await newSale(c.id, {}, new Date(Date.now() - 5 * 864e5));
+    expect((await move(over.id, 1, new Date(Date.now() - 6 * 864e5))).status).toBeLessThan(300);
+    expect(await told()).toHaveLength(3);
+  });
+
   it('SAL-07: a sale that owes money again after a part refund cannot be issued until it is paid', async () => {
     const c = await newCustomer('Part refund');
     const s = await newSale(c.id, { pnr: 'ABC123' });
@@ -1170,7 +1202,7 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
       await set({ departureRemindersEnabled: false });
       expect(await reminders()).toEqual([]);
       // switches and name, per message type
-      const switches = { THANK_YOU: 'thankYouEnabled', PAYMENT_RECEIPT: 'paymentReceiptsEnabled', PAYMENT_REMINDER: 'paymentRemindersEnabled', SUPPORT_CONFIRMATION: 'supportConfirmationsEnabled', INQUIRY_FOLLOW_UP: 'inquiryFollowUpsEnabled', PRE_DEPARTURE_REMINDER: 'departureRemindersEnabled' } as const;
+      const switches = { THANK_YOU: 'thankYouEnabled', PAYMENT_RECEIPT: 'paymentReceiptsEnabled', PAYMENT_REMINDER: 'paymentRemindersEnabled', BOOKING_UPDATE: 'bookingUpdatesEnabled', SUPPORT_CONFIRMATION: 'supportConfirmationsEnabled', INQUIRY_FOLLOW_UP: 'inquiryFollowUpsEnabled', PRE_DEPARTURE_REMINDER: 'departureRemindersEnabled' } as const;
       let n = 0;
       const send = async (type: keyof typeof switches) => {
         const idempotencyKey = `${TAG}-set-${++n}`;

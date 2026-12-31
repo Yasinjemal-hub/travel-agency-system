@@ -652,6 +652,7 @@ enum NotificationType {
   INQUIRY_FOLLOW_UP
   STAFF_EMAIL
   PAYMENT_RECEIPT
+  BOOKING_UPDATE
 }
 
 model MessageTemplate {

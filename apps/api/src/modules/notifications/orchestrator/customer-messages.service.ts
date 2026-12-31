@@ -21,6 +21,7 @@ export function disabledBySettings(type: NotificationType, s: AgencySettings | n
   if (!s) return false;
   if (type === NotificationType.THANK_YOU) return !s.thankYouEnabled;
   if (type === NotificationType.PAYMENT_RECEIPT) return !s.paymentReceiptsEnabled;
+  if (type === NotificationType.BOOKING_UPDATE) return !s.bookingUpdatesEnabled;
   if (type === NotificationType.PAYMENT_REMINDER) return !s.paymentRemindersEnabled;
   if (type === NotificationType.SUPPORT_CONFIRMATION) return !s.supportConfirmationsEnabled;
   if (type === NotificationType.INQUIRY_FOLLOW_UP) return !s.inquiryFollowUpsEnabled;

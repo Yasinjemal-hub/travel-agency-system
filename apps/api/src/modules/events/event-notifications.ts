@@ -339,6 +339,11 @@ const RULES: Record<string, Rule> = {
     ];
   },
 
+  // Only the customer is told: staff made the change themselves.
+  [EVENT.SALE_CANCELLED]: () => [],
+  [EVENT.SALE_RESCHEDULED]: () => [],
+  [EVENT.PAYMENT_REFUNDED]: () => [],
+
   // SUP-05: the target is told in the portal, whoever escalated (or the scheduler)
   [EVENT.SUPPORT_CASE_ESCALATED]: (e: StoredEvent<'support_case.escalated'>) => {
     const p = e.payload;

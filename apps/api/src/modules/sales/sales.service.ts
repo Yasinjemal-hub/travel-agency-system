@@ -755,6 +755,17 @@ export class SalesService {
 
       await tx.sale.update({ where: { id }, data });
       await syncDepartureReminders(tx, id, cfg); // SAL-08
+      if (dto.status === TicketStatus.CANCELLED) {
+        const [first] = before.segments;
+        await recordEvent(tx, {
+          type: EVENT.SALE_CANCELLED,
+          aggregateType: 'sales',
+          aggregateId: id,
+          actorId: actor.id,
+          dedupeKey: `sale.cancelled:${id}`,
+          payload: { saleId: id, saleReference: before.reference, customerId: before.customerId, route: first ? `${first.origin}-${first.destination}` : '' },
+        });
+      }
 
       await this.audit(
         tx,
@@ -917,6 +928,23 @@ export class SalesService {
       });
       await this.audit(tx, actor, 'sales', 'RESCHEDULE', id, { segments: before.segments }, { segments: after.segments, reason: dto.reason });
       await syncDepartureReminders(tx, id, cfg);
+      // Correcting the record of a trip that is over is not news for the customer.
+      const flights = after.segments.filter((s) => s.departAt > new Date());
+      if (flights.length) {
+        await recordEvent(tx, {
+          type: EVENT.SALE_RESCHEDULED,
+          aggregateType: 'sales',
+          aggregateId: id,
+          actorId: actor.id,
+          dedupeKey: `sale.rescheduled:${id}:${after.version}`,
+          payload: {
+            saleId: id,
+            saleReference: before.reference,
+            customerId: before.customerId,
+            flights: flights.map((s) => ({ airline: s.airline, flightNo: s.flightNo, origin: s.origin, destination: s.destination, departAt: s.departAt.toISOString() })),
+          },
+        });
+      }
     });
     return this.findOne(id, actor);
   }

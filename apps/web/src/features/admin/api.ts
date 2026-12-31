@@ -10,6 +10,7 @@ export type TemplateType =
   | 'BROADCAST'
   | 'PAYMENT_RECEIPT'
   | 'PAYMENT_REMINDER'
+  | 'BOOKING_UPDATE'
   | 'SUPPORT_CONFIRMATION';
 
 export interface MessageTemplate {
@@ -31,6 +32,7 @@ export const TEMPLATE_TYPE_LABELS: Record<string, string> = {
   BROADCAST: 'Announcement / promotion',
   PAYMENT_RECEIPT: 'Payment receipt',
   PAYMENT_REMINDER: 'Payment reminder',
+  BOOKING_UPDATE: 'Booking update (cancelled, flight change, refund)',
   SUPPORT_CONFIRMATION: 'Support request received',
 };
 
@@ -49,6 +51,7 @@ export interface AgencySettings {
   paymentRemindersEnabled: boolean;
   supportConfirmationsEnabled: boolean;
   inquiryFollowUpsEnabled: boolean;
+  bookingUpdatesEnabled: boolean;
   telegramSelfRegistrationEnabled: boolean;
   websiteInquiriesEnabled: boolean;
   supportEscalationHours: { LOW: number; MEDIUM: number; HIGH: number; URGENT: number };
