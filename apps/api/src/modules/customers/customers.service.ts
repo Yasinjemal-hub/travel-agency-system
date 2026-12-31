@@ -666,6 +666,7 @@ export class CustomersService {
 
         const chats = await tx.telegramChat.findMany({ where: { customerId: id, chatId: { not: null } }, select: { chatId: true } });
         await tx.telegramContact.deleteMany({ where: { chatId: { in: chats.map((c) => c.chatId!) } } }); // or they would be listed as a new contact again
+        await tx.telegramRequest.deleteMany({ where: { chatId: { in: chats.map((c) => c.chatId!) } } });
         await tx.telegramChat.deleteMany({ where: { customerId: id } });
         await tx.inquiry.deleteMany({ where: { customerId: id } });
         await tx.supportCase.deleteMany({ where: { customerId: id } });

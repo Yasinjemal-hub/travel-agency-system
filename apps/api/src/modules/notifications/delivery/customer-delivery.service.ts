@@ -9,6 +9,7 @@ import { ProviderRegistry } from '../../integrations/common/provider-registry';
 import { MessageButton } from '../../integrations/common/delivery-provider';
 import { recordEvent } from '../../events/record-event';
 import { EVENT } from '../../events/event-types';
+import { departureButtons } from '../../integrations/telegram/booking-buttons';
 import { CLOSED_SALE_STATUSES } from '../../sales/sale-status-machine';
 import { AWAITING_RESPONSE_STATUSES } from '../../inquiries/inquiry-status-machine';
 import { lockInquiryRow, markOptionsDelivered } from '../../inquiries/options-delivered';
@@ -281,7 +282,12 @@ export class CustomerDeliveryService {
         await this.throttle.acquire(address);
         // TPL-05: a template-rendered row is HTML (every value escaped at render time); everything else is plain text.
         const html = row.parseMode === 'HTML';
-        outbound = { deliveryId: row.id, correlationId: row.correlationId, channel: NotificationChannel.TELEGRAM, address, body: row.body, format: html ? 'html' : 'text', ...(row.buttons ? { buttons: row.buttons as unknown as MessageButton[] } : {}) };
+        // Departure reminders are queued long before they are sent, some before these buttons existed: added here for all of them.
+        const buttons =
+          row.type === NotificationType.PRE_DEPARTURE_REMINDER && row.relatedId
+            ? departureButtons(row.relatedId, Number(row.idempotencyKey?.split(':').pop())) // the same departure time that was checked above
+            : (row.buttons as unknown as MessageButton[] | null);
+        outbound = { deliveryId: row.id, correlationId: row.correlationId, channel: NotificationChannel.TELEGRAM, address, body: row.body, format: html ? 'html' : 'text', ...(buttons ? { buttons } : {}) };
         try {
           sent = await provider.send(outbound);
         } catch (e) {

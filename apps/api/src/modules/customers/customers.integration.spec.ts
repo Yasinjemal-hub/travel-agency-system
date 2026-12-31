@@ -82,6 +82,7 @@ function createFakePrisma() {
       create: jest.fn(async ({ data }: any) => void audits.push(data)),
     },
     telegramContact: { deleteMany: jest.fn() },
+    telegramRequest: { deleteMany: jest.fn() },
     telegramChat: { findMany: jest.fn(async () => []), deleteMany: jest.fn(async () => ({ count: 1 })), create: jest.fn(async () => ({})) },
     domainEvent: { createMany: jest.fn(async () => ({ count: 1 })) }, // creating a customer records customer.created
   };

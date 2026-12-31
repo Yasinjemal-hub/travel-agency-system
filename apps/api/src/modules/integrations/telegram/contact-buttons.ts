@@ -1,9 +1,15 @@
 /** The buttons a customer uses to reach an agent. Each one becomes a message in the agents' inbox and changes nothing else. Pure functions. */
 
-export const MENU = { agent: '💬 Talk to an agent', call: '📞 Call me back' } as const;
+export const MENU = { request: '✈️ New flight request', trips: '📄 My trips', agent: '💬 Talk to an agent', call: '📞 Call me back' } as const;
+
+/** The menu button a text is. Compared without the invisible character some emoji carry, which not every app sends back. */
+export function menuButton(text: string): keyof typeof MENU | null {
+  const plain = (s: string) => s.replace(/\ufe0f/g, '');
+  return (Object.keys(MENU) as Array<keyof typeof MENU>).find((k) => plain(MENU[k]) === plain(text)) ?? null;
+}
 
 /** Stays under the chat. Telegram shows it once a reply carries it; a tap arrives as ordinary text with the label. */
-export const MENU_KEYBOARD = { keyboard: [[{ text: MENU.agent }, { text: MENU.call }]], resize_keyboard: true, is_persistent: true };
+export const MENU_KEYBOARD = { keyboard: [[{ text: MENU.request }, { text: MENU.trips }], [{ text: MENU.agent }, { text: MENU.call }]], resize_keyboard: true, is_persistent: true };
 
 /** What staff read in the inbox. */
 export const AGENT_REQUEST = 'I would like to talk to an agent.';

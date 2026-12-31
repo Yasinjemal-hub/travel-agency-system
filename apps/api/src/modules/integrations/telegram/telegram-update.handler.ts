@@ -1,4 +1,6 @@
+import { randomUUID } from 'crypto';
 import { Injectable, Logger, Optional } from '@nestjs/common';
+import { CaseStatus, TelegramRequest } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { structuredLog } from '../../../common/logging/structured-log';
 import { shortHash } from '../../../common/logging/redact';
@@ -9,11 +11,16 @@ import { IntegrationsConfig } from '../common/integrations.config';
 import { STAFF_PAYLOAD_PREFIX, StaffTelegramLinkService } from '../common/staff-telegram-link.service';
 import { askText, CHOICE_PREFIX, choiceText, noneText, parseOptionButton, parseRequestButton, stillOffered } from '../../inquiries/option-buttons';
 import { isClosedStatus } from '../../inquiries/inquiry-status-machine';
-import { AGENT_REQUEST, CALL_KEYBOARD, CALL_PREFIX, callRequest, fileText, MENU, MENU_KEYBOARD, parseCallButton, phoneEnding, SentFile, sentFile, tooBig } from './contact-buttons';
+import { AGENT_REQUEST, CALL_KEYBOARD, CALL_PREFIX, callRequest, fileText, MENU_KEYBOARD, menuButton, parseCallButton, phoneEnding, SentFile, sentFile, tooBig } from './contact-buttons';
+import { ACTIVE_TRIPS, BookingTap, MAX_TRIPS, parseBookingButton, sameDeparture, TOLD, TOLD_PREFIX, tripsText } from './booking-buttons';
+import { answersText, MAX_ANSWER, parseRequestTap, questionKeyboard, QUESTIONS, questionText, REQUEST_MS, requestText } from './flight-request';
+import { ledgerBalance } from '../../payments/sale-balance';
+import { CLOSED_SALE_STATUSES } from '../../sales/sale-status-machine';
+import { FINISHED_STATUSES } from '../../support/support-status-machine';
 import { TelegramProvider } from './telegram.provider';
 import { AGENCY_NAME } from './telegram-templates';
 import { TelegramRegistrationService } from '../../customer-portal/telegram-registration.service';
-import { customerPortalEnabled } from '../../customer-portal/portal-config';
+import { customerPortalEnabled, portalPageUrl } from '../../customer-portal/portal-config';
 import { SettingsService } from '../../settings/settings.service';
 import { ConversationsService } from '../../conversations/conversations.service';
 
@@ -57,6 +64,28 @@ export const REPLIES = {
   fileReceived: 'Thank you, we received your file. Our travel team can see it and will reply to you here.',
   fileTooBig: 'Sorry, this file is too large: we can receive files up to 20 MB here. Please send a smaller one, or a photo of it. We have told our travel team that you tried.',
   fileNotStored: 'Sorry, we have received many messages from you today and could not keep this file. Please try again tomorrow, or wait for an agent to contact you.',
+  /** Under payment reminders, departure reminders and resolved support requests. */
+  answerRepeated: 'We already have this answer.',
+  paid: 'Thank you for telling us. Our travel team will check your payment and confirm it here. If you have a receipt, please send a photo of it in this chat.',
+  payhelp: 'We have told our travel team, and an agent will help you here. You can already write your question.',
+  paymentSettled: 'This booking is already fully paid. Thank you! If you have a question, just write to us here.',
+  tripClosed: 'This booking is no longer active. If you need anything, just write to us here.',
+  tripMoved: 'The flights of this booking have changed since this message. Tap "My trips" for the current times, or write to us here.',
+  tripStarted: 'This flight has already departed. If you need anything, just write to us here.',
+  ready: 'Great, have a good trip! If anything changes, tap "I need a change" or write to us here.',
+  change: 'We have told our travel team. Please write here what you would like to change, and an agent will reply to you.',
+  solved: 'Thank you, we are glad it is solved.',
+  unsolved: 'We are sorry about that. We have told our support team. Please write here what is still wrong.',
+  caseOpen: 'We are already working on this request. If you want to add something, just write it here.',
+  /** "My trips". */
+  noTrips: 'You have no upcoming trips with us. To plan one, tap "New flight request".',
+  tripsNeedLink: 'We can show your trips here once this chat is linked to your customer profile. Please ask an agent here for your personal link.',
+  /** "New flight request". */
+  requestStart: 'Let us find you a flight. We will ask you three short questions, then send your answers to our travel team.',
+  requestSent: (answers: string) => `Thank you! We have sent your request to our travel team:\n\n${answers}\n\nThis is not a booking yet. An agent will reply to you here. If you want to add something, just write it.`,
+  requestCancelled: 'Your request is cancelled. Nothing was sent.',
+  requestEnded: 'This request has already ended. For a new one, tap "New flight request".',
+  requestNotStored: 'Sorry, we have received many messages from you today and could not send this request. Please try again tomorrow, or wait for an agent to contact you.',
   askAgency: `Welcome to ${AGENCY_NAME}. To link this chat, please contact the agency for a new link.`,
 } as const;
 
@@ -102,6 +131,7 @@ const mapVerifyError = (e: any): string => {
  *  - any text from a linked customer -> stored as an incoming message for the agents
  *  - /start, text or a shared phone number from anyone else -> kept as a Telegram contact for staff (CR-002)
  *  - a tapped button (price options, talk to an agent, call me back) -> stored as the person's message, for the agents to act on
+ *  - "New flight request" -> three questions; the answers reach the agents as one message
  *  - a photo, file or voice message -> stored as the person's message; staff open it from there
  *  - the user blocked / removed the bot -> that chat is marked unreachable (no more sends)
  */
@@ -150,6 +180,9 @@ export class TelegramUpdateHandler {
     const chatId = BigInt(m.chat.id);
 
     const start = /^\/start(?:@\w+)?(?:\s+(\S+))?\s*$/.exec(text);
+    const menu = menuButton(text);
+    // A command or a menu button ends an unfinished flight request; what was answered so far still reaches the agents (starting over replaces it).
+    if (start || /^\/(help|stop)(?:@\w+)?\s*$/.test(text) || (menu && menu !== 'request')) await this.leaveRequest(m.from, chatId);
     if (start) return this.onStart(m, chatId, start[1]);
     if (/^\/help(?:@\w+)?\s*$/.test(text)) return this.onHelp(chatId);
     if (/^\/stop(?:@\w+)?\s*$/.test(text)) return this.onStop(chatId);
@@ -157,8 +190,15 @@ export class TelegramUpdateHandler {
     const file = sentFile(m);
     if (file) return this.onFile(m, chatId, file);
     if (!text) return; // stickers, locations...: nothing to answer
-    if (text === MENU.agent) return this.onAskAgent(m, chatId);
-    if (text === MENU.call) return this.onAskCall(m, chatId);
+    if (menu === 'agent') return this.onAskAgent(m, chatId);
+    if (menu === 'call') return this.onAskCall(m, chatId);
+    if (menu === 'trips') return this.onTrips(m, chatId);
+    if (menu === 'request') return this.onNewRequest(m, chatId);
+
+    const open = await this.prisma.telegramRequest.findUnique({ where: { chatId } });
+    if (open?.lastMessageId === BigInt(m.message_id)) return this.askNext(chatId, open); // the same message once more
+    if (open && Date.now() - open.updatedAt.getTime() < REQUEST_MS) return this.onAnswer(m.from, chatId, open, text, m.message_id);
+    if (open) await this.leaveRequest(m.from, chatId);
 
     const chat = await this.prisma.telegramChat.findUnique({ where: { chatId } });
     if (!chat || !chat.isVerified || !chat.customerId) {
@@ -196,9 +236,12 @@ export class TelegramUpdateHandler {
     if (q.message?.chat?.type !== 'private' || !q.from || q.from.is_bot) return;
     const chatId = BigInt(q.message.chat.id);
     const time = parseCallButton(q.data);
+    const booking = parseBookingButton(q.data);
+    const request = parseRequestTap(q.data);
     let note: string | undefined;
     try {
-      note = await (time ? this.onCallTime(q, chatId, time) : this.onOffer(q, chatId));
+      if (!request) await this.leaveRequest(q.from, chatId); // "write your question here" must not be answered by the next question
+      note = await (request ? this.onRequestTap(q, chatId, request) : booking ? this.onBooking(q, chatId, booking) : time ? this.onCallTime(q, chatId, time) : this.onOffer(q, chatId));
     } finally {
       await this.telegram.api?.answerCallbackQuery(String(q.id), note).catch(() => undefined); // too old to answer: the chat message says it all
     }
@@ -245,7 +288,7 @@ export class TelegramUpdateHandler {
    * with this `prefix` since `since` already says it. Two quick taps are two updates that may be handled at the same time:
    * under the lock the second one sees the first.
    */
-  private async recordOnce(chatId: bigint, customerId: string | null, text: string, prefix: string, since: Date): Promise<boolean> {
+  private async recordOnce(chatId: bigint, customerId: string | null, text: string, prefix: string, since: Date, forInbox = true): Promise<boolean> {
     const isNew = await this.prisma.$transaction(async (tx) => {
       if (customerId) await tx.$queryRaw`SELECT id FROM telegram_chats WHERE chat_id = ${chatId} FOR UPDATE`;
       else await tx.$queryRaw`SELECT id FROM telegram_contacts WHERE chat_id = ${chatId} FOR UPDATE`;
@@ -255,14 +298,133 @@ export class TelegramUpdateHandler {
       else await this.contacts!.addMessage(chatId, text);
       return true;
     });
-    if (isNew && customerId) {
-      try {
-        await this.conversations?.handleInboundTelegram(customerId, text);
-      } catch (err: any) {
-        this.log.error(`Unified conversation error for a tapped button: ${err.message}`);
-      }
-    }
+    if (isNew && customerId && forInbox) await this.toInbox(customerId, text);
     return isNew;
+  }
+
+  private async toInbox(customerId: string, text: string) {
+    try {
+      await this.conversations?.handleInboundTelegram(customerId, text);
+    } catch (err: any) {
+      this.log.error(`Unified conversation error for a tapped button: ${err.message}`);
+    }
+  }
+
+  /**
+   * A button under a payment reminder, a departure reminder or "your support request is resolved". The booking, the payment and
+   * the case are read, never changed: staff do that. Good news ("I'm ready", "Solved") is kept in the customer's history and
+   * only reaches the agents' inbox when it takes back a problem they were told about.
+   */
+  private async onBooking(q: Record<string, any>, chatId: bigint, tap: BookingTap): Promise<string | undefined> {
+    const chat = await this.prisma.telegramChat.findUnique({ where: { chatId } });
+    if (!chat?.isVerified || !chat.customerId) return void (await this.reply(chatId, REPLIES.notLinked));
+    const customerId = chat.customerId;
+    const say = (text: string) => this.reply(chatId, text, MENU_KEYBOARD);
+
+    let reference: string;
+    if (tap.about === 'case') {
+      const found = await this.prisma.supportCase.findFirst({ where: { id: tap.id, customerId }, select: { reference: true, status: true } });
+      if (!found) return void (await say(REPLIES.optionUnknown));
+      if (!(FINISHED_STATUSES as readonly CaseStatus[]).includes(found.status)) return void (await say(REPLIES.caseOpen));
+      reference = found.reference;
+    } else {
+      const sale = await this.prisma.sale.findFirst({ where: { id: tap.id, customerId }, select: { id: true, reference: true, amountDue: true, ticketStatus: true, segments: { orderBy: { departAt: 'asc' }, take: 1, select: { departAt: true } } } });
+      if (!sale) return void (await say(REPLIES.optionUnknown));
+      if (CLOSED_SALE_STATUSES.includes(sale.ticketStatus)) return void (await say(REPLIES.tripClosed));
+      if (tap.about === 'payment') {
+        if ((await ledgerBalance(this.prisma, sale)).outstanding.lte(0)) return void (await say(REPLIES.paymentSettled));
+      } else {
+        const departAt = sale.segments[0]?.departAt;
+        if (!departAt || !sameDeparture(tap.departAt, departAt)) return void (await say(REPLIES.tripMoved));
+        if (departAt <= new Date()) return void (await say(REPLIES.tripStarted));
+      }
+      reference = sale.reference;
+    }
+
+    const prefix = TOLD_PREFIX[tap.about](reference);
+    const problem = tap.kind === 'ready' ? 'change' : tap.kind === 'solved' ? 'unsolved' : null;
+    const earlier = problem && (await this.prisma.incomingMessage.findFirst({ where: { chatId, customerId, text: { startsWith: prefix } }, orderBy: { receivedAt: 'desc' }, select: { text: true } }));
+    const forInbox = !problem || (!!earlier && earlier.text === prefix + TOLD[problem]);
+    // Only answers given since this message was sent count as a repeat: the next reminder can be answered again.
+    if (!(await this.recordOnce(chatId, customerId, prefix + TOLD[tap.kind], prefix, new Date(Number(q.message.date ?? 0) * 1000), forInbox))) return REPLIES.answerRepeated;
+    structuredLog(this.log, 'log', 'customer answered a reminder', { chat: shortHash(chatId), customerId, reference, answer: tap.kind });
+    await this.tick(q, chatId);
+    return void (await say(REPLIES[tap.kind]));
+  }
+
+  /** "My trips": only in a chat that is linked and in use, since it shows bookings. */
+  private async onTrips(m: Record<string, any>, chatId: bigint) {
+    const who = await this.requester(m.from, chatId);
+    if (!who) return this.reply(chatId, REPLIES.notLinked);
+    const chat = await this.prisma.telegramChat.findUnique({ where: { chatId }, select: { isActive: true } });
+    if (!who.customerId || !chat?.isActive) return this.reply(chatId, REPLIES.tripsNeedLink, this.keyboardFor(who));
+    const now = new Date();
+    const sales = await this.prisma.sale.findMany({
+      where: { customerId: who.customerId, ticketStatus: { in: ACTIVE_TRIPS }, segments: { some: { arriveAt: { gt: now } } } },
+      select: { reference: true, pnr: true, ticketStatus: true, segments: { orderBy: { departAt: 'asc' }, select: { origin: true, destination: true, flightNo: true, departAt: true, arriveAt: true } } },
+    });
+    const next = (s: (typeof sales)[number]) => s.segments.find((x) => x.arriveAt > now)!.departAt.getTime();
+    sales.sort((a, b) => next(a) - next(b));
+    const url = portalPageUrl('trips');
+    const text = sales.length ? tripsText(sales.slice(0, MAX_TRIPS), sales.length > MAX_TRIPS) : REPLIES.noTrips;
+    return this.reply(chatId, `${text}${url ? `\n\nAll your bookings: ${url}` : ''}`, MENU_KEYBOARD);
+  }
+
+  /** "New flight request": the first question. Tapped again halfway, it starts over. */
+  private async onNewRequest(m: Record<string, any>, chatId: bigint) {
+    if (!(await this.requester(m.from, chatId))) return this.reply(chatId, REPLIES.notLinked);
+    const start = { id: randomUUID(), answers: [], lastMessageId: BigInt(m.message_id) };
+    const open = await this.prisma.telegramRequest.upsert({ where: { chatId }, create: { chatId, ...start }, update: start });
+    await this.reply(chatId, REPLIES.requestStart, MENU_KEYBOARD);
+    return this.askNext(chatId, open);
+  }
+
+  private askNext = (chatId: bigint, open: Pick<TelegramRequest, 'id' | 'answers'>) => this.reply(chatId, questionText(open.answers.length), questionKeyboard(open.id, open.answers.length));
+
+  private async onRequestTap(q: Record<string, any>, chatId: bigint, tap: NonNullable<ReturnType<typeof parseRequestTap>>): Promise<string | undefined> {
+    const open = await this.prisma.telegramRequest.findUnique({ where: { chatId } });
+    if (open?.id !== tap.requestId) return REPLIES.requestEnded; // also the second of two quick taps
+    if (tap.people === null) {
+      await this.prisma.telegramRequest.deleteMany({ where: { id: open.id } });
+      return void (await this.reply(chatId, REPLIES.requestCancelled, MENU_KEYBOARD));
+    }
+    if (open.answers.length !== QUESTIONS.length - 1) return REPLIES.requestEnded;
+    await this.tick(q, chatId);
+    return void (await this.onAnswer(q.from, chatId, open, String(tap.people), q.message.message_id));
+  }
+
+  private async onAnswer(from: Record<string, any>, chatId: bigint, open: TelegramRequest, answer: string, messageId: number) {
+    const answers = [...open.answers, answer.replace(/\s+/g, ' ').trim().slice(0, MAX_ANSWER)];
+    if (answers.length < QUESTIONS.length) {
+      return this.askNext(chatId, await this.prisma.telegramRequest.update({ where: { id: open.id }, data: { answers, lastMessageId: BigInt(messageId) } }));
+    }
+    const sent = await this.sendRequest(from, chatId, open.id, answers);
+    if (!sent) return;
+    return this.reply(chatId, sent.stored ? REPLIES.requestSent(answersText(answers)) : REPLIES.requestNotStored, this.keyboardFor(sent.who));
+  }
+
+  /** The request leaves the bot's notes and reaches the agents in one step, so it can be neither lost nor sent twice. */
+  private async sendRequest(from: Record<string, any>, chatId: bigint, id: string, answers: string[]) {
+    const who = await this.requester(from, chatId);
+    const text = requestText(answers);
+    const stored = await this.prisma.$transaction(async (tx) => {
+      if (!(await tx.telegramRequest.deleteMany({ where: { id } })).count || !who) return null;
+      if (!who.customerId) return (await this.contacts!.addMessage(chatId, text)).stored;
+      await tx.incomingMessage.create({ data: { chatId, customerId: who.customerId, text } });
+      return true;
+    });
+    if (stored === null || !who) return null;
+    if (who.customerId) await this.toInbox(who.customerId, text);
+    structuredLog(this.log, 'log', 'flight request from the bot', { chat: shortHash(chatId), customerId: who.customerId, answers: answers.length, stored });
+    return { who, stored };
+  }
+
+  /** The person went on to something else: what they already answered is sent on, somebody still wants to fly. */
+  private async leaveRequest(from: Record<string, any>, chatId: bigint) {
+    const open = await this.prisma.telegramRequest.findUnique({ where: { chatId } });
+    if (!open) return;
+    if (open.answers.length) await this.sendRequest(from, chatId, open.id, open.answers);
+    else await this.prisma.telegramRequest.deleteMany({ where: { id: open.id } });
   }
 
   /** Who a request comes from: a linked customer, or a person staff know only as a contact. Null for anyone else (a staff member's chat). */

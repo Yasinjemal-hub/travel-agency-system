@@ -217,6 +217,17 @@ model TelegramFile {
   @@map("telegram_files")
 }
 
+/// "New flight request" in the bot: the answers given so far. One open request per chat; removed when it is sent or cancelled.
+model TelegramRequest {
+  id            String   @id @default(uuid()) @db.Uuid
+  chatId        BigInt   @unique @map("chat_id")
+  answers       String[] @default([])
+  lastMessageId BigInt   @map("last_message_id") // the last message taken in: the same one handled again is not the next answer
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@map("telegram_requests")
+}
+
 // ─── Airports Lookup ───
 
 model Airport {

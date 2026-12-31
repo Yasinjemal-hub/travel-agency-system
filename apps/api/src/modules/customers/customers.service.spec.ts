@@ -27,6 +27,7 @@ describe('CustomersService (CUS-01, CUS-02, CUS-06)', () => {
       sale: { count: jest.fn().mockResolvedValue(0), groupBy: jest.fn().mockResolvedValue([]) },
       telegramChat: { findMany: jest.fn().mockResolvedValue([]), deleteMany: jest.fn() },
       telegramContact: { deleteMany: jest.fn() },
+      telegramRequest: { deleteMany: jest.fn() },
       inquiry: { deleteMany: jest.fn(), groupBy: jest.fn().mockResolvedValue([]) },
       supportCase: { deleteMany: jest.fn(), groupBy: jest.fn().mockResolvedValue([]) },
       notification: { deleteMany: jest.fn() },
@@ -299,6 +300,7 @@ describe('CustomersService (CUS-01, CUS-02, CUS-06)', () => {
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);
       expect(prisma.telegramChat.deleteMany).toHaveBeenCalled();
       expect(prisma.telegramContact.deleteMany).toHaveBeenCalledWith({ where: { chatId: { in: [555n] } } });
+      expect(prisma.telegramRequest.deleteMany).toHaveBeenCalledWith({ where: { chatId: { in: [555n] } } });
       expect(prisma.incomingMessage.deleteMany).toHaveBeenCalledWith({ where: { customerId: 'cust-1' } });
       expect(prisma.customer.delete).toHaveBeenCalledWith({ where: { id: 'cust-1' } });
       expect(prisma.auditLog.create.mock.calls[0][0].data).toMatchObject({ action: 'DELETE', after: null });

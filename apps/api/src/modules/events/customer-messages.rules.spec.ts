@@ -2,6 +2,7 @@ import { NotificationType } from '@prisma/client';
 import { customerEmailsFor } from './customer-emails.rules';
 import { AGENCY_SIGNATURE, customerMessagesFor, reminderKey } from './customer-messages.rules';
 import { EVENT, StoredEvent } from './event-types';
+import { parseBookingButton } from '../integrations/telegram/booking-buttons';
 import { renderEmail } from '../integrations/email/email-templates';
 
 const CUSTOMER = 'c0000000-0000-4000-8000-000000000001';
@@ -92,6 +93,18 @@ describe('which events message the customer (the approved set)', () => {
     const { subject, text } = renderEmail('notice', mail.data as never);
     expect(subject).toContain('SAL-2026-00001');
     for (const fact of ['ADD-DXB', '20 Dec 2026 at 08:00', 'PNR: ABCDEF']) expect(text).toContain(fact);
+  });
+
+  it('buttons: payment reminders and a resolved case have them, no other message does (staff replies share a type with the resolved notice)', () => {
+    const id = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
+    const kinds = (type: string, payload: any) => customerMessagesFor(ev(type, payload)).map((m) => m.buttons?.map((b) => parseBookingButton(b.data)?.kind));
+    expect(kinds(EVENT.PAYMENT_OVERDUE, { ...overdue, saleId: id })).toEqual([['paid', 'payhelp']]);
+    expect(kinds(EVENT.PAYMENT_REMINDER_UPCOMING, { ...overdue, saleId: id })).toEqual([['paid', 'payhelp']]);
+    expect(kinds(EVENT.SUPPORT_CASE_RESOLVED, { ...supportCase, caseId: id })).toEqual([['solved', 'unsolved']]);
+    expect(kinds(EVENT.PAYMENT_CONFIRMED, payment)).toEqual([undefined]);
+    expect(kinds(EVENT.SUPPORT_CASE_CREATED, supportCase)).toEqual([undefined]);
+    expect(kinds(EVENT.SUPPORT_CASE_RESPONSE_ADDED, { ...supportCase, response: 'x', commentId: 'c', isCustomerReply: false })).toEqual([undefined]);
+    expect(kinds(EVENT.SUPPORT_CASE_STATUS_CHANGED, { ...supportCase, newStatus: 'WAITING_FOR_CUSTOMER' })).toEqual([undefined]);
   });
 
   it('every other event sends nothing to the customer', () => {

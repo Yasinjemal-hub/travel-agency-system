@@ -9,6 +9,7 @@ function setup(over: { chat?: any; verify?: jest.Mock; staffVerify?: jest.Mock; 
   const prisma: any = {
     telegramChat: { findUnique: jest.fn().mockResolvedValue(over.chat ?? null), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     incomingMessage: { create: jest.fn().mockResolvedValue({}) },
+    telegramRequest: { findUnique: jest.fn().mockResolvedValue(null) },
   };
   const chats: any = { verify: over.verify ?? jest.fn().mockResolvedValue({}) };
   const staffLinks: any = { verify: over.staffVerify ?? jest.fn().mockResolvedValue({ userId: 'u1' }), forgetChat: jest.fn().mockResolvedValue({ count: 1 }) };

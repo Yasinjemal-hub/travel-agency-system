@@ -67,6 +67,7 @@ export class CustomerMessagesService {
           body: text.body,
           parseMode: text.parseMode,
           templateId: text.templateId,
+          ...(draft.buttons ? { buttons: draft.buttons as unknown as Prisma.InputJsonValue } : {}),
           status: skip ? NotificationStatus.SKIPPED : NotificationStatus.QUEUED,
           error: skip,
           failureKind: skip,

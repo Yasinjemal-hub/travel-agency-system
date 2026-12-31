@@ -1,4 +1,6 @@
 import { AGENCY_NAME } from '../integrations/telegram/telegram-templates';
+import { paymentButtons, resolvedButtons } from '../integrations/telegram/booking-buttons';
+import { MessageButton } from '../integrations/common/delivery-provider';
 import { NotificationType } from '@prisma/client';
 import {
   DepartureReminderPayload,
@@ -40,6 +42,8 @@ export interface CustomerMessageDraft {
    * is sent as it is.
    */
   templateData?: Record<string, string>;
+  /** Telegram only, under the message. Departure reminders get theirs when they are sent (see CustomerDeliveryService). */
+  buttons?: MessageButton[];
 }
 
 const TZ = 'Africa/Addis_Ababa';
@@ -162,6 +166,7 @@ export function customerMessagesFor(event: StoredEvent): CustomerMessageDraft[] 
             `Upcoming payment reminder: a balance of ${fmt(p.outstanding, p.currency)} for booking ${p.saleReference} ` +
             `is due on ${p.dueDate}. Please arrange your payment before the due date.\n\n${AGENCY_SIGNATURE}`,
           idempotencyKey: upcomingReminderKey(p.saleId, p.dueDate),
+          buttons: paymentButtons(p.saleId),
           templateData: { reference: p.saleReference, amount: fmt(p.outstanding, p.currency), due_date: p.dueDate },
           relatedType: 'sales',
           relatedId: p.saleId,
@@ -179,6 +184,7 @@ export function customerMessagesFor(event: StoredEvent): CustomerMessageDraft[] 
             `Reminder: a balance of ${fmt(p.outstanding, p.currency)} for booking ${p.saleReference} was due on ${p.dueDate}. ` +
             `Please complete your payment, or contact us if you have already paid.\n\n${AGENCY_SIGNATURE}`,
           idempotencyKey: reminderKey(p.saleId, p.sequence),
+          buttons: paymentButtons(p.saleId),
           templateData: { reference: p.saleReference, amount: fmt(p.outstanding, p.currency), due_date: p.dueDate },
           relatedType: 'sales',
           relatedId: p.saleId,
@@ -269,6 +275,7 @@ export function customerMessagesFor(event: StoredEvent): CustomerMessageDraft[] 
           type: NotificationType.SUPPORT_RESPONSE,
           body: `Your support request ${p.caseNumber} has been resolved. If the problem continues, reply to this chat and we will reopen it.\n\n${AGENCY_SIGNATURE}`,
           templateData: supportText(p.caseNumber, `Your support request ${p.caseNumber} has been resolved. If the problem continues, reply to this chat and we will reopen it.`),
+          buttons: resolvedButtons(p.caseId),
           idempotencyKey: `customer:${event.dedupeKey}`,
           relatedType: 'support_cases',
           relatedId: p.caseId,
