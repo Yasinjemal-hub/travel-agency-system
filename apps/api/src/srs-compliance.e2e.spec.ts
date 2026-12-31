@@ -1201,7 +1201,7 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
       const n = replies.length;
       await Promise.all([tap(a.chat, two), tap(a.chat, two)]);
       const whole = 'Route: Addis Ababa to Dubai\nDates: 12 March, return 20 March\nPassengers: 2';
-      expect(replies.slice(n)).toEqual([expect.objectContaining({ text: R.requestSent(whole), keyboard: MENU_KEYBOARD })]);
+      expect(replies.slice(n)).toEqual([expect.objectContaining({ text: R.requestSent(whole, true), keyboard: MENU_KEYBOARD })]);
       expect(notes.at(-1)).toBe(R.requestEnded);
       expect((await inbox(a.id)).slice(1)).toEqual([`New flight request\n${whole}`]);
       expect(await open()).toBeNull();
@@ -1243,12 +1243,41 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
       strangers.push(stranger);
       for (const t of [MENU.request, 'ADD to LHR', 'June', '1 adult']) await say(stranger, t);
       expect(await history(stranger)).toEqual(['New flight request\nRoute: ADD to LHR\nDates: June\nPassengers: 1 adult']);
+      expect(last().text).toBe(R.requestSent('Route: ADD to LHR\nDates: June\nPassengers: 1 adult', false));
       const staff = stranger + 1;
       await prisma.staffTelegramLink.create({ data: { userId: ids.support, chatId: BigInt(staff), telegramUserId: BigInt(staff) } as any });
       await say(staff, MENU.request);
       expect(last().text).toBe(R.notLinked);
       expect(await prisma.telegramRequest.count({ where: { chatId: BigInt(staff) } })).toBe(0);
       await prisma.staffTelegramLink.deleteMany({ where: { chatId: BigInt(staff) } });
+    });
+
+    it('a flight request somebody walks away from reaches staff by itself, once', async () => {
+      const { InboundWebhookService } = await import('./modules/integrations/telegram/inbound-webhook.service');
+      const sweep = () => app.get(InboundWebhookService).sendForgottenRequests();
+      const age = (chat: number) => prisma.$executeRaw`UPDATE telegram_requests SET updated_at = now() - interval '61 minutes' WHERE chat_id = ${BigInt(chat)}`;
+      const open = (chat: number) => prisma.telegramRequest.count({ where: { chatId: BigInt(chat) } });
+      const left = await person('Left');
+      const empty = await person('Empty');
+      const busy = await person('Busy');
+      const stranger = 6_300_000_000 + Math.floor(Math.random() * 1e8);
+      strangers.push(stranger);
+      for (const chat of [left.chat, empty.chat, busy.chat, stranger]) await say(chat, MENU.request);
+      for (const chat of [left.chat, busy.chat, stranger]) await say(chat, 'ADD to CAI');
+      for (const chat of [left.chat, empty.chat, stranger]) await age(chat);
+      const n = replies.length;
+      await Promise.all([sweep(), sweep()]);
+      await sweep();
+      const text = 'New flight request (not finished)\nRoute: ADD to CAI';
+      expect([await inbox(left.id), await inbox(empty.id), await inbox(busy.id), await history(stranger)]).toEqual([[text], [], [], [text]]);
+      expect(await Promise.all([left.chat, empty.chat, busy.chat, stranger].map(open))).toEqual([0, 0, 1, 0]);
+      expect((await prisma.telegramContact.findUniqueOrThrow({ where: { chatId: BigInt(stranger) } })).firstName).toBe('T');
+      expect(replies).toHaveLength(n); // nobody is written to out of the blue
+
+      await age(busy.chat); // back the next day with a new request: the old one is not lost
+      await say(busy.chat, MENU.request);
+      expect(await inbox(busy.id)).toEqual([text]);
+      expect(await open(busy.chat)).toBe(1);
     });
   });
 

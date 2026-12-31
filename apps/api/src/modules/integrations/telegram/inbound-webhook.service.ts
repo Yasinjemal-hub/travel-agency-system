@@ -56,6 +56,11 @@ export class InboundWebhookService {
     return { claimed: rows.length, processed, failed };
   }
 
+  /** Flight requests that were started in the bot and left. A failure must not hold up the updates waiting above. */
+  async sendForgottenRequests() {
+    await this.handler.sendForgotten().catch((e) => structuredLog(this.log, 'warn', 'unfinished flight requests not checked', { error: safeErrorMessage(e, 200) }));
+  }
+
   private claim(limit: number, now: Date) {
     const stuckBefore = new Date(now.getTime() - STUCK_MS);
     return this.prisma.$transaction(async (tx) => {

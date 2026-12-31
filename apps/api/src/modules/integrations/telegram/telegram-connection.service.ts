@@ -34,7 +34,10 @@ export class TelegramConnectionService implements OnApplicationBootstrap, OnModu
     if (!queueEnabled() || !t.enabled || !this.provider.api) return; // never under Jest, never when off
 
     // Durable processing of stored updates (covers a crash between "stored" and "handled") + housekeeping.
-    await this.queue.work(JOB_INBOUND, () => this.queue.pollFor(async () => (await this.inbound.processDue()).claimed, 50, 2));
+    await this.queue.work(JOB_INBOUND, async () => {
+      await this.inbound.sendForgottenRequests();
+      await this.queue.pollFor(async () => (await this.inbound.processDue()).claimed, 50, 2);
+    });
     await this.queue.schedule(JOB_INBOUND, '* * * * *');
 
     void this.connect(); // in the background: an unreachable Telegram must not hold up the start of the API

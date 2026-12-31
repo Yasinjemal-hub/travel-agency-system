@@ -75,14 +75,14 @@ export const REPLIES = {
   ready: 'Great, have a good trip! If anything changes, tap "I need a change" or write to us here.',
   change: 'We have told our travel team. Please write here what you would like to change, and an agent will reply to you.',
   solved: 'Thank you, we are glad it is solved.',
-  unsolved: 'We are sorry about that. We have told our support team. Please write here what is still wrong.',
+  unsolved: 'We are sorry about that. We have told our team. Please write here what is still wrong.',
   caseOpen: 'We are already working on this request. If you want to add something, just write it here.',
   /** "My trips". */
   noTrips: 'You have no upcoming trips with us. To plan one, tap "New flight request".',
   tripsNeedLink: 'We can show your trips here once this chat is linked to your customer profile. Please ask an agent here for your personal link.',
   /** "New flight request". */
   requestStart: 'Let us find you a flight. We will ask you three short questions, then send your answers to our travel team.',
-  requestSent: (answers: string) => `Thank you! We have sent your request to our travel team:\n\n${answers}\n\nThis is not a booking yet. An agent will reply to you here. If you want to add something, just write it.`,
+  requestSent: (answers: string, inChat: boolean) => `Thank you! We have sent your request to our travel team:\n\n${answers}\n\nThis is not a booking yet. An agent will ${inChat ? 'reply to you here' : 'contact you'}. If you want to add something, just write it.`,
   requestCancelled: 'Your request is cancelled. Nothing was sent.',
   requestEnded: 'This request has already ended. For a new one, tap "New flight request".',
   requestNotStored: 'Sorry, we have received many messages from you today and could not send this request. Please try again tomorrow, or wait for an agent to contact you.',
@@ -94,6 +94,7 @@ export const SHARE_PHONE_KEYBOARD = { keyboard: [[{ text: 'Share my phone number
 
 /** The same request again within this time is not told to staff twice. */
 const recently = () => new Date(Date.now() - 10 * 60_000);
+const expired = (r: TelegramRequest) => Date.now() - r.updatedAt.getTime() >= REQUEST_MS;
 /** The photos of one album arrive within seconds of each other. */
 const ALBUM_MS = 60_000;
 
@@ -161,8 +162,11 @@ export class TelegramUpdateHandler {
   async handle(update: Record<string, any>): Promise<void> {
     const chat = (update.message ?? update.callback_query?.message ?? update.my_chat_member)?.chat?.id;
     if (chat === undefined) return this.process(update);
-    const key = String(chat);
-    const turn = (this.busy.get(key) ?? Promise.resolve()).catch(() => undefined).then(() => this.process(update)); // a failure is its own update's
+    return this.inTurn(String(chat), () => this.process(update));
+  }
+
+  private async inTurn(key: string, work: () => Promise<void>): Promise<void> {
+    const turn = (this.busy.get(key) ?? Promise.resolve()).catch(() => undefined).then(work); // a failure is its own update's
     this.busy.set(key, turn);
     try {
       await turn;
@@ -182,7 +186,7 @@ export class TelegramUpdateHandler {
     const start = /^\/start(?:@\w+)?(?:\s+(\S+))?\s*$/.exec(text);
     const menu = menuButton(text);
     // A command or a menu button ends an unfinished flight request; what was answered so far still reaches the agents (starting over replaces it).
-    if (start || /^\/(help|stop)(?:@\w+)?\s*$/.test(text) || (menu && menu !== 'request')) await this.leaveRequest(m.from, chatId);
+    if (start || /^\/(help|stop)(?:@\w+)?\s*$/.test(text) || (menu && menu !== 'request')) await this.leaveRequest(chatId);
     if (start) return this.onStart(m, chatId, start[1]);
     if (/^\/help(?:@\w+)?\s*$/.test(text)) return this.onHelp(chatId);
     if (/^\/stop(?:@\w+)?\s*$/.test(text)) return this.onStop(chatId);
@@ -197,8 +201,8 @@ export class TelegramUpdateHandler {
 
     const open = await this.prisma.telegramRequest.findUnique({ where: { chatId } });
     if (open?.lastMessageId === BigInt(m.message_id)) return this.askNext(chatId, open); // the same message once more
-    if (open && Date.now() - open.updatedAt.getTime() < REQUEST_MS) return this.onAnswer(m.from, chatId, open, text, m.message_id);
-    if (open) await this.leaveRequest(m.from, chatId);
+    if (open && !expired(open)) return this.onAnswer(chatId, open, text, m.message_id);
+    if (open) await this.leaveRequest(chatId);
 
     const chat = await this.prisma.telegramChat.findUnique({ where: { chatId } });
     if (!chat || !chat.isVerified || !chat.customerId) {
@@ -240,7 +244,7 @@ export class TelegramUpdateHandler {
     const request = parseRequestTap(q.data);
     let note: string | undefined;
     try {
-      if (!request) await this.leaveRequest(q.from, chatId); // "write your question here" must not be answered by the next question
+      if (!request) await this.leaveRequest(chatId); // "write your question here" must not be answered by the next question
       note = await (request ? this.onRequestTap(q, chatId, request) : booking ? this.onBooking(q, chatId, booking) : time ? this.onCallTime(q, chatId, time) : this.onOffer(q, chatId));
     } finally {
       await this.telegram.api?.answerCallbackQuery(String(q.id), note).catch(() => undefined); // too old to answer: the chat message says it all
@@ -373,6 +377,8 @@ export class TelegramUpdateHandler {
   /** "New flight request": the first question. Tapped again halfway, it starts over. */
   private async onNewRequest(m: Record<string, any>, chatId: bigint) {
     if (!(await this.requester(m.from, chatId))) return this.reply(chatId, REPLIES.notLinked);
+    const old = await this.prisma.telegramRequest.findUnique({ where: { chatId } });
+    if (old && expired(old)) await this.leaveRequest(chatId); // given up long ago, not started over
     const start = { id: randomUUID(), answers: [], lastMessageId: BigInt(m.message_id) };
     const open = await this.prisma.telegramRequest.upsert({ where: { chatId }, create: { chatId, ...start }, update: start });
     await this.reply(chatId, REPLIES.requestStart, MENU_KEYBOARD);
@@ -390,22 +396,22 @@ export class TelegramUpdateHandler {
     }
     if (open.answers.length !== QUESTIONS.length - 1) return REPLIES.requestEnded;
     await this.tick(q, chatId);
-    return void (await this.onAnswer(q.from, chatId, open, String(tap.people), q.message.message_id));
+    return void (await this.onAnswer(chatId, open, String(tap.people), q.message.message_id));
   }
 
-  private async onAnswer(from: Record<string, any>, chatId: bigint, open: TelegramRequest, answer: string, messageId: number) {
+  private async onAnswer(chatId: bigint, open: TelegramRequest, answer: string, messageId: number) {
     const answers = [...open.answers, answer.replace(/\s+/g, ' ').trim().slice(0, MAX_ANSWER)];
     if (answers.length < QUESTIONS.length) {
       return this.askNext(chatId, await this.prisma.telegramRequest.update({ where: { id: open.id }, data: { answers, lastMessageId: BigInt(messageId) } }));
     }
-    const sent = await this.sendRequest(from, chatId, open.id, answers);
+    const sent = await this.sendRequest(chatId, open.id, answers);
     if (!sent) return;
-    return this.reply(chatId, sent.stored ? REPLIES.requestSent(answersText(answers)) : REPLIES.requestNotStored, this.keyboardFor(sent.who));
+    return this.reply(chatId, sent.stored ? REPLIES.requestSent(answersText(answers), !!sent.who.customerId) : REPLIES.requestNotStored, this.keyboardFor(sent.who));
   }
 
   /** The request leaves the bot's notes and reaches the agents in one step, so it can be neither lost nor sent twice. */
-  private async sendRequest(from: Record<string, any>, chatId: bigint, id: string, answers: string[]) {
-    const who = await this.requester(from, chatId);
+  private async sendRequest(chatId: bigint, id: string, answers: string[]) {
+    const who = await this.known(chatId);
     const text = requestText(answers);
     const stored = await this.prisma.$transaction(async (tx) => {
       if (!(await tx.telegramRequest.deleteMany({ where: { id } })).count || !who) return null;
@@ -419,24 +425,41 @@ export class TelegramUpdateHandler {
     return { who, stored };
   }
 
+  /** Requests nobody finished: staff get what was answered, even when the person never writes again. Runs every minute. */
+  async sendForgotten(): Promise<void> {
+    const rows = await this.prisma.telegramRequest.findMany({ where: { updatedAt: { lte: new Date(Date.now() - REQUEST_MS) } }, select: { chatId: true }, take: 50 });
+    for (const { chatId } of rows) {
+      await this.inTurn(String(chatId), async () => {
+        const open = await this.prisma.telegramRequest.findUnique({ where: { chatId } }); // answered in the meantime?
+        if (open && expired(open)) await this.leaveRequest(chatId);
+      }).catch((e) => structuredLog(this.log, 'warn', 'unfinished flight request not sent', { chat: shortHash(chatId), message: (e as Error).message }));
+    }
+  }
+
   /** The person went on to something else: what they already answered is sent on, somebody still wants to fly. */
-  private async leaveRequest(from: Record<string, any>, chatId: bigint) {
+  private async leaveRequest(chatId: bigint) {
     const open = await this.prisma.telegramRequest.findUnique({ where: { chatId } });
     if (!open) return;
-    if (open.answers.length) await this.sendRequest(from, chatId, open.id, open.answers);
+    if (open.answers.length) await this.sendRequest(chatId, open.id, open.answers);
     else await this.prisma.telegramRequest.deleteMany({ where: { id: open.id } });
   }
 
   /** Who a request comes from: a linked customer, or a person staff know only as a contact. Null for anyone else (a staff member's chat). */
   private async requester(from: Record<string, any>, chatId: bigint): Promise<{ customerId: string | null; phone: string | null } | null> {
     const chat = await this.prisma.telegramChat.findUnique({ where: { chatId } });
+    if (!(chat?.isVerified && chat.customerId) && !(await this.saveContact({ from }, chatId))) return null;
+    return (await this.known(chatId)) ?? { customerId: null, phone: null };
+  }
+
+  /** The same from what is stored already, changing nothing about the person. */
+  private async known(chatId: bigint): Promise<{ customerId: string | null; phone: string | null } | null> {
+    const chat = await this.prisma.telegramChat.findUnique({ where: { chatId } });
     if (chat?.isVerified && chat.customerId) {
       const customer = await this.prisma.customer.findUnique({ where: { id: chat.customerId }, select: { phone: true } });
       return { customerId: chat.customerId, phone: customer?.phone ?? null };
     }
-    if (!(await this.saveContact({ from }, chatId))) return null;
     const contact = await this.prisma.telegramContact.findUnique({ where: { chatId }, select: { phone: true } });
-    return { customerId: null, phone: contact?.phone ?? null };
+    return contact && { customerId: null, phone: contact.phone };
   }
 
   /** The menu for people it can serve; somebody who has not shared a number yet keeps that button instead. */
