@@ -743,6 +743,100 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
     expect(row.body).not.toContain('Ethiopian Airlines');
   });
 
+  it('INQ-05: the options arrive as buttons; a tap tells staff the choice once and changes nothing else', async () => {
+    const { ProviderRegistry } = await import('./modules/integrations/common/provider-registry');
+    const { TelegramProvider } = await import('./modules/integrations/telegram/telegram.provider');
+    const { TelegramUpdateHandler, REPLIES } = await import('./modules/integrations/telegram/telegram-update.handler');
+    const registry = app.get(ProviderRegistry);
+    const provider = app.get(TelegramProvider);
+    const before = { api: provider.api, registered: registry.get('TELEGRAM') };
+    const sent: any[] = [];
+    const replies: string[] = [];
+    const notes: Array<string | undefined> = [];
+    const keyboards: any[] = [];
+    let refuseHtml = true; // the plain-text resend of a refused template must keep its buttons
+    registry.register({ channel: 'TELEGRAM', name: 'fake', isEnabled: () => true, health: async () => ({ ok: true }), send: async (m: any) => {
+      if (m.format === 'html' && refuseHtml) { refuseHtml = false; throw new ProviderError('PERMANENT', 'x', { code: 'PARSE_ENTITIES' }); }
+      sent.push(m);
+      return { providerMessageId: '77' };
+    } });
+    (provider as any).api = { sendMessage: async (_c: string, t: string) => replies.push(t), answerCallbackQuery: async (_id: string, t?: string) => { notes.push(t); throw new Error('query is too old'); }, editButtons: async (_c: string, _m: number, k: any) => keyboards.push(k) };
+    try {
+      const c = await newCustomer('Taps');
+      const chat = await link(c.id);
+      const other = await link((await newCustomer('Other')).id);
+      const inq = (await call('POST', '/inquiries', 'agent', { customerId: c.id, assignedTo: ids.agent, tripType: 'ONE_WAY', origin: 'ADD', destination: 'DXB', travelDate: plus(30), adults: 2, channel: 'phone' })).body;
+      const dto = (airline: string, fareAdult: number) => ({ airline, flightNumbers: 'ET 600', departAt: `${plus(30)}T08:00:00.000Z`, arriveAt: `${plus(30)}T12:00:00.000Z`, stops: 0, travelClass: 'Economy', fareAdult, currency: 'ETB' });
+      await call('PATCH', `/inquiries/${inq.id}/status`, 'agent', { status: 'IN_PROGRESS' });
+      const a = (await call('POST', `/inquiries/${inq.id}/options`, 'agent', dto('Ethiopian Airlines', 150))).body;
+      const b = (await call('POST', `/inquiries/${inq.id}/options`, 'agent', dto('Emirates', 300))).body;
+
+      // the API answers are what they were: nothing about buttons
+      const KEYS = ['canSendViaTelegram', 'customerName', 'message', 'optionIds', 'recipientChatId', 'renderedText'];
+      expect(Object.keys((await call('GET', `/inquiries/${inq.id}/preview-options`, 'agent')).body).sort()).toEqual(KEYS);
+      const res = await call('POST', `/inquiries/${inq.id}/send-options`, 'agent');
+      expect([Object.keys(res.body).sort(), Object.keys(res.body.preview).sort()]).toEqual([['alreadyQueued', 'message', 'preview'], KEYS]);
+
+      await prisma.notification.updateMany({ where: { relatedId: inq.id }, data: { parseMode: 'HTML' } });
+      await app.get(CustomerDeliveryService).processDue(1000, new Date(Date.now() + 1000));
+      const message = sent.find((m) => m.address === String(chat.chatId));
+      expect(message.format).toBe('text');
+      expect(message.buttons.map((x: any) => x.text)).toEqual(['Option 1: 300 ETB, Ethiopian Airlines', 'Option 2: 600 ETB, Emirates']);
+
+      const sentAt = Math.floor(Date.now() / 1000) - 1;
+      const tap = (data: string, chatId = chat.chatId!, date = sentAt) =>
+        app.get(TelegramUpdateHandler).handle({ update_id: 1, callback_query: { id: 'q', data, from: { id: Number(chatId), is_bot: false }, message: { message_id: 77, date, chat: { id: Number(chatId), type: 'private' }, reply_markup: { inline_keyboard: message.buttons.map((x: any) => [{ text: x.text, callback_data: x.data }]) } } } });
+      const stored = async () => (await prisma.incomingMessage.findMany({ where: { customerId: c.id }, orderBy: { receivedAt: 'asc' } })).map((m) => m.text);
+      const [one, two] = message.buttons.map((x: any) => x.data as string);
+      const state = async () => JSON.stringify([await prisma.inquiry.findUnique({ where: { id: inq.id } }), await prisma.inquiryOption.findMany({ where: { inquiryId: inq.id }, orderBy: { id: 'asc' } }), await prisma.sale.count({ where: { customerId: c.id } })]);
+      const untouched = await state();
+
+      await Promise.all([tap(two), tap(two)]); // a double tap
+      const choice = await stored();
+      expect(choice).toHaveLength(1);
+      expect(choice[0]).toContain(`[${inq.reference}] I choose option 2: Emirates (ET 600)`);
+      expect(choice[0]).toContain('600 ETB');
+      expect((await prisma.message.findMany({ where: { senderCustomerId: c.id } })).map((m) => m.body)).toEqual(choice); // the agents' inbox
+      expect(replies).toHaveLength(1);
+      expect(replies[0]).toContain('not a booking yet');
+      expect([...notes].sort()).toEqual([REPLIES.optionRepeated, undefined]); // every tap is answered
+      expect(keyboards[0].flat().map((x: any) => x.text)).toEqual(['Option 1: 300 ETB, Ethiopian Airlines', '✅ Option 2: 600 ETB, Emirates']);
+
+      await tap(one); // changed their mind, and back again
+      await tap(two);
+      expect((await stored()).map((t) => /option (\d)/.exec(t)![1])).toEqual(['2', '1', '2']);
+      await tap(two, chat.chatId!, Math.floor(Date.now() / 1000) + 5); // the same offer sent again later
+      expect(await stored()).toHaveLength(4);
+
+      const last = () => replies.at(-1);
+      await tap(two, other.chatId!); // somebody else's option, invented data, an unknown chat
+      expect(last()).toBe(REPLIES.optionUnknown);
+      await tap('anything');
+      expect(last()).toBe(REPLIES.optionUnknown);
+      await tap(two, 4242n);
+      expect(last()).toBe(REPLIES.notLinked);
+      expect(await prisma.incomingMessage.count({ where: { chatId: { in: [other.chatId!, 4242n] } } })).toBe(0);
+      expect(await stored()).toHaveLength(4);
+      expect(await state()).toBe(untouched);
+
+      await prisma.inquiryOption.update({ where: { id: a.id }, data: { totalPrice: 999 } }); // corrected after it was sent
+      await tap(one);
+      expect(last()).toBe(REPLIES.optionOutdated);
+      expect((await stored()).at(-1)).toMatch(/option 1, but that offer has changed/);
+      expect((await stored()).at(-1)).not.toContain('999');
+      await prisma.inquiryOption.delete({ where: { id: b.id } });
+      await tap(two);
+      expect(last()).toBe(REPLIES.optionUnknown);
+      await prisma.inquiry.update({ where: { id: inq.id }, data: { status: 'CANCELLED' } });
+      await tap(one);
+      expect(last()).toBe(REPLIES.optionClosed);
+      expect(await stored()).toHaveLength(5);
+    } finally {
+      registry.register(before.registered ?? provider);
+      (provider as any).api = before.api;
+    }
+  });
+
   // ───────────── USR-04 / SEC-03: chats ─────────────
 
   describe('chats: agents work with their own and unassigned ones', () => {

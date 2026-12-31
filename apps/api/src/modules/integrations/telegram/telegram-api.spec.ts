@@ -93,7 +93,16 @@ describe('Telegram API calls', () => {
       body = JSON.parse(init.body!);
       return reply(200, { ok: true, result: true });
     }).setWebhook('https://x.example.com/hook', 'secret-secret-secret');
-    expect(body).toMatchObject({ url: 'https://x.example.com/hook', secret_token: 'secret-secret-secret', allowed_updates: ['message', 'my_chat_member'] });
+    expect(body).toMatchObject({ url: 'https://x.example.com/hook', secret_token: 'secret-secret-secret', allowed_updates: ['message', 'my_chat_member', 'callback_query'] });
+  });
+
+  it('long polling asks for the same update types, or tapped buttons would never arrive', async () => {
+    let body: any;
+    await apiWith((_u, init) => {
+      body = JSON.parse(init.body!);
+      return reply(200, { ok: true, result: [] });
+    }).getUpdates(undefined, 1);
+    expect(body.allowed_updates).toEqual(['message', 'my_chat_member', 'callback_query']);
   });
 });
 
@@ -117,6 +126,19 @@ describe('TelegramProvider', () => {
   it('sends the title and body; the provider message id comes back as a string', async () => {
     const { p } = make();
     expect(await p.send({ deliveryId: 'd1', channel: 'TELEGRAM', address: '123', title: 'Title', body: 'Body', format: 'text' })).toEqual({ providerMessageId: '9' });
+  });
+
+  it('shows one button per row; a message without buttons is sent exactly as before', async () => {
+    const bodies: any[] = [];
+    const { p } = make(true, (_u, init) => {
+      bodies.push(JSON.parse(init.body!));
+      return reply(200, { ok: true, result: { message_id: 9 } });
+    });
+    const m = { deliveryId: 'd1', channel: 'TELEGRAM' as const, address: '123', body: 'Body', format: 'text' as const };
+    await p.send({ ...m, buttons: [{ text: 'A', data: 'a' }, { text: 'B', data: 'b' }] });
+    await p.send(m);
+    expect(bodies[0].reply_markup).toEqual({ inline_keyboard: [[{ text: 'A', callback_data: 'a' }], [{ text: 'B', callback_data: 'b' }]] });
+    expect(bodies[1]).toEqual({ chat_id: '123', text: 'Body', disable_web_page_preview: true });
   });
 
   it('truncates text to Telegram\'s 4096-character limit', () => {

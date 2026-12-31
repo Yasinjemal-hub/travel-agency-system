@@ -697,6 +697,8 @@ model Notification {
   body              String              @db.Text
   // TEXT: plain body; HTML: rendered from a template with every value escaped (sent with Telegram parse_mode HTML).
   parseMode         String              @default("TEXT") @map("parse_mode") @db.VarChar(10)
+  // Telegram only: [{ text, data }], one button per row under the message.
+  buttons           Json?               @db.JsonB
   status            NotificationStatus  @default(QUEUED)
   scheduledFor      DateTime?           @map("scheduled_for") @db.Timestamptz
   sentAt            DateTime?           @map("sent_at") @db.Timestamptz

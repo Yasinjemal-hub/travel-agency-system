@@ -6,6 +6,7 @@ import { structuredLog } from '../../../common/logging/structured-log';
 import { withCorrelation } from '../../../common/correlation/correlation';
 import { asProviderError, ProviderError } from '../../integrations/common/provider-error';
 import { ProviderRegistry } from '../../integrations/common/provider-registry';
+import { MessageButton } from '../../integrations/common/delivery-provider';
 import { recordEvent } from '../../events/record-event';
 import { EVENT } from '../../events/event-types';
 import { CLOSED_SALE_STATUSES } from '../../sales/sale-status-machine';
@@ -280,7 +281,7 @@ export class CustomerDeliveryService {
         await this.throttle.acquire(address);
         // TPL-05: a template-rendered row is HTML (every value escaped at render time); everything else is plain text.
         const html = row.parseMode === 'HTML';
-        outbound = { deliveryId: row.id, correlationId: row.correlationId, channel: NotificationChannel.TELEGRAM, address, body: row.body, format: html ? 'html' : 'text' };
+        outbound = { deliveryId: row.id, correlationId: row.correlationId, channel: NotificationChannel.TELEGRAM, address, body: row.body, format: html ? 'html' : 'text', ...(row.buttons ? { buttons: row.buttons as unknown as MessageButton[] } : {}) };
         try {
           sent = await provider.send(outbound);
         } catch (e) {

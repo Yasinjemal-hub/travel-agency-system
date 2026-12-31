@@ -38,7 +38,8 @@ export class TelegramProvider implements DeliveryProvider, OnModuleInit {
     if (!this.api || !this.isEnabled()) throw new ProviderError('PERMANENT', 'telegram is not configured', { code: 'NOT_CONFIGURED' });
     if (!/^-?\d{1,20}$/.test(message.address)) throw new ProviderError('RECIPIENT_UNREACHABLE', 'invalid telegram chat id', { code: 'BAD_ADDRESS' });
     const text = truncateForTelegram(message.title ? `${message.title}\n\n${message.body}` : message.body);
-    const sent = await this.api.sendMessage(message.address, text, message.format === 'html');
+    const keyboard = message.buttons?.length ? { inline_keyboard: message.buttons.map((b) => [{ text: b.text, callback_data: b.data }]) } : undefined;
+    const sent = await this.api.sendMessage(message.address, text, message.format === 'html', keyboard);
     return { providerMessageId: String(sent.message_id) };
   }
 

@@ -1,5 +1,11 @@
 import { NotificationChannel } from '@prisma/client';
 
+/** A button under a message; `data` comes back when it is tapped (Telegram allows 64 bytes). */
+export interface MessageButton {
+  text: string;
+  data: string;
+}
+
 /** What a provider is asked to send. The delivery layer has already resolved the address, rendered and escaped the text. */
 export interface OutboundMessage {
   /** Idempotency handle (also used as the e-mail Message-ID). */
@@ -13,6 +19,8 @@ export interface OutboundMessage {
   format: 'text' | 'html';
   /** E-mail only: a complete HTML document sent alongside `body` (the plain-text alternative). Other channels ignore it. */
   html?: string;
+  /** Telegram only: one button per row. */
+  buttons?: MessageButton[];
 }
 
 export interface DeliveryOutcome {

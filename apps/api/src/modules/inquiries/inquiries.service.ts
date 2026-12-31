@@ -16,6 +16,7 @@ import { recordEvent } from '../events/record-event';
 import { EVENT } from '../events/event-types';
 import { createHash, randomUUID } from 'crypto';
 import { ReferenceService } from '../../common/references/reference.service';
+import { customerConditions, optionButtons } from './option-buttons';
 import { readLegs, routeOf, validateLegs, type TripLeg } from './trip-legs';
 import { hasPermission } from '../../common/constants/permissions.matrix';
 import { SalesService } from '../sales/sales.service';
@@ -174,7 +175,7 @@ function parseJson(v: string | null): Record<string, unknown> | null {
 }
 
 /** The price-override note is kept with the conditions for staff; the customer never sees it. */
-export const customerConditions = (c: string | null) => (c ?? '').replace(/\n?\[Price override: [^\n]*\]$/, '').trim();
+export { customerConditions };
 
 @Injectable()
 export class InquiriesService {
@@ -879,7 +880,7 @@ export class InquiriesService {
       customerName: inquiry.customer.fullName,
       recipientChatId: canSendViaTelegram ? chat!.chatId!.toString() : null,
       optionIds: chosen.map((o) => o.id),
-      outgoing: text,
+      outgoing: { ...text, buttons: optionButtons(chosen) },
     };
   }
 
@@ -926,6 +927,7 @@ export class InquiriesService {
           subject: `Flight options ${routeOf(inquiry).replace(/ - /g, ' → ')} (${inquiry.reference})`.slice(0, 200),
           body: outgoing.body,
           parseMode: outgoing.parseMode,
+          buttons: outgoing.buttons as unknown as Prisma.InputJsonValue,
           templateId: outgoing.templateId,
           status: 'QUEUED',
           relatedType: 'inquiry',

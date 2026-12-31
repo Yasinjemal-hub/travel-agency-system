@@ -7,6 +7,9 @@ import { contactPhone, TelegramContactsService } from '../../telegram-chats/tele
 import { TOKEN_RE } from '../../telegram-chats/telegram-chat-rules';
 import { IntegrationsConfig } from '../common/integrations.config';
 import { STAFF_PAYLOAD_PREFIX, StaffTelegramLinkService } from '../common/staff-telegram-link.service';
+import { CHOICE_PREFIX, choiceText, parseOptionButton, stillOffered } from '../../inquiries/option-buttons';
+import { isClosedStatus } from '../../inquiries/inquiry-status-machine';
+import { lockInquiryRow } from '../../inquiries/options-delivered';
 import { TelegramProvider } from './telegram.provider';
 import { AGENCY_NAME } from './telegram-templates';
 import { TelegramRegistrationService } from '../../customer-portal/telegram-registration.service';
@@ -38,6 +41,12 @@ export const REPLIES = {
   contactReceived: 'Thank you, our travel agents can see your message. Please tap "Share my phone number" below if you have not done so yet, so that an agent can contact you.',
   phoneSaved: 'Thank you! An agent will contact you on this number.',
   phoneNotYours: 'Please use the "Share my phone number" button to send your own number.',
+  /** INQ-05: the answers to a tapped price option. A choice is a message to the agent, never a booking. */
+  optionChosen: (choice: string) => `Thank you! You chose ${choice}\n\nThis is not a booking yet. An agent will confirm the seats and the price with you here. To change your mind, tap another option.`,
+  optionOutdated: 'This offer has changed or expired. We have told our travel team, and an agent will send you a new one here.',
+  optionClosed: 'This request is already completed or closed. If you need anything, just write to us here.',
+  optionUnknown: 'This option is no longer available. Please write to us here and an agent will help you.',
+  optionRepeated: 'We already have this choice.',
   askAgency: `Welcome to ${AGENCY_NAME}. To link this chat, please contact the agency for a new link.`,
 } as const;
 
@@ -78,6 +87,7 @@ const mapVerifyError = (e: any): string => {
  *  - /start <token>         link a customer (existing verification) or a staff member (`staff_` tokens)
  *  - any text from a linked customer -> stored as an incoming message for the agents
  *  - /start, text or a shared phone number from anyone else -> kept as a Telegram contact for staff (CR-002)
+ *  - a tapped price option     -> stored as the customer's message, for the agents to act on (INQ-05)
  *  - the user blocked / removed the bot -> that chat is marked unreachable (no more sends)
  */
 @Injectable()
@@ -98,6 +108,7 @@ export class TelegramUpdateHandler {
 
   async handle(update: Record<string, any>): Promise<void> {
     if (update.my_chat_member) return this.onMembership(update.my_chat_member);
+    if (update.callback_query) return this.onButton(update.callback_query);
     const m = update.message;
     if (!m || m.chat?.type !== 'private' || !m.from || m.from.is_bot) return; // only private chats with real people
     const text: string = typeof m.text === 'string' ? m.text : '';
@@ -139,6 +150,66 @@ export class TelegramUpdateHandler {
     // run, the customer still gets the plain receipt: the message is stored for the agents and must not go unanswered.
     if (isNew === true) await this.reply(chatId, REPLIES.conversationStarted);
     else if (isNew === null) await this.reply(chatId, REPLIES.received);
+  }
+
+  /** A tapped button. Telegram shows a waiting sign on it until it is answered, so it is answered whatever happens. */
+  private async onButton(q: Record<string, any>) {
+    if (q.message?.chat?.type !== 'private' || !q.from || q.from.is_bot) return;
+    let note: string | undefined;
+    try {
+      note = await this.onOption(q, BigInt(q.message.chat.id));
+    } finally {
+      await this.telegram.api?.answerCallbackQuery(String(q.id), note).catch(() => undefined); // too old to answer: the chat message says it all
+    }
+  }
+
+  /**
+   * INQ-05: the customer tapped a price option. The button's data only says which option: whether it is theirs and still on
+   * offer is read from the database. The choice reaches the agents as the customer's message; the inquiry, the option and
+   * the sale are not touched, staff do that. Returns a short note for the customer's screen when nothing new was said.
+   */
+  private async onOption(q: Record<string, any>, chatId: bigint): Promise<string | undefined> {
+    const chat = await this.prisma.telegramChat.findUnique({ where: { chatId } });
+    if (!chat?.isVerified || !chat.customerId) return void (await this.reply(chatId, REPLIES.notLinked));
+    const customerId = chat.customerId;
+
+    const tapped = parseOptionButton(q.data);
+    const option = tapped && (await this.prisma.inquiryOption.findUnique({ where: { id: tapped.optionId }, include: { inquiry: { select: { customerId: true, reference: true, status: true } } } }));
+    if (!option || option.inquiry.customerId !== customerId) return void (await this.reply(chatId, REPLIES.optionUnknown));
+    const { reference, status } = option.inquiry;
+    if (isClosedStatus(status)) return void (await this.reply(chatId, REPLIES.optionClosed));
+
+    const valid = stillOffered(option, tapped!.terms);
+    const text = choiceText(reference, tapped!.number, option, valid);
+    // Two quick taps are two updates that may be handled at the same time: under the lock the second one sees the first.
+    // Only choices made since this message was sent count as a repeat: the same offer sent again later can be chosen again.
+    const since = new Date(Number(q.message.date ?? 0) * 1000);
+    const isNew = await this.prisma.$transaction(async (tx) => {
+      await lockInquiryRow(tx, option.inquiryId);
+      const last = await tx.incomingMessage.findFirst({ where: { chatId, customerId, receivedAt: { gte: since }, text: { startsWith: CHOICE_PREFIX(reference) } }, orderBy: { receivedAt: 'desc' }, select: { text: true } });
+      if (last?.text === text) return false;
+      await tx.incomingMessage.create({ data: { chatId, customerId, text, receivedAt: new Date() } });
+      return true;
+    });
+    if (!isNew) return REPLIES.optionRepeated;
+
+    try {
+      await this.conversations?.handleInboundTelegram(customerId, text);
+    } catch (err: any) {
+      this.log.error(`Unified conversation error for a chosen option: ${err.message}`);
+    }
+    structuredLog(this.log, 'log', 'customer chose a price option', { chat: shortHash(chatId), customerId, inquiryId: option.inquiryId, valid });
+    if (!valid) return void (await this.reply(chatId, REPLIES.optionOutdated));
+    await this.tick(q, chatId);
+    return void (await this.reply(chatId, REPLIES.optionChosen(text.slice(CHOICE_PREFIX(reference).length + 'I choose '.length))));
+  }
+
+  /** Marks the chosen button. The others stay, so the customer can still change their mind. */
+  private async tick(q: Record<string, any>, chatId: bigint) {
+    const rows = q.message.reply_markup?.inline_keyboard;
+    if (!Array.isArray(rows)) return;
+    const marked = rows.map((row: any[]) => row.map((b) => ({ ...b, text: `${b.callback_data === q.data ? '✅ ' : ''}${String(b.text).replace(/^✅ /, '')}` })));
+    await this.telegram.api?.editButtons(chatId.toString(), q.message.message_id, marked).catch(() => undefined); // only a decoration
   }
 
   /** CR-002: remembers who wrote. False when contacts are not kept here, or for a staff member's own chat. */

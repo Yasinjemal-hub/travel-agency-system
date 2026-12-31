@@ -14,6 +14,9 @@ interface TelegramResponse<T> {
   parameters?: { retry_after?: number };
 }
 
+/** The update types we handle; `callback_query` is a tapped button. */
+const ALLOWED_UPDATES = ['message', 'my_chat_member', 'callback_query'];
+
 /** Descriptions Telegram uses when the RECIPIENT is gone (as opposed to our request being wrong). */
 const UNREACHABLE = /(bot was blocked|user is deactivated|chat not found|bot was kicked|have no rights to send|PEER_ID_INVALID|chat_write_forbidden)/i;
 
@@ -72,12 +75,21 @@ export class TelegramApi {
     });
   }
 
+  /** Ends the waiting sign on a tapped button; `text` shows for a moment on the customer's screen. */
+  answerCallbackQuery(id: string, text?: string) {
+    return this.call<boolean>('answerCallbackQuery', { callback_query_id: id, ...(text ? { text } : {}) });
+  }
+
+  editButtons(chatId: string, messageId: number, inlineKeyboard: unknown[][]) {
+    return this.call<unknown>('editMessageReplyMarkup', { chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: inlineKeyboard } });
+  }
+
   getMe() {
     return this.call<{ id: number; username?: string }>('getMe', {}, 8_000);
   }
 
   setWebhook(url: string, secretToken: string) {
-    return this.call<boolean>('setWebhook', { url, secret_token: secretToken, allowed_updates: ['message', 'my_chat_member'], drop_pending_updates: false });
+    return this.call<boolean>('setWebhook', { url, secret_token: secretToken, allowed_updates: ALLOWED_UPDATES, drop_pending_updates: false });
   }
 
   deleteWebhook() {
@@ -86,6 +98,6 @@ export class TelegramApi {
 
   /** Long polling: Telegram holds the request open for `timeoutSeconds`; our own timeout must be longer. */
   getUpdates(offset: number | undefined, timeoutSeconds: number) {
-    return this.call<Array<Record<string, any>>>('getUpdates', { offset, timeout: timeoutSeconds, allowed_updates: ['message', 'my_chat_member'] }, (timeoutSeconds + 10) * 1000);
+    return this.call<Array<Record<string, any>>>('getUpdates', { offset, timeout: timeoutSeconds, allowed_updates: ALLOWED_UPDATES }, (timeoutSeconds + 10) * 1000);
   }
 }
