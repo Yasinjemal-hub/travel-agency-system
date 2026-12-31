@@ -36,3 +36,15 @@ describe('ConversationEventsService: who receives a live event', () => {
     expect(got[0]).not.toContain('a1');
   });
 });
+
+describe('a message that came from Telegram', () => {
+  it('reaches an open inbox: its Telegram id is a bigint, which used to end the stream', () => {
+    const events = new ConversationEventsService();
+    const got: any[] = [];
+    const failed = jest.fn();
+    events.streamForConversation('c1').subscribe({ next: (m) => got.push(JSON.parse(m.data as string)), error: failed });
+    for (const id of [5n, 6n]) events.publish({ type: 'message.created', conversationId: 'c1', customerId: 'x', assignedTo: null, data: { message: { telegramMessageId: id } }, timestamp: '' } as any);
+    expect(got.map((e) => e.data.message.telegramMessageId)).toEqual(['5', '6']);
+    expect(failed).not.toHaveBeenCalled();
+  });
+});

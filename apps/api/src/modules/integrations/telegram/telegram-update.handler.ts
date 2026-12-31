@@ -121,7 +121,27 @@ export class TelegramUpdateHandler {
     @Optional() private readonly contacts?: TelegramContactsService,
   ) {}
 
+  /** The last update of each chat that is still being handled. */
+  private readonly busy = new Map<string, Promise<void>>();
+
+  /**
+   * One chat's updates are handled one after the other, in the order they came: the photos of an album arrive as requests at
+   * the same moment, and side by side each could open a chat of its own.
+   */
   async handle(update: Record<string, any>): Promise<void> {
+    const chat = (update.message ?? update.callback_query?.message ?? update.my_chat_member)?.chat?.id;
+    if (chat === undefined) return this.process(update);
+    const key = String(chat);
+    const turn = (this.busy.get(key) ?? Promise.resolve()).catch(() => undefined).then(() => this.process(update)); // a failure is its own update's
+    this.busy.set(key, turn);
+    try {
+      await turn;
+    } finally {
+      if (this.busy.get(key) === turn) this.busy.delete(key);
+    }
+  }
+
+  private async process(update: Record<string, any>): Promise<void> {
     if (update.my_chat_member) return this.onMembership(update.my_chat_member);
     if (update.callback_query) return this.onButton(update.callback_query);
     const m = update.message;

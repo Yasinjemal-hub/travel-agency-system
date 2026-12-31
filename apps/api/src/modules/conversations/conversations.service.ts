@@ -849,7 +849,8 @@ export class ConversationsService {
         },
       });
 
-      if (fileId) await tx.telegramFile.update({ where: { id: fileId }, data: { messageId: msg.id } });
+      // Part of the live event too, so an open inbox shows the file at once.
+      const file = fileId ? await tx.telegramFile.update({ where: { id: fileId }, data: { messageId: msg.id }, select: FILE_FIELDS }) : null;
 
       await tx.conversation.update({
         where: { id: conv!.id },
@@ -861,7 +862,7 @@ export class ConversationsService {
         },
       });
 
-      return msg;
+      return file ? { ...msg, file } : msg;
     });
 
     // Emit real-time event to agent & customer streams

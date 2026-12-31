@@ -198,6 +198,17 @@ describe('TelegramUpdateHandler', () => {
     });
   });
 
+  it('one chat is handled in order, a failed update does not hold up the next, and nothing is kept afterwards', async () => {
+    const order: string[] = [];
+    const conversations = { handleInboundTelegram: jest.fn(async (_c: string, text: string) => { if (text === 'a') await new Promise((r) => setTimeout(r, 30)); order.push(text); return { isNew: false }; }) };
+    const { handler, prisma } = setup({ chat: { isVerified: true, customerId: 'c' }, conversations });
+    prisma.incomingMessage.create.mockRejectedValueOnce(new Error('db down'));
+    const results = await Promise.allSettled(['a', 'b', 'c'].map((t) => handler.handle(msg(t))));
+    expect(order).toEqual(['a', 'b', 'c']);
+    expect(results.map((r) => r.status)).toEqual(['rejected', 'fulfilled', 'fulfilled']);
+    expect((handler as any).busy.size).toBe(0);
+  });
+
   describe('updates that are ignored', () => {
     it.each([
       ['group chats', msg('hi', { chat: { id: -100, type: 'group' } })],

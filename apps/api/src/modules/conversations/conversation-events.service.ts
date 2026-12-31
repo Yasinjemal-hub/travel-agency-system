@@ -15,7 +15,7 @@ export interface ConversationEvent {
   timestamp: string;
 }
 
-const toMessage = ({ assignedTo: _to, previousAssignedTo: _from, ...e }: ConversationEvent) => ({ data: JSON.stringify(e) }) as MessageEvent;
+const toMessage = ({ assignedTo: _to, previousAssignedTo: _from, ...e }: ConversationEvent) => ({ data: JSON.stringify(e, (_k, v) => (typeof v === 'bigint' ? v.toString() : v)) }) as MessageEvent; // Telegram message ids are bigint
 
 const reaches = (e: ConversationEvent, staff: StaffActor) =>
   canSeeConversation(staff, e.assignedTo) || (e.previousAssignedTo !== undefined && canSeeConversation(staff, e.previousAssignedTo));

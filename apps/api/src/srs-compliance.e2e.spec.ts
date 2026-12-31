@@ -918,6 +918,21 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
       expect(last().text).toBe(REPLIES.fileTooBig);
       expect((await stored(chat)).slice(3)).toEqual(['[Photo] my passport', '[Photo]', '[File: ticket.pdf]', '[File: old.pdf]', '[Video, too large to receive]']);
 
+      // live, the photos of an album arrive as requests at the same moment: still one chat, one answer
+      const d = await newCustomer('Album');
+      const dChat = Number((await link(d.id)).chatId);
+      const m = replies.length;
+      const { TelegramUpdateHandler } = await import('./modules/integrations/telegram/telegram-update.handler');
+      const { ConversationEventsService } = await import('./modules/conversations/conversation-events.service');
+      const live: any[] = [];
+      const publish = jest.spyOn(app.get(ConversationEventsService), 'publish').mockImplementation((e: any) => void live.push(e.data.message));
+      await Promise.all([1, 2, 3, 4].map((i) => app.get(TelegramUpdateHandler).handle(write(dChat, { photo: [{ file_id: `d${i}` }], media_group_id: 'd' }))));
+      publish.mockRestore();
+      expect(live.map((x) => Object.keys(x.file).sort())).toEqual(Array(4).fill(['fileName', 'id', 'kind', 'sizeBytes'])); // an open inbox shows them at once
+      expect(replies.slice(m).map((r) => r.text)).toEqual([REPLIES.fileReceived]);
+      expect(await prisma.conversation.count({ where: { customerId: d.id } })).toBe(1);
+      expect((await prisma.message.findMany({ where: { senderCustomerId: d.id }, orderBy: { createdAt: 'asc' }, include: { file: true } })).map((x) => x.file?.fileId)).toEqual(['d1', 'd2', 'd3', 'd4']);
+
       const conv = await prisma.conversation.findFirstOrThrow({ where: { customerId: c.id } });
       const opened = await call('GET', `/conversations/${conv.id}`, 'manager');
       const files = opened.body.messages.filter((m: any) => m.file).map((m: any) => m.file);
