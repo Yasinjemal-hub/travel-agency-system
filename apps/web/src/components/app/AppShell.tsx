@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/auth/AuthProvider';
+import { AirlineNames } from '@/components/app/AirlineNames';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import {
@@ -194,6 +195,7 @@ export default function AppShell() {
         {/* Main Canvas */}
         <main id="main" tabIndex={-1} className="relative min-w-0 flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto outline-none">
           <Outlet />
+          <AirlineNames />
         </main>
       </div>
     </div>

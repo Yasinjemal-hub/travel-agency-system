@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { DatePicker } from '@/components/app/DatePickers';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { AIRLINE_LIST } from '@/components/app/AirlineNames';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -100,7 +101,7 @@ export default function BroadcastDialog({ onClose }: { onClose: (sent: boolean) 
                   <Field label="Flying to" hint="Airport code, e.g. DXB">
                     {(fid) => <Input id={fid} maxLength={3} className="font-mono uppercase" value={aud.destination} onChange={(e) => change({ destination: e.target.value })} />}
                   </Field>
-                  <Field label="Airline">{(fid) => <Input id={fid} maxLength={100} value={aud.airline} onChange={(e) => change({ airline: e.target.value })} />}</Field>
+                  <Field label="Airline">{(fid) => <Input id={fid} list={AIRLINE_LIST} maxLength={100} value={aud.airline} onChange={(e) => change({ airline: e.target.value })} />}</Field>
                   <label className="flex items-center gap-3 text-sm sm:col-span-2">
                     <Switch checked={aud.upcomingOnly} onCheckedChange={(v: boolean) => change({ upcomingOnly: v })} /> Only flights that have not left yet
                   </label>

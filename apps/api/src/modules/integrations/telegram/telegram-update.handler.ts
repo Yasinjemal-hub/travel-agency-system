@@ -237,15 +237,30 @@ export class TelegramUpdateHandler {
     return this.reply(chatId, REPLIES.stopped);
   }
 
-  /** `my_chat_member`: the person blocked the bot (kicked) or left. Nothing may be sent to that chat any more. */
+  /** `my_chat_member`: the person blocked the bot (kicked) or left: nothing may be sent any more. Unblocking (member) undoes it. */
   private async onMembership(change: Record<string, any>) {
     if (change.chat?.type !== 'private') return;
     const status = change.new_chat_member?.status;
-    if (status !== 'kicked' && status !== 'left') return;
     const chatId = BigInt(change.chat.id);
+    if (status === 'member') return this.onUnblocked(chatId);
+    if (status !== 'kicked' && status !== 'left') return;
     await this.prisma.telegramChat.updateMany({ where: { chatId }, data: { status: 'blocked', isActive: false } });
     await this.staffLinks.forgetChat(chatId);
     structuredLog(this.log, 'log', 'telegram chat marked unreachable', { chat: shortHash(chatId) });
+  }
+
+  /** The customer is still linked, so messages go out again; a chat that staff switched off stays off until staff switch it on. */
+  private async onUnblocked(chatId: bigint) {
+    const chat = await this.prisma.telegramChat.findUnique({ where: { chatId } });
+    if (!chat?.isVerified || !chat.customerId || chat.status !== 'blocked') return;
+    const staff = await this.prisma.auditLog.findFirst({
+      where: { entityType: 'telegram_chats', entityId: chat.id, action: { in: ['TELEGRAM_ACTIVATED', 'TELEGRAM_DEACTIVATED'] } },
+      orderBy: { createdAt: 'desc' },
+      select: { action: true },
+    });
+    if (staff?.action === 'TELEGRAM_DEACTIVATED') return;
+    await this.prisma.telegramChat.updateMany({ where: { id: chat.id, status: 'blocked' }, data: { status: 'active', isActive: true } });
+    structuredLog(this.log, 'log', 'telegram chat reachable again', { chat: shortHash(chatId) });
   }
 
   /** A reply is a courtesy: if it fails, the update itself was still handled and must not be retried. */

@@ -8,6 +8,7 @@ import { useAuth } from '@/auth/AuthProvider';
 import { DatePicker } from '@/components/app/DatePickers';
 import { FormActions, FormSection, SubmitButton } from '@/components/app/FormSection';
 import { PageHeader } from '@/components/app/PageHeader';
+import { PhoneInput } from '@/components/app/PhoneInput';
 import { ErrorState } from '@/components/app/States';
 import { Button } from '@/components/ui/button';
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
@@ -196,9 +197,9 @@ export default function CustomerFormPage() {
                     Phone <span className="text-destructive">*</span>
                   </FormLabel>
                   <FormControl>
-                    <Input type="tel" inputMode="tel" maxLength={20} placeholder="0911223344" {...field} value={field.value ?? ''} />
+                    <PhoneInput placeholder="0911223344" {...field} value={field.value ?? ''} />
                   </FormControl>
-                  <FormDescription>e.g. 0911223344 or +251911223344</FormDescription>
+                  <FormDescription>Choose the country code, then type the number.</FormDescription>
                   <FormMessage />
                 </FormItem>
               )}

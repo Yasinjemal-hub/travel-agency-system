@@ -12,6 +12,7 @@ import { ErrorState } from '@/components/app/States';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
+import { AIRLINE_LIST } from '@/components/app/AirlineNames';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -269,7 +270,7 @@ export default function InquiryFormPage() {
                 <FormItem>
                   <FormLabel>Preferred airline</FormLabel>
                   <FormControl>
-                    <Input maxLength={100} placeholder="Any" {...field} />
+                    <Input list={AIRLINE_LIST} maxLength={100} placeholder="Any" {...field} />
                   </FormControl>
                   <FormMessage />
                 </FormItem>

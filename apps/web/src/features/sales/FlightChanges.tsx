@@ -6,6 +6,7 @@ import { DateTimePicker } from '@/components/app/DatePickers';
 import { StatusBadge } from '@/components/app/StatusBadge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { AIRLINE_LIST } from '@/components/app/AirlineNames';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { apiFetch } from '@/lib/api';
@@ -97,7 +98,7 @@ export function RescheduleDialog({ sale, onClose }: { sale: SaleDetail; onClose:
             </legend>
             <Field label="From">{(id) => <AirportPicker id={id} value={f.origin} onChange={(v) => set(i, { origin: v })} placeholder="City or airport" />}</Field>
             <Field label="To">{(id) => <AirportPicker id={id} value={f.destination} onChange={(v) => set(i, { destination: v })} placeholder="City or airport" />}</Field>
-            <Field label="Airline">{(id) => <Input id={id} maxLength={100} value={f.airline} onChange={(e) => set(i, { airline: e.target.value })} />}</Field>
+            <Field label="Airline">{(id) => <Input id={id} list={AIRLINE_LIST} maxLength={100} value={f.airline} onChange={(e) => set(i, { airline: e.target.value })} />}</Field>
             <Field label="Flight no.">{(id) => <Input id={id} maxLength={8} value={f.flightNo} onChange={(e) => set(i, { flightNo: e.target.value.toUpperCase() })} />}</Field>
             <Field label="Departs">{(id) => <DateTimePicker id={id} value={f.departAt || undefined} onChange={(v) => v && set(i, { departAt: v })} />}</Field>
             <Field label="Arrives">{(id) => <DateTimePicker id={id} value={f.arriveAt || undefined} onChange={(v) => v && set(i, { arriveAt: v })} />}</Field>

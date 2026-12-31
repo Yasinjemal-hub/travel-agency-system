@@ -6,6 +6,7 @@ import { AlertCircle, AlertTriangle, CheckCircle2, Info, Loader2, Send } from 'l
 import { Link, useParams } from 'react-router-dom';
 import { PASSWORD_PATTERN } from '@/auth/passwordSchema';
 import { PasswordInput } from '@/components/app/PasswordInput';
+import { PhoneInput } from '@/components/app/PhoneInput';
 import { Button } from '@/components/ui/button';
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
@@ -182,7 +183,20 @@ export default function RegisterTelegramPage() {
         <form onSubmit={form.handleSubmit(submit)} noValidate className="mt-6 space-y-4">
           {text('fullName', 'Full name', { autoComplete: 'name' })}
           {text('email', 'Email address', { type: 'email', autoComplete: 'email' })}
-          {text('phone', 'Phone number', { type: 'tel', autoComplete: 'tel' }, 'For example +251911223344 or 0911223344')}
+          <FormField
+            control={form.control}
+            name="phone"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Phone number</FormLabel>
+                <FormControl>
+                  <PhoneInput autoComplete="tel" placeholder="0911223344" {...field} />
+                </FormControl>
+                <FormDescription>Choose the country code, then type the number.</FormDescription>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
           <FormField
             control={form.control}
             name="gender"

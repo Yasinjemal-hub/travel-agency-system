@@ -223,10 +223,28 @@ describe('TelegramUpdateHandler', () => {
       expect(staffLinks.forgetChat).toHaveBeenCalledWith(555n);
     });
 
-    it('other membership changes (e.g. member) do nothing', async () => {
+    it('other membership changes do nothing', async () => {
       const { handler, prisma } = setup();
-      await handler.handle(block('member'));
+      await handler.handle(block('restricted'));
       expect(prisma.telegramChat.updateMany).not.toHaveBeenCalled();
+    });
+
+    describe('and unblocks it again (TC-TG-015)', () => {
+      const linked = { id: 'chat-1', isVerified: true, customerId: 'cust-1', status: 'blocked' };
+      const unblock = async (chat: any, lastStaffAction?: string) => {
+        const { handler, prisma } = setup({ chat });
+        prisma.auditLog = { findFirst: jest.fn().mockResolvedValue(lastStaffAction ? { action: lastStaffAction } : null) };
+        await handler.handle(block('member'));
+        return prisma.telegramChat.updateMany;
+      };
+
+      it.each([undefined, 'TELEGRAM_ACTIVATED'])('the customer is still linked and gets messages again (last staff action: %s)', async (action) => {
+        expect(await unblock(linked, action)).toHaveBeenCalledWith({ where: { id: 'chat-1', status: 'blocked' }, data: { status: 'active', isActive: true } });
+      });
+
+      it('a chat that staff switched off stays off', async () => expect(await unblock(linked, 'TELEGRAM_DEACTIVATED')).not.toHaveBeenCalled());
+
+      it.each([null, { ...linked, customerId: null }, { ...linked, isVerified: false }, { ...linked, status: 'active' }])('nothing changes for %j', async (chat) => expect(await unblock(chat)).not.toHaveBeenCalled());
     });
 
     it('group membership changes do nothing', async () => {

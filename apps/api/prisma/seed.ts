@@ -1,6 +1,7 @@
 import { PrismaClient, UserRole, NotificationType } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import { randomBytes } from 'crypto';
+import { AIRPORTS } from './airports';
 
 const prisma = new PrismaClient();
 
@@ -45,28 +46,9 @@ async function main() {
   }
 
   // 2. Seed Common Airports (INQ-02: ADD / Addis Ababa Bole)
-  const airports = [
-    { iataCode: 'ADD', city: 'Addis Ababa', name: 'Bole International Airport', country: 'Ethiopia' },
-    { iataCode: 'DXB', city: 'Dubai', name: 'Dubai International Airport', country: 'United Arab Emirates' },
-    { iataCode: 'IST', city: 'Istanbul', name: 'Istanbul Airport', country: 'Turkey' },
-    { iataCode: 'JED', city: 'Jeddah', name: 'King Abdulaziz International Airport', country: 'Saudi Arabia' },
-    { iataCode: 'NBO', city: 'Nairobi', name: 'Jomo Kenyatta International Airport', country: 'Kenya' },
-    { iataCode: 'LHR', city: 'London', name: 'Heathrow Airport', country: 'United Kingdom' },
-    { iataCode: 'IAD', city: 'Washington D.C.', name: 'Washington Dulles International Airport', country: 'United States' },
-    { iataCode: 'FRA', city: 'Frankfurt', name: 'Frankfurt Airport', country: 'Germany' },
-    { iataCode: 'BJR', city: 'Bahir Dar', name: 'Bahir Dar Ginbot 20 Airport', country: 'Ethiopia' },
-    { iataCode: 'GDQ', city: 'Gondar', name: 'Atse Tewodros Airport', country: 'Ethiopia' },
-    { iataCode: 'DIR', city: 'Dire Dawa', name: 'Aba Tenna Dejazmach Yilma International Airport', country: 'Ethiopia' },
-  ];
-
-  for (const ap of airports) {
-    await prisma.airport.upsert({
-      where: { iataCode: ap.iataCode },
-      update: {},
-      create: ap,
-    });
-  }
-  console.log(`  ✓ Seeded ${airports.length} common airports`);
+  // Only the missing ones are added: what an administrator changed or switched off stays as it is.
+  const added = await prisma.airport.createMany({ data: AIRPORTS.map(([iataCode, city, name, country]) => ({ iataCode, city, name, country })), skipDuplicates: true });
+  console.log(`  ✓ Seeded ${AIRPORTS.length} common airports (${added.count} new)`);
 
   // 3. Seed Support Categories (SUP-02)
   const categories = [

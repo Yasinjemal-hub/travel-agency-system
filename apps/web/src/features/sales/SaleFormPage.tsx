@@ -9,6 +9,7 @@ import { FormActions, FormSection, SubmitButton } from '@/components/app/FormSec
 import { PageHeader } from '@/components/app/PageHeader';
 import { Button } from '@/components/ui/button';
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
+import { AIRLINE_LIST } from '@/components/app/AirlineNames';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { applyApiErrors, errorText } from '@/lib/errors';
@@ -129,7 +130,7 @@ export default function SaleFormPage() {
                     )}
                   </div>
                   <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr_1.5fr]">
-                    {text(`segments.${i}.airline`, <>Airline <Req /></>, { maxLength: 100 }, { className: 'sm:col-span-2 lg:col-span-1' })}
+                    {text(`segments.${i}.airline`, <>Airline <Req /></>, { list: AIRLINE_LIST, maxLength: 100 }, { className: 'sm:col-span-2 lg:col-span-1' })}
                     {text(`segments.${i}.flightNo`, <>Flight no. <Req /></>, { maxLength: 8, placeholder: 'ET 600' }, { upper: true })}
                     {text(`segments.${i}.origin`, <>From <Req /></>, { maxLength: 3, placeholder: 'ADD', className: 'font-mono uppercase' }, { upper: true })}
                     {text(`segments.${i}.destination`, <>To <Req /></>, { maxLength: 3, placeholder: 'DXB', className: 'font-mono uppercase' }, { upper: true })}

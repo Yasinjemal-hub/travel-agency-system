@@ -15,6 +15,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Checkbox } from '@/components/ui/checkbox';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
+import { AIRLINE_LIST } from '@/components/app/AirlineNames';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -598,7 +599,7 @@ function OptionDialog({ inq, option, onClose }: { inq: InquiryDetail; option?: I
         </DialogHeader>
         <Form {...form}>
           <form id="add-option" onSubmit={form.handleSubmit(submit)} noValidate className="grid gap-4 sm:grid-cols-2">
-            {text('airline', 'Airline', { maxLength: 100, placeholder: 'Ethiopian Airlines' })}
+            {text('airline', 'Airline', { list: AIRLINE_LIST, maxLength: 100, placeholder: 'Ethiopian Airlines' })}
             {text('flightNumbers', 'Flight numbers', { maxLength: 255, placeholder: 'ET 600, ET 601' })}
             {when('departAt', 'Departs (EAT)')}
             {when('arriveAt', 'Arrives (EAT)')}

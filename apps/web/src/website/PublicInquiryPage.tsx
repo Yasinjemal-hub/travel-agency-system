@@ -4,10 +4,12 @@ import { AlertCircle, CheckCircle2, Copy } from 'lucide-react';
 import { useForm, useWatch, type Resolver, type UseFormReturn } from 'react-hook-form';
 import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
+import { AIRLINE_LIST, AirlineNames } from '@/components/app/AirlineNames';
 import { DatePicker } from '@/components/app/DatePickers';
 import { FormActions, FormSection, SubmitButton } from '@/components/app/FormSection';
 import { Button } from '@/components/ui/button';
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
+import { PhoneInput } from '@/components/app/PhoneInput';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
@@ -100,9 +102,9 @@ function RequestForm({ onCreated }: { onCreated: (c: CreatedInquiry) => void }) 
                   Phone number <Req />
                 </FormLabel>
                 <FormControl>
-                  <Input type="tel" autoComplete="tel" maxLength={20} placeholder="0911 234 567" {...field} />
+                  <PhoneInput autoComplete="tel" placeholder="0911 234 567" {...field} />
                 </FormControl>
-                <FormDescription>Outside Ethiopia, start with + and the country code.</FormDescription>
+                <FormDescription>Choose the country code, then type the number.</FormDescription>
                 <FormMessage />
               </FormItem>
             )}
@@ -252,8 +254,9 @@ function RequestForm({ onCreated }: { onCreated: (c: CreatedInquiry) => void }) 
               <FormItem>
                 <FormLabel>Preferred airline</FormLabel>
                 <FormControl>
-                  <Input maxLength={100} placeholder="Any" {...field} />
+                  <Input list={AIRLINE_LIST} maxLength={100} placeholder="Any" {...field} />
                 </FormControl>
+                <AirlineNames />
                 <FormMessage />
               </FormItem>
             )}
