@@ -781,13 +781,13 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
       await app.get(CustomerDeliveryService).processDue(1000, new Date(Date.now() + 1000));
       const message = sent.find((m) => m.address === String(chat.chatId));
       expect(message.format).toBe('text');
-      expect(message.buttons.map((x: any) => x.text)).toEqual(['Option 1: 300 ETB, Ethiopian Airlines', 'Option 2: 600 ETB, Emirates']);
+      expect(message.buttons.map((x: any) => x.text)).toEqual(['Option 1: 300 ETB, Ethiopian Airlines', 'Option 2: 600 ETB, Emirates', '❓ Ask about these options', 'None of these suit me']);
 
       const sentAt = Math.floor(Date.now() / 1000) - 1;
       const tap = (data: string, chatId = chat.chatId!, date = sentAt) =>
         app.get(TelegramUpdateHandler).handle({ update_id: 1, callback_query: { id: 'q', data, from: { id: Number(chatId), is_bot: false }, message: { message_id: 77, date, chat: { id: Number(chatId), type: 'private' }, reply_markup: { inline_keyboard: message.buttons.map((x: any) => [{ text: x.text, callback_data: x.data }]) } } } });
       const stored = async () => (await prisma.incomingMessage.findMany({ where: { customerId: c.id }, orderBy: { receivedAt: 'asc' } })).map((m) => m.text);
-      const [one, two] = message.buttons.map((x: any) => x.data as string);
+      const [one, two, ask, none] = message.buttons.map((x: any) => x.data as string);
       const state = async () => JSON.stringify([await prisma.inquiry.findUnique({ where: { id: inq.id } }), await prisma.inquiryOption.findMany({ where: { inquiryId: inq.id }, orderBy: { id: 'asc' } }), await prisma.sale.count({ where: { customerId: c.id } })]);
       const untouched = await state();
 
@@ -800,7 +800,7 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
       expect(replies).toHaveLength(1);
       expect(replies[0]).toContain('not a booking yet');
       expect([...notes].sort()).toEqual([REPLIES.optionRepeated, undefined]); // every tap is answered
-      expect(keyboards[0].flat().map((x: any) => x.text)).toEqual(['Option 1: 300 ETB, Ethiopian Airlines', '✅ Option 2: 600 ETB, Emirates']);
+      expect(keyboards[0].flat().map((x: any) => x.text)).toEqual(['Option 1: 300 ETB, Ethiopian Airlines', '✅ Option 2: 600 ETB, Emirates', '❓ Ask about these options', 'None of these suit me']);
 
       await tap(one); // changed their mind, and back again
       await tap(two);
@@ -809,6 +809,22 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
       expect(await stored()).toHaveLength(4);
 
       const last = () => replies.at(-1);
+      const ticks = keyboards.length;
+      await Promise.all([tap(ask), tap(ask)]); // a question: told to staff once, answered every time, the choice stays ticked
+      expect(last()).toBe(REPLIES.askQuestion);
+      expect(keyboards).toHaveLength(ticks);
+      expect((await stored()).slice(4)).toEqual([`I have a question about the options for ${inq.reference}.`]);
+      await tap(none); // takes the place of the choice, and can be taken back
+      expect(last()).toBe(REPLIES.optionNone);
+      expect(keyboards.at(-1).flat().filter((x: any) => x.text.startsWith('✅')).map((x: any) => x.text)).toEqual(['✅ None of these suit me']);
+      await tap(none);
+      expect(notes.at(-1)).toBe(REPLIES.optionRepeated);
+      await tap(two);
+      expect((await stored()).slice(5)).toEqual([`[${inq.reference}] None of these options suit me. Please send me others.`, expect.stringContaining('I choose option 2')]);
+      for (const x of [ask, none]) {
+        await tap(x, other.chatId!); // somebody else's inquiry
+        expect(last()).toBe(REPLIES.optionUnknown);
+      }
       await tap(two, other.chatId!); // somebody else's option, invented data, an unknown chat
       expect(last()).toBe(REPLIES.optionUnknown);
       await tap('anything');
@@ -816,7 +832,7 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
       await tap(two, 4242n);
       expect(last()).toBe(REPLIES.notLinked);
       expect(await prisma.incomingMessage.count({ where: { chatId: { in: [other.chatId!, 4242n] } } })).toBe(0);
-      expect(await stored()).toHaveLength(4);
+      expect(await stored()).toHaveLength(7);
       expect(await state()).toBe(untouched);
 
       await prisma.inquiryOption.update({ where: { id: a.id }, data: { totalPrice: 999 } }); // corrected after it was sent
@@ -830,10 +846,90 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
       await prisma.inquiry.update({ where: { id: inq.id }, data: { status: 'CANCELLED' } });
       await tap(one);
       expect(last()).toBe(REPLIES.optionClosed);
-      expect(await stored()).toHaveLength(5);
+      await tap(ask);
+      expect(last()).toBe(REPLIES.optionClosed);
+      expect(await stored()).toHaveLength(8);
     } finally {
       registry.register(before.registered ?? provider);
       (provider as any).api = before.api;
+    }
+  });
+
+  it('the menu and files: an agent is asked for once, a call at a chosen time, and a photo never disappears in silence', async () => {
+    const { TelegramProvider } = await import('./modules/integrations/telegram/telegram.provider');
+    const { InboundWebhookService } = await import('./modules/integrations/telegram/inbound-webhook.service');
+    const { REPLIES, SHARE_PHONE_KEYBOARD } = await import('./modules/integrations/telegram/telegram-update.handler');
+    const { AGENT_REQUEST, CALL_KEYBOARD, MENU, MENU_KEYBOARD } = await import('./modules/integrations/telegram/contact-buttons');
+    const provider = app.get(TelegramProvider);
+    const before = provider.api;
+    const replies: Array<{ chat: string; text: string; keyboard: any }> = [];
+    const ticked: any[] = [];
+    (provider as any).api = { sendMessage: async (chat: string, text: string, _h: boolean, keyboard: any) => replies.push({ chat, text, keyboard }), answerCallbackQuery: async () => true, editButtons: async (_c: string, _m: number, k: any) => ticked.push(k) };
+    const inbound = app.get(InboundWebhookService);
+    const updates: string[] = [];
+    // the whole way in, as the webhook does it: stored first, then processed
+    const arrive = async (...list: Array<Record<string, unknown>>) => {
+      for (const u of list) {
+        const id = 7_000_000_000 + Math.floor(Math.random() * 1e9);
+        updates.push(String(id));
+        await inbound.receive(id, { update_id: id, ...u });
+      }
+      await inbound.processDue(1000);
+    };
+    const stranger = 6_000_000_000 + Math.floor(Math.random() * 1e8);
+    const staff = stranger + 1;
+    const from = (id: number) => ({ from: { id, is_bot: false, first_name: 'T' }, chat: { id, type: 'private' }, message_id: 5, date: Math.floor(Date.now() / 1000) - 1 });
+    const write = (id: number, over: Record<string, unknown>) => ({ message: { ...from(id), ...over } });
+    const tap = (id: number, data: string) => ({ callback_query: { id: 'q', data, from: from(id).from, message: { ...from(id), reply_markup: CALL_KEYBOARD } } });
+    try {
+      const c = await newCustomer('Menu');
+      const chat = Number((await link(c.id)).chatId);
+      const phone = (await prisma.customer.findUniqueOrThrow({ where: { id: c.id } })).phone;
+      const stored = async (id: number) => (await prisma.incomingMessage.findMany({ where: { chatId: BigInt(id) }, orderBy: { receivedAt: 'asc' } })).map((m) => m.text);
+      const last = () => replies.at(-1)!;
+
+      await arrive(write(chat, { text: MENU.agent }), write(chat, { text: MENU.agent }));
+      expect(replies.map((r) => [r.text.startsWith(REPLIES.agentAsked), r.keyboard])).toEqual([[true, MENU_KEYBOARD], [true, MENU_KEYBOARD]]);
+      expect(await stored(chat)).toEqual([AGENT_REQUEST]);
+      expect((await prisma.message.findMany({ where: { senderCustomerId: c.id } })).map((m) => m.body)).toEqual([AGENT_REQUEST]); // the agents' inbox
+
+      await arrive(write(chat, { text: MENU.call }));
+      expect(last()).toMatchObject({ text: REPLIES.callWhen(phone.slice(-4)), keyboard: CALL_KEYBOARD });
+      expect(await stored(chat)).toHaveLength(1); // nothing is asked for until a time is chosen
+      await arrive(tap(chat, 'call:morning'), tap(chat, 'call:morning'), tap(chat, 'call:evening'));
+      expect((await stored(chat)).slice(1)).toEqual([`Please call me back in the morning on ${phone}.`, `Please call me back in the evening on ${phone}.`]);
+      expect(ticked.at(-1)[0].map((b: any) => b.text)).toEqual(['Morning', 'Afternoon', '✅ Evening']);
+      expect(last().text).toBe(REPLIES.callBooked('evening'));
+
+      const n = replies.length;
+      await arrive(write(chat, { photo: [{}], caption: 'my passport', media_group_id: 'g' }), write(chat, { photo: [{}], media_group_id: 'g' }), write(chat, { photo: [{}], media_group_id: 'g' }), write(chat, { sticker: {} }));
+      expect(replies.slice(n).map((r) => r.text)).toEqual([REPLIES.fileNotReceived]);
+      expect((await stored(chat)).slice(3)).toEqual([expect.stringMatching(/sent a photo\] my passport$/)]);
+
+      // not a customer yet: staff see the request with the contact; a call needs a number first
+      await arrive(write(stranger, { text: MENU.agent }), write(stranger, { text: MENU.call }));
+      expect(replies.slice(-2).map((r) => r.keyboard)).toEqual([SHARE_PHONE_KEYBOARD, SHARE_PHONE_KEYBOARD]);
+      expect(last().text).toBe(REPLIES.callNeedsPhone);
+      await arrive(tap(stranger, 'call:morning'));
+      expect(await stored(stranger)).toEqual([AGENT_REQUEST]);
+      await arrive(write(stranger, { contact: { phone_number: '251911000111', user_id: stranger } }));
+      expect(last()).toMatchObject({ text: REPLIES.phoneSaved, keyboard: MENU_KEYBOARD });
+      await arrive(tap(stranger, 'call:afternoon'));
+      expect((await stored(stranger)).at(-1)).toBe('Please call me back in the afternoon on +251911000111.');
+
+      // a staff member's own chat is not a customer
+      await prisma.staffTelegramLink.create({ data: { userId: ids.agent, chatId: BigInt(staff), telegramUserId: BigInt(staff) } as any });
+      const quiet = replies.length;
+      await arrive(write(staff, { text: MENU.agent }), write(staff, { photo: [{}] }), write(staff, { text: '/help' }));
+      expect(replies.slice(quiet).map((r) => r.keyboard)).toEqual([undefined, undefined]);
+      expect(await stored(staff)).toEqual([]);
+      expect(await prisma.inboundWebhookEvent.count({ where: { externalId: { in: updates }, status: { not: 'PROCESSED' } } })).toBe(0);
+    } finally {
+      (provider as any).api = before;
+      await prisma.staffTelegramLink.deleteMany({ where: { chatId: BigInt(staff) } });
+      await prisma.incomingMessage.deleteMany({ where: { chatId: BigInt(stranger) } });
+      await prisma.telegramContact.deleteMany({ where: { chatId: BigInt(stranger) } });
+      await prisma.inboundWebhookEvent.deleteMany({ where: { externalId: { in: updates } } });
     }
   });
 

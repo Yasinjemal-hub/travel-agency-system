@@ -7,9 +7,9 @@ import { contactPhone, TelegramContactsService } from '../../telegram-chats/tele
 import { TOKEN_RE } from '../../telegram-chats/telegram-chat-rules';
 import { IntegrationsConfig } from '../common/integrations.config';
 import { STAFF_PAYLOAD_PREFIX, StaffTelegramLinkService } from '../common/staff-telegram-link.service';
-import { CHOICE_PREFIX, choiceText, parseOptionButton, stillOffered } from '../../inquiries/option-buttons';
+import { askText, CHOICE_PREFIX, choiceText, noneText, parseOptionButton, parseRequestButton, stillOffered } from '../../inquiries/option-buttons';
 import { isClosedStatus } from '../../inquiries/inquiry-status-machine';
-import { lockInquiryRow } from '../../inquiries/options-delivered';
+import { AGENT_REQUEST, CALL_KEYBOARD, CALL_PREFIX, callRequest, FILE_PREFIX, fileNote, MENU, MENU_KEYBOARD, parseCallButton, phoneEnding, sentFile } from './contact-buttons';
 import { TelegramProvider } from './telegram.provider';
 import { AGENCY_NAME } from './telegram-templates';
 import { TelegramRegistrationService } from '../../customer-portal/telegram-registration.service';
@@ -47,12 +47,24 @@ export const REPLIES = {
   optionClosed: 'This request is already completed or closed. If you need anything, just write to us here.',
   optionUnknown: 'This option is no longer available. Please write to us here and an agent will help you.',
   optionRepeated: 'We already have this choice.',
+  optionNone: 'Thank you for telling us. What would suit you better: another date, time, airline or price? Write it here and an agent will look for other options.',
+  askQuestion: 'Please write your question here. An agent will answer you in this chat.',
+  /** The menu under the chat. */
+  agentAsked: 'We have told our travel team, and an agent will reply to you here. You can already write what you need.',
+  callWhen: (ending: string) => `When should we call you? We will use your number ending in ${ending}. If you prefer another number, write it here.`,
+  callBooked: (time: string) => `Thank you! We have asked our travel team to call you in the ${time}. To change the time, tap another one.`,
+  callNeedsPhone: 'We do not have your phone number yet. Please tap "Share my phone number" below, and an agent will contact you.',
+  fileNotReceived: 'Sorry, we cannot receive photos, files or voice messages here, so our agents cannot see what you sent. We have told them that you tried, and an agent will explain how to send it. You can also write to us here.',
   askAgency: `Welcome to ${AGENCY_NAME}. To link this chat, please contact the agency for a new link.`,
 } as const;
 
 /** Telegram asks the person to confirm before the number is sent. */
 export const SHARE_PHONE_KEYBOARD = { keyboard: [[{ text: 'Share my phone number', request_contact: true }]], resize_keyboard: true, one_time_keyboard: true };
-const REMOVE_KEYBOARD = { remove_keyboard: true };
+
+/** The same request again within this time is not told to staff twice. */
+const recently = () => new Date(Date.now() - 10 * 60_000);
+/** The photos of one album arrive within seconds of each other. */
+const ALBUM_MS = 60_000;
 
 export const minutesLeft = (d: Date) => Math.max(1, Math.round((d.getTime() - Date.now()) / 60000));
 
@@ -87,7 +99,8 @@ const mapVerifyError = (e: any): string => {
  *  - /start <token>         link a customer (existing verification) or a staff member (`staff_` tokens)
  *  - any text from a linked customer -> stored as an incoming message for the agents
  *  - /start, text or a shared phone number from anyone else -> kept as a Telegram contact for staff (CR-002)
- *  - a tapped price option     -> stored as the customer's message, for the agents to act on (INQ-05)
+ *  - a tapped button (price options, talk to an agent, call me back) -> stored as the person's message, for the agents to act on
+ *  - a photo or file -> cannot be received; the sender and the agents are both told
  *  - the user blocked / removed the bot -> that chat is marked unreachable (no more sends)
  */
 @Injectable()
@@ -119,7 +132,11 @@ export class TelegramUpdateHandler {
     if (/^\/help(?:@\w+)?\s*$/.test(text)) return this.onHelp(chatId);
     if (/^\/stop(?:@\w+)?\s*$/.test(text)) return this.onStop(chatId);
     if (m.contact) return this.onSharedPhone(m, chatId);
-    if (!text) return; // stickers, photos...: not handled in this phase
+    const file = sentFile(m);
+    if (file) return this.onFile(m, chatId, file);
+    if (!text) return; // stickers, locations...: nothing to answer
+    if (text === MENU.agent) return this.onAskAgent(m, chatId);
+    if (text === MENU.call) return this.onAskCall(m, chatId);
 
     const chat = await this.prisma.telegramChat.findUnique({ where: { chatId } });
     if (!chat || !chat.isVerified || !chat.customerId) {
@@ -148,60 +165,133 @@ export class TelegramUpdateHandler {
 
     // A new conversation is acknowledged once; inside an ongoing one the agent answers. If the conversation step did not
     // run, the customer still gets the plain receipt: the message is stored for the agents and must not go unanswered.
-    if (isNew === true) await this.reply(chatId, REPLIES.conversationStarted);
-    else if (isNew === null) await this.reply(chatId, REPLIES.received);
+    if (isNew === true) await this.reply(chatId, REPLIES.conversationStarted, MENU_KEYBOARD);
+    else if (isNew === null) await this.reply(chatId, REPLIES.received, MENU_KEYBOARD);
   }
 
   /** A tapped button. Telegram shows a waiting sign on it until it is answered, so it is answered whatever happens. */
   private async onButton(q: Record<string, any>) {
     if (q.message?.chat?.type !== 'private' || !q.from || q.from.is_bot) return;
+    const chatId = BigInt(q.message.chat.id);
+    const time = parseCallButton(q.data);
     let note: string | undefined;
     try {
-      note = await this.onOption(q, BigInt(q.message.chat.id));
+      note = await (time ? this.onCallTime(q, chatId, time) : this.onOffer(q, chatId));
     } finally {
       await this.telegram.api?.answerCallbackQuery(String(q.id), note).catch(() => undefined); // too old to answer: the chat message says it all
     }
   }
 
   /**
-   * INQ-05: the customer tapped a price option. The button's data only says which option: whether it is theirs and still on
-   * offer is read from the database. The choice reaches the agents as the customer's message; the inquiry, the option and
-   * the sale are not touched, staff do that. Returns a short note for the customer's screen when nothing new was said.
+   * INQ-05: a button under the price options. Its data only says which one: whether it is the customer's and still on offer
+   * is read from the database. The answer reaches the agents as the customer's message; the inquiry, the option and the sale
+   * are not touched, staff do that. Returns a short note for the customer's screen when nothing new was said.
    */
-  private async onOption(q: Record<string, any>, chatId: bigint): Promise<string | undefined> {
+  private async onOffer(q: Record<string, any>, chatId: bigint): Promise<string | undefined> {
     const chat = await this.prisma.telegramChat.findUnique({ where: { chatId } });
     if (!chat?.isVerified || !chat.customerId) return void (await this.reply(chatId, REPLIES.notLinked));
     const customerId = chat.customerId;
+    const say = (text: string) => this.reply(chatId, text, MENU_KEYBOARD);
 
     const tapped = parseOptionButton(q.data);
-    const option = tapped && (await this.prisma.inquiryOption.findUnique({ where: { id: tapped.optionId }, include: { inquiry: { select: { customerId: true, reference: true, status: true } } } }));
-    if (!option || option.inquiry.customerId !== customerId) return void (await this.reply(chatId, REPLIES.optionUnknown));
-    const { reference, status } = option.inquiry;
-    if (isClosedStatus(status)) return void (await this.reply(chatId, REPLIES.optionClosed));
+    const request = parseRequestButton(q.data);
+    const select = { customerId: true, reference: true, status: true } as const;
+    const option = tapped && (await this.prisma.inquiryOption.findUnique({ where: { id: tapped.optionId }, include: { inquiry: { select } } }));
+    const inquiry = option ? option.inquiry : request && (await this.prisma.inquiry.findUnique({ where: { id: request.inquiryId }, select }));
+    if (!inquiry || inquiry.customerId !== customerId) return void (await say(REPLIES.optionUnknown));
+    const { reference, status } = inquiry;
+    if (isClosedStatus(status)) return void (await say(REPLIES.optionClosed));
 
-    const valid = stillOffered(option, tapped!.terms);
-    const text = choiceText(reference, tapped!.number, option, valid);
-    // Two quick taps are two updates that may be handled at the same time: under the lock the second one sees the first.
-    // Only choices made since this message was sent count as a repeat: the same offer sent again later can be chosen again.
+    if (request?.kind === 'ask') {
+      await this.recordOnce(chatId, customerId, askText(reference), askText(reference), recently());
+      return void (await say(REPLIES.askQuestion));
+    }
+
+    const valid = !option || stillOffered(option, tapped!.terms);
+    const text = option ? choiceText(reference, tapped!.number, option, valid) : noneText(reference);
+    // Only answers given since this message was sent count as a repeat: the same offer sent again later can be chosen again.
     const since = new Date(Number(q.message.date ?? 0) * 1000);
+    if (!(await this.recordOnce(chatId, customerId, text, CHOICE_PREFIX(reference), since))) return REPLIES.optionRepeated;
+    structuredLog(this.log, 'log', 'customer answered the price options', { chat: shortHash(chatId), customerId, reference, valid, chosen: !!option });
+    if (!valid) return void (await say(REPLIES.optionOutdated));
+    await this.tick(q, chatId);
+    return void (await say(option ? REPLIES.optionChosen(text.slice(CHOICE_PREFIX(reference).length + 'I choose '.length)) : REPLIES.optionNone));
+  }
+
+  /**
+   * Stores what a button says as the person's message, for the agents. False, and nothing stored, when their latest message
+   * with this `prefix` since `since` already says it. Two quick taps are two updates that may be handled at the same time:
+   * under the lock the second one sees the first.
+   */
+  private async recordOnce(chatId: bigint, customerId: string | null, text: string, prefix: string, since: Date, same = (last: string) => last === text): Promise<boolean> {
     const isNew = await this.prisma.$transaction(async (tx) => {
-      await lockInquiryRow(tx, option.inquiryId);
-      const last = await tx.incomingMessage.findFirst({ where: { chatId, customerId, receivedAt: { gte: since }, text: { startsWith: CHOICE_PREFIX(reference) } }, orderBy: { receivedAt: 'desc' }, select: { text: true } });
-      if (last?.text === text) return false;
-      await tx.incomingMessage.create({ data: { chatId, customerId, text, receivedAt: new Date() } });
+      if (customerId) await tx.$queryRaw`SELECT id FROM telegram_chats WHERE chat_id = ${chatId} FOR UPDATE`;
+      else await tx.$queryRaw`SELECT id FROM telegram_contacts WHERE chat_id = ${chatId} FOR UPDATE`;
+      const last = await tx.incomingMessage.findFirst({ where: { chatId, customerId, receivedAt: { gte: since }, text: { startsWith: prefix } }, orderBy: { receivedAt: 'desc' }, select: { text: true } });
+      if (last && same(last.text)) return false;
+      if (customerId) await tx.incomingMessage.create({ data: { chatId, customerId, text: text.slice(0, 4000), receivedAt: new Date() } });
+      else await this.contacts!.addMessage(chatId, text);
       return true;
     });
-    if (!isNew) return REPLIES.optionRepeated;
-
-    try {
-      await this.conversations?.handleInboundTelegram(customerId, text);
-    } catch (err: any) {
-      this.log.error(`Unified conversation error for a chosen option: ${err.message}`);
+    if (isNew && customerId) {
+      try {
+        await this.conversations?.handleInboundTelegram(customerId, text);
+      } catch (err: any) {
+        this.log.error(`Unified conversation error for a tapped button: ${err.message}`);
+      }
     }
-    structuredLog(this.log, 'log', 'customer chose a price option', { chat: shortHash(chatId), customerId, inquiryId: option.inquiryId, valid });
-    if (!valid) return void (await this.reply(chatId, REPLIES.optionOutdated));
+    return isNew;
+  }
+
+  /** Who a request comes from: a linked customer, or a person staff know only as a contact. Null for anyone else (a staff member's chat). */
+  private async requester(from: Record<string, any>, chatId: bigint): Promise<{ customerId: string | null; phone: string | null } | null> {
+    const chat = await this.prisma.telegramChat.findUnique({ where: { chatId } });
+    if (chat?.isVerified && chat.customerId) {
+      const customer = await this.prisma.customer.findUnique({ where: { id: chat.customerId }, select: { phone: true } });
+      return { customerId: chat.customerId, phone: customer?.phone ?? null };
+    }
+    if (!(await this.saveContact({ from }, chatId))) return null;
+    const contact = await this.prisma.telegramContact.findUnique({ where: { chatId }, select: { phone: true } });
+    return { customerId: null, phone: contact?.phone ?? null };
+  }
+
+  /** The menu for people it can serve; somebody who has not shared a number yet keeps that button instead. */
+  private keyboardFor = (who: { customerId: string | null; phone: string | null }) => (who.customerId || who.phone ? MENU_KEYBOARD : SHARE_PHONE_KEYBOARD);
+
+  /** "Talk to an agent". Always answered; staff are told once, however often it is tapped. */
+  private async onAskAgent(m: Record<string, any>, chatId: bigint) {
+    const who = await this.requester(m.from, chatId);
+    if (!who) return this.reply(chatId, REPLIES.notLinked);
+    await this.recordOnce(chatId, who.customerId, AGENT_REQUEST, AGENT_REQUEST, recently());
+    const phone = (await this.settings?.get().catch(() => null))?.agencyPhone?.trim();
+    return this.reply(chatId, `${REPLIES.agentAsked}${phone ? `\n\nYou can also call us: ${phone}` : ''}`, this.keyboardFor(who));
+  }
+
+  /** "Call me back": first the time of day. Staff are told when that is tapped. */
+  private async onAskCall(m: Record<string, any>, chatId: bigint) {
+    const who = await this.requester(m.from, chatId);
+    if (!who) return this.reply(chatId, REPLIES.notLinked);
+    if (!who.phone) return this.reply(chatId, REPLIES.callNeedsPhone, SHARE_PHONE_KEYBOARD);
+    return this.reply(chatId, REPLIES.callWhen(phoneEnding(who.phone)), CALL_KEYBOARD);
+  }
+
+  private async onCallTime(q: Record<string, any>, chatId: bigint, time: NonNullable<ReturnType<typeof parseCallButton>>): Promise<string | undefined> {
+    const who = await this.requester(q.from, chatId);
+    if (!who) return void (await this.reply(chatId, REPLIES.notLinked));
+    if (!who.phone) return void (await this.reply(chatId, REPLIES.callNeedsPhone, SHARE_PHONE_KEYBOARD));
+    if (!(await this.recordOnce(chatId, who.customerId, callRequest(time, who.phone), CALL_PREFIX, new Date(Number(q.message.date ?? 0) * 1000)))) return REPLIES.optionRepeated;
     await this.tick(q, chatId);
-    return void (await this.reply(chatId, REPLIES.optionChosen(text.slice(CHOICE_PREFIX(reference).length + 'I choose '.length))));
+    return void (await this.reply(chatId, REPLIES.callBooked(time), MENU_KEYBOARD));
+  }
+
+  /** A photo or file: the bot cannot take it, so both sides are told. The words sent with it are kept. An album is one update per photo, answered once. */
+  private async onFile(m: Record<string, any>, chatId: bigint, kind: string) {
+    const who = await this.requester(m.from, chatId);
+    if (!who) return; // a staff member's own chat
+    const caption = typeof m.caption === 'string' ? m.caption.trim() : '';
+    const note = fileNote(kind, caption);
+    const isNew = await this.recordOnce(chatId, who.customerId, note, FILE_PREFIX, new Date(Date.now() - ALBUM_MS), (last) => !caption || last === note);
+    if (isNew) await this.reply(chatId, REPLIES.fileNotReceived, this.keyboardFor(who));
   }
 
   /** Marks the chosen button. The others stay, so the customer can still change their mind. */
@@ -225,7 +315,7 @@ export class TelegramUpdateHandler {
     if (!phone) return this.reply(chatId, REPLIES.phoneNotYours, SHARE_PHONE_KEYBOARD);
     await this.contacts!.setPhone(BigInt(m.from.id), phone);
     structuredLog(this.log, 'log', 'telegram contact shared a phone number', { chat: shortHash(chatId) });
-    return this.reply(chatId, REPLIES.phoneSaved, REMOVE_KEYBOARD);
+    return this.reply(chatId, REPLIES.phoneSaved, MENU_KEYBOARD);
   }
 
   private async onStart(m: Record<string, any>, chatId: bigint, payload?: string) {
@@ -244,7 +334,7 @@ export class TelegramUpdateHandler {
         { id: null },
       );
       structuredLog(this.log, 'log', 'customer telegram linked', { chat: shortHash(chatId) });
-      return this.reply(chatId, REPLIES.customerLinked);
+      return this.reply(chatId, REPLIES.customerLinked, MENU_KEYBOARD);
     } catch (e) {
       structuredLog(this.log, 'warn', 'telegram link refused', { chat: shortHash(chatId), code: (e as any)?.response?.code });
       return this.reply(chatId, mapVerifyError(e));
@@ -258,12 +348,12 @@ export class TelegramUpdateHandler {
     if (existing?.isVerified && existing.broadcastOptOut) {
       await this.prisma.telegramChat.updateMany({ where: { chatId }, data: { broadcastOptOut: false } });
       structuredLog(this.log, 'log', 'telegram chat resumed by customer', { chat: shortHash(chatId) });
-      return this.reply(chatId, REPLIES.resumed);
+      return this.reply(chatId, REPLIES.resumed, MENU_KEYBOARD);
     }
     const saved = !existing?.isVerified && (await this.saveContact(m, chatId));
     const askAgency = async () => (saved ? this.reply(chatId, await this.named(REPLIES.contactWelcome), SHARE_PHONE_KEYBOARD) : this.reply(chatId, await this.named(REPLIES.askAgency)));
     // Customers never log in (SRS section 2): with the portal closed there is nothing to register for and no link to send.
-    if (!customerPortalEnabled()) return existing?.isVerified ? this.reply(chatId, REPLIES.stillLinked) : askAgency();
+    if (!customerPortalEnabled()) return existing?.isVerified ? this.reply(chatId, REPLIES.stillLinked, MENU_KEYBOARD) : askAgency();
     // TG-02: an unknown chat is only ever linked through a staff-issued link, unless self-registration is switched on.
     if (!existing?.isVerified && !(await this.settings?.get())?.telegramSelfRegistrationEnabled) return askAgency();
     try {
@@ -276,8 +366,8 @@ export class TelegramUpdateHandler {
         languageCode: m.from.language_code,
       });
       switch (out.kind) {
-        case 'registered': return this.reply(chatId, await this.named(ALREADY_REGISTERED(out.portalUrl)));
-        case 'linked-without-portal': return this.reply(chatId, REPLIES.linkedWithoutPortal);
+        case 'registered': return this.reply(chatId, await this.named(ALREADY_REGISTERED(out.portalUrl)), MENU_KEYBOARD);
+        case 'linked-without-portal': return this.reply(chatId, REPLIES.linkedWithoutPortal, MENU_KEYBOARD);
         case 'throttled': return this.reply(chatId, REPLIES.throttled);
         case 'link': return this.reply(chatId, await this.named(REGISTRATION_INVITE(out.url, out.expiresAt)));
       }
@@ -298,7 +388,8 @@ export class TelegramUpdateHandler {
     const cfg = await this.settings?.get().catch(() => null);
     const phone = cfg?.agencyPhone?.trim();
     const contact = [`This is the ${cfg?.agencyName?.trim() || AGENCY_NAME} assistant.`, ...(phone ? [`Phone: ${phone}`] : [])].join('\n');
-    return this.reply(chatId, `${contact}\n\n${REPLIES.help}`);
+    const chat = await this.prisma.telegramChat.findUnique({ where: { chatId } });
+    return this.reply(chatId, `${contact}\n\n${REPLIES.help}`, chat?.isVerified && chat.customerId ? MENU_KEYBOARD : undefined);
   }
 
   /** /stop: no more broadcasts in this chat (also those already queued); messages about the customer's own trips go on. */

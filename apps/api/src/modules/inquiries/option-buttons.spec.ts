@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { choiceText, OfferedOption, optionButtons, parseOptionButton, stillOffered } from './option-buttons';
+import { askText, CHOICE_PREFIX, choiceText, noneText, OfferedOption, optionButtons, parseOptionButton, parseRequestButton, requestButtons, stillOffered } from './option-buttons';
 
 const option = (over: Partial<OfferedOption> = {}): OfferedOption => ({
   id: randomUUID(),
@@ -41,6 +41,22 @@ describe('price options as buttons (INQ-05)', () => {
     const expiring = option({ expiresAt: new Date('2026-12-01T00:00:00Z') });
     const its = parseOptionButton(optionButtons([expiring])[0].data)!.terms;
     expect([stillOffered(expiring, its, new Date('2026-11-30T00:00:00Z')), stillOffered(expiring, its, new Date('2026-12-01T00:00:00Z'))]).toEqual([true, false]);
+  });
+
+  it('the two requests under the options fit, read back, and are not taken for an option', () => {
+    const id = randomUUID();
+    const buttons = requestButtons(id);
+    expect(buttons.map((b) => parseRequestButton(b.data))).toEqual([{ kind: 'ask', inquiryId: id }, { kind: 'none', inquiryId: id }]);
+    for (const b of buttons) {
+      expect(Buffer.byteLength(b.data)).toBeLessThanOrEqual(64);
+      expect(parseOptionButton(b.data)).toBeNull();
+    }
+    for (const bad of [undefined, '', 'ask:', 'ask:x', `other:${id}`, `ask:${id}x`]) expect(parseRequestButton(bad)).toBeNull();
+  });
+
+  it('"none" takes the place of a choice; a question does not', () => {
+    expect(noneText('INQ-1').startsWith(CHOICE_PREFIX('INQ-1'))).toBe(true);
+    expect(askText('INQ-1').startsWith(CHOICE_PREFIX('INQ-1'))).toBe(false);
   });
 
   it('staff read which option, flight and price; an outdated offer never quotes the new price', () => {

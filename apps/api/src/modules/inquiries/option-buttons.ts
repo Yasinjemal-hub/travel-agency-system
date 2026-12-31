@@ -40,11 +40,26 @@ export function parseOptionButton(data: unknown): { number: number; optionId: st
   return m && { number: Number(m[1]), optionId: m[2], terms: m[3] };
 }
 
+/** Under the options: for the customer who wants to ask something first, or likes none of them. */
+export const requestButtons = (inquiryId: string): MessageButton[] => [
+  { text: '❓ Ask about these options', data: `ask:${inquiryId}` },
+  { text: 'None of these suit me', data: `none:${inquiryId}` },
+];
+
+export function parseRequestButton(data: unknown): { kind: 'ask' | 'none'; inquiryId: string } | null {
+  const m = typeof data === 'string' ? /^(ask|none):([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.exec(data) : null;
+  return m && { kind: m[1] as 'ask' | 'none', inquiryId: m[2] };
+}
+
 /** True while the option still says what the customer read and its price has not run out. */
 export const stillOffered = (o: OfferedOption, terms: string, now = new Date()) => termsOf(o) === terms && !(o.expiresAt && o.expiresAt <= now);
 
 /** The start shared by every recorded choice, used to find the latest one for an inquiry. */
 export const CHOICE_PREFIX = (reference: string) => `[${reference}] `;
+
+/** "None" takes the place of an earlier choice, so it starts like one; a question leaves the choice standing. */
+export const noneText = (reference: string) => `${CHOICE_PREFIX(reference)}None of these options suit me. Please send me others.`;
+export const askText = (reference: string) => `I have a question about the options for ${reference}.`;
 
 /** What staff read in the inbox. */
 export const choiceText = (reference: string, number: number, o: OfferedOption, valid: boolean) =>

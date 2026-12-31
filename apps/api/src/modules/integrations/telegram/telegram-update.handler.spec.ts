@@ -202,7 +202,7 @@ describe('TelegramUpdateHandler', () => {
     it.each([
       ['group chats', msg('hi', { chat: { id: -100, type: 'group' } })],
       ['messages from bots', msg('hi', { from: { id: 9, is_bot: true } })],
-      ['photos / stickers (no text)', msg(undefined)],
+      ['stickers (no text)', msg(undefined, { sticker: {} })],
       ['an update with no message', { update_id: 2 }],
     ])('%s', async (_n, update) => {
       const { handler, prisma, chats, sent } = setup({ chat: { isVerified: true, customerId: 'c' } });

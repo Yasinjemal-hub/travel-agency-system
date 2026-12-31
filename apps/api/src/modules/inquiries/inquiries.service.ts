@@ -16,7 +16,7 @@ import { recordEvent } from '../events/record-event';
 import { EVENT } from '../events/event-types';
 import { createHash, randomUUID } from 'crypto';
 import { ReferenceService } from '../../common/references/reference.service';
-import { customerConditions, optionButtons } from './option-buttons';
+import { customerConditions, optionButtons, requestButtons } from './option-buttons';
 import { readLegs, routeOf, validateLegs, type TripLeg } from './trip-legs';
 import { hasPermission } from '../../common/constants/permissions.matrix';
 import { SalesService } from '../sales/sales.service';
@@ -880,7 +880,7 @@ export class InquiriesService {
       customerName: inquiry.customer.fullName,
       recipientChatId: canSendViaTelegram ? chat!.chatId!.toString() : null,
       optionIds: chosen.map((o) => o.id),
-      outgoing: { ...text, buttons: optionButtons(chosen) },
+      outgoing: { ...text, buttons: [...optionButtons(chosen), ...requestButtons(inquiry.id)] },
     };
   }
 
