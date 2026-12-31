@@ -126,6 +126,7 @@ Test a restore at least once a quarter. A backup that has never been restored is
 | Restore drill | Dump | Result |
 |---|---|---|
 | 2026-12-08, test machine (not production) | `db_2026-12-08_1753.dump`, 19 MB | 50,000 customers, 21,900 sales, 10,950 payments, 200,000 notifications restored; checksums of customers, sales and payments equal; migrations up to date; audit guard active |
+| 2026-12-31, test machine (not production) | `db_2026-12-31_0956.dump`, 19 MB | 50,000 customers, 21,900 sales, 10,950 payments, 200,000 notifications restored; checksum of sales equal; attachment archive restored unchanged; a 32-day-old backup was removed and a 29-day-old one kept |
 
 **After an outage:** start the stack normally. Committed business events that were not yet processed, and jobs a
 crashed worker left half-done, are picked up automatically (measured in Phase 4.8: about 30 s after start-up).

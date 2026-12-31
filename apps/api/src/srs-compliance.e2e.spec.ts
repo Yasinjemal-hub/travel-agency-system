@@ -1,5 +1,7 @@
 import 'reflect-metadata';
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication, RequestMethod, ValidationPipe } from '@nestjs/common';
+import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
+import { ModulesContainer } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { NotificationChannel, PrismaClient, UserRole } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
@@ -137,6 +139,45 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
     ];
     for (const [who, method, path, body] of refused) expect([who, path, (await call(method, path, who, body)).status]).toEqual([who, path, 403]);
     for (const path of ['/messages', '/dashboard', '/reports/sales-by-airline', `/files/${some}`]) expect([path, (await call('GET', path, null)).status]).toEqual([path, 401]);
+  });
+
+  it('USR-04: every endpoint that needs a permission refuses every role without it (TC-USR-006, TC-TG-012)', async () => {
+    const { PERMISSION_CHECK_KEY } = await import('./common/decorators/require-permission.decorator');
+    const { hasPermission } = await import('./common/constants/permissions.matrix');
+    const { resetRateLimits } = await import('./common/rate-limit/rate-limit.guard');
+    const roles: Record<string, UserRole> = { admin: 'ADMIN', manager: 'MANAGER', agent: 'SALES_AGENT', support: 'SUPPORT_AGENT', finance: 'FINANCE_OFFICER' };
+    const first = (x: string | string[]) => (Array.isArray(x) ? x[0] : x);
+    const refused: string[] = [];
+    const open: string[] = [];
+    for (const module of app.get(ModulesContainer).values()) {
+      for (const { metatype } of module.controllers.values()) {
+        const type = metatype as any;
+        for (const name of Object.getOwnPropertyNames(type.prototype)) {
+          const handler = type.prototype[name];
+          const need = typeof handler === 'function' && Reflect.getMetadata(PERMISSION_CHECK_KEY, handler);
+          if (!need) continue;
+          const method = RequestMethod[Reflect.getMetadata(METHOD_METADATA, handler)];
+          const path = `/${[first(Reflect.getMetadata(PATH_METADATA, type)), first(Reflect.getMetadata(PATH_METADATA, handler))].join('/')}`.replace(/\/+/g, '/').replace(/\/$/, '').replace(/:\w+/g, randomUUID());
+          for (const [who, role] of Object.entries(roles)) {
+            if (hasPermission(role, need.area, need.action)) continue;
+            resetRateLimits();
+            const { status } = await call(method, path, who as Who, method === 'GET' ? undefined : {});
+            (status === 403 ? refused : open).push(`${who} ${method} ${path} ${status}`);
+          }
+        }
+      }
+    }
+    expect(open).toEqual([]);
+    expect(refused.length).toBeGreaterThan(100);
+    expect(refused.some((x) => x.startsWith('agent POST /broadcasts'))).toBe(true);
+  }, 120_000);
+
+  it('USR-04: finance corrects payments but not sales (TC-USR-007)', async () => {
+    const s = await newSale((await newCustomer('Finance')).id);
+    const p = await call('POST', `/sales/${s.id}/payments`, 'finance', { amount: 100, method: 'CASH' });
+    expect((await call('PATCH', `/payments/${p.body.payment.id}/status`, 'finance', { status: 'CONFIRMED' })).status).toBe(200);
+    expect((await call('PATCH', `/sales/${s.id}`, 'finance', { version: 1, pnr: 'ABC123' })).status).toBe(403);
+    expect((await prisma.sale.findUniqueOrThrow({ where: { id: s.id } })).pnr).toBeNull();
   });
 
   // ───────────── SAL-05, SEC-08 ─────────────
@@ -551,6 +592,24 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
     expect(log.after).toContain('Airline changed the time');
   });
 
+  it('SEC-04: SQL and wildcard characters in a search are plain text; a bad body names its fields (TC-NFR-006)', async () => {
+    const c = await newCustomer("O'Brien 100%_x\\y");
+    const s = await newSale(c.id);
+    const inq = (await call('POST', '/inquiries', 'agent', { customerId: c.id, assignedTo: ids.agent, tripType: 'ONE_WAY', origin: 'ADD', destination: 'DXB', travelDate: plus(30), adults: 1, channel: 'phone' })).body;
+    for (const [path, id] of [['/sales', s.id], ['/inquiries', inq.id], ['/customers', c.id]]) {
+      const find = async (q: string) => {
+        const r = await call('GET', `${path}?q=${encodeURIComponent(q)}`, 'manager');
+        expect([path, q, r.status]).toEqual([path, q, 200]);
+        return r.body.data.map((x: any) => x.id);
+      };
+      for (const q of ["' OR 1=1 --", "'; DROP TABLE sales; --", `${TAG} %brien`, `${TAG} O_Brien`]) expect([path, q, await find(q)]).toEqual([path, q, []]);
+      for (const q of [`${TAG} O'Brien`, `${TAG} O'Brien 100%_x\\y`]) expect([path, q, await find(q)]).toEqual([path, q, [id]]);
+    }
+    const bad = await call('POST', '/inquiries', 'agent', { adults: 'many' });
+    expect(bad.status).toBe(400);
+    for (const field of ['customerId', 'adults', 'origin']) expect(JSON.stringify(bad.body)).toContain(field);
+  });
+
   it('PER-01: sales and inquiries are found by name, phone, PNR and reference, with the right totals and only for the right people', async () => {
     const c = await newCustomer('Searchable Person');
     const inq = (await call('POST', '/inquiries', 'agent', { customerId: c.id, assignedTo: ids.agent, tripType: 'ONE_WAY', origin: 'ADD', destination: 'DXB', travelDate: plus(30), adults: 1, channel: 'phone' })).body;
@@ -961,6 +1020,23 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
     expect(await prisma.userNotification.count({ where: { userId: ids.manager, relatedId: made.body.id } })).toBeGreaterThan(0);
   });
 
+  it('SUP-06 / RPT-09: the times on a case are the times in the support report (TC-SUP-007)', async () => {
+    const c = await newCustomer('Times');
+    const made = await call('POST', '/support-cases', 'manager', { customerId: c.id, subject: `${TAG} times`, description: 'x', assignedTo: ids.support });
+    const path = `/support-cases/${made.body.id}`;
+    const opened = new Date('2003-05-05T08:00:00Z'); // a day no other test uses
+    const day = '2003-05-05';
+    expect((await call('PATCH', `${path}/status`, 'support', { status: 'IN_PROGRESS' })).status).toBe(200);
+    expect((await call('PATCH', `${path}/status`, 'support', { status: 'WAITING_FOR_CUSTOMER', reason: 'Which bag?' })).status).toBe(200);
+    expect((await call('PATCH', `${path}/status`, 'support', { status: 'RESOLVED' })).status).toBe(400);
+    expect((await call('PATCH', `${path}/status`, 'support', { status: 'RESOLVED', resolution: 'Found' })).status).toBe(200);
+    // The clock cannot be waited for: move the recorded times to 12 and 60 minutes after opening.
+    await prisma.supportCase.update({ where: { id: made.body.id }, data: { createdAt: opened, firstResponseAt: new Date(opened.getTime() + 12 * 60_000), resolvedAt: new Date(opened.getTime() + 60 * 60_000) } });
+    expect((await call('GET', path, 'support')).body).toMatchObject({ status: 'RESOLVED', firstResponseMinutes: 12, resolutionTimeMinutes: 60 });
+    const report = await call('GET', `/reports/support-performance?from=${day}&to=${day}`, 'manager');
+    expect(report.body.totals).toMatchObject({ 'Cases opened': 1, Resolved: 1, 'Average first response (hours)': '0.2', 'Average resolution (hours)': '1.0' });
+  });
+
   it('SUP-04: a public response reaches the customer on Telegram; an internal note never does', async () => {
     const { ProviderRegistry } = await import('./modules/integrations/common/provider-registry');
     const { DomainEventsDispatcher } = await import('./modules/events/domain-events.dispatcher');
@@ -1292,6 +1368,21 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
     await app.get(DomainEventsDispatcher).processDue(1000, new Date(Date.now() + 1000)); // leave no payment or ticket event for another suite
     await delivery.processDue(500, new Date(Date.now() + 1000));
     expect(await near.received()).toBe(1);
+  });
+
+  it("SEC-01: 'abcdefg' is refused wherever a staff password is set; a good one is stored with bcrypt, cost 12 (TC-NFR-001, TC-NFR-002)", async () => {
+    const email = `${TAG}-weak@test.local`;
+    const create = (temporaryPassword: string) => call('POST', '/users', 'admin', { name: `${TAG} weak`, email, role: 'SALES_AGENT', temporaryPassword });
+    expect((await create('abcdefg')).status).toBe(400);
+    expect(await prisma.user.count({ where: { email } })).toBe(0);
+    expect((await create(PASSWORD)).status).toBe(201);
+    const stored = () => prisma.user.findUniqueOrThrow({ where: { email } });
+    const { id, passwordHash } = await stored();
+    expect(passwordHash).toMatch(/^\$2[aby]\$12\$/);
+    expect((await call('POST', `/users/${id}/reset-password`, 'admin', { temporaryPassword: 'abcdefg' })).status).toBe(400);
+    expect((await call('POST', '/auth/change-password', 'agent', { currentPassword: PASSWORD, newPassword: 'abcdefg' })).status).toBe(400);
+    expect((await stored()).passwordHash).toBe(passwordHash);
+    await prisma.user.update({ where: { id }, data: { isActive: false } });
   });
 
   it('SEC-01: five wrong passwords lock the account for 15 minutes; then the right password works again', async () => {
