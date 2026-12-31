@@ -1,3 +1,4 @@
+import { FILE_FIELDS } from '../integrations/telegram/contact-buttons';
 import {
   BadRequestException,
   ConflictException,
@@ -471,6 +472,7 @@ export class ConversationsService {
             createdAt: true,
             user: { select: { id: true, name: true, role: true } },
             customer: { select: { id: true, fullName: true } },
+            file: { select: FILE_FIELDS },
           },
         },
       },
@@ -805,7 +807,7 @@ export class ConversationsService {
 
   // ───────────────────────── TELEGRAM INBOUND PIPELINE ─────────────────────────
 
-  async handleInboundTelegram(customerId: string, text: string, telegramMessageId?: number | bigint) {
+  async handleInboundTelegram(customerId: string, text: string, telegramMessageId?: number | bigint, fileId?: string) {
     // Find active conversation for this customer
     let conv = await this.prisma.conversation.findFirst({
       where: {
@@ -846,6 +848,8 @@ export class ConversationsService {
           telegramDeliveryStatus: TelegramDeliveryStatus.NOT_APPLICABLE,
         },
       });
+
+      if (fileId) await tx.telegramFile.update({ where: { id: fileId }, data: { messageId: msg.id } });
 
       await tx.conversation.update({
         where: { id: conv!.id },

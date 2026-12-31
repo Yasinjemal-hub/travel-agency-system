@@ -5,6 +5,7 @@ import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
 import { normalizePhone } from '../customers/dto/customer.dto';
 import { EVENT } from '../events/event-types';
 import { recordEvent } from '../events/record-event';
+import { FILE_FIELDS } from '../integrations/telegram/contact-buttons';
 import { maskId } from './telegram-chat-rules';
 
 /** Who is writing: always taken from Telegram's own fields, never from typed text. */
@@ -66,10 +67,10 @@ export class TelegramContactsService {
   }
 
   /** Stores what an unlinked person wrote. `first` = nothing else from this chat in the last 24 hours. */
-  async addMessage(chatId: bigint, text: string): Promise<{ stored: boolean; first: boolean }> {
+  async addMessage(chatId: bigint, text: string, file?: { kind: string; fileId: string; fileName: string; sizeBytes: number | null }): Promise<{ stored: boolean; first: boolean }> {
     const recent = await this.prisma.incomingMessage.count({ where: { chatId, customerId: null, receivedAt: { gt: new Date(Date.now() - DAY_MS) } } });
     if (recent >= MAX_CONTACT_MESSAGES_PER_DAY) return { stored: false, first: false };
-    await this.prisma.incomingMessage.create({ data: { chatId, customerId: null, text: text.slice(0, 4000) } });
+    await this.prisma.incomingMessage.create({ data: { chatId, customerId: null, text: text.slice(0, 4000), ...(file ? { file: { create: file } } : {}) } });
     return { stored: true, first: recent === 0 };
   }
 
@@ -95,7 +96,7 @@ export class TelegramContactsService {
     const phones = rows.flatMap((r) => (r.phone ? [r.phone] : []));
     const [customers, messages] = await Promise.all([
       this.prisma.customer.findMany({ where: { phone: { in: phones } }, select: { id: true, fullName: true, phone: true } }),
-      Promise.all(rows.map((r) => this.prisma.incomingMessage.findMany({ where: { chatId: r.chatId, customerId: null }, orderBy: { receivedAt: 'desc' }, take: SHOWN_MESSAGES, select: { id: true, text: true, receivedAt: true } }))),
+      Promise.all(rows.map((r) => this.prisma.incomingMessage.findMany({ where: { chatId: r.chatId, customerId: null }, orderBy: { receivedAt: 'desc' }, take: SHOWN_MESSAGES, select: { id: true, text: true, receivedAt: true, file: { select: FILE_FIELDS } } }))),
     ]);
     const customerOf = new Map(customers.map(({ phone, ...c }) => [phone, c]));
 

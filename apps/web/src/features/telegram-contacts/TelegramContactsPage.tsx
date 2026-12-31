@@ -11,6 +11,7 @@ import Forbidden from '@/layout/Forbidden';
 import { formatDateTime } from '@/lib/format';
 import { canCustomers } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
+import { TelegramFile } from '../shared/TelegramFile';
 import { contactName, contactPrefill, useTelegramContacts, type TelegramContact } from './api';
 
 const DEFAULT_PAGE_SIZE = 25;
@@ -43,6 +44,7 @@ function Messages({ c }: { c: TelegramContact }) {
   return (
     <div className="max-w-md text-sm">
       <p className="line-clamp-3 whitespace-pre-wrap break-words">{last.text}</p>
+      {last.file && <TelegramFile file={last.file} />}
       {(older.length > 0 || last.text.length > 150) && (
         <details className="mt-1">
           <summary className="cursor-pointer text-primary">Show all messages</summary>
@@ -51,6 +53,7 @@ function Messages({ c }: { c: TelegramContact }) {
               <li key={m.id}>
                 <div className="text-xs text-muted-foreground">{formatDateTime(m.receivedAt)}</div>
                 <p className="whitespace-pre-wrap break-words">{m.text}</p>
+                {m.file && <TelegramFile file={m.file} />}
               </li>
             ))}
           </ul>

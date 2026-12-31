@@ -96,6 +96,21 @@ describe('Telegram API calls', () => {
     expect(body).toMatchObject({ url: 'https://x.example.com/hook', secret_token: 'secret-secret-secret', allowed_updates: ['message', 'my_chat_member', 'callback_query'] });
   });
 
+  it('downloads a file by its id; a failure never shows the address, which holds the token', async () => {
+    const urls: string[] = [];
+    const api = (status: number) => apiWith(((u: string) => {
+      urls.push(u);
+      return u.includes('/file/') ? { status, ok: status === 200, headers: { get: () => null }, text: async () => '', arrayBuffer: async () => new Uint8Array([1, 2]).buffer } : reply(200, { ok: true, result: { file_path: 'photos/1.jpg' } });
+    }) as any);
+    expect([...(await api(200).downloadFile('f'))]).toEqual([1, 2]);
+    expect(urls[1]).toMatch(/\/file\/bot[^/]+\/photos\/1\.jpg$/);
+    for (const [status, kind] of [[404, 'PERMANENT'], [502, 'TRANSIENT']] as const) {
+      const e: any = await api(status).downloadFile('f').catch((x) => x);
+      expect(e.kind).toBe(kind);
+      expect(e.message).not.toMatch(/bot|photos/);
+    }
+  });
+
   it('long polling asks for the same update types, or tapped buttons would never arrive', async () => {
     let body: any;
     await apiWith((_u, init) => {

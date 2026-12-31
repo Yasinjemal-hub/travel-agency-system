@@ -192,11 +192,29 @@ model IncomingMessage {
   readBy     String?  @map("read_by") @db.Uuid
   receivedAt DateTime @default(now()) @map("received_at") @db.Timestamptz
 
-  customer Customer? @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  customer Customer?     @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  file     TelegramFile?
 
   @@index([customerId, receivedAt], map: "idx_incoming_messages_customer_received")
   @@index([chatId, receivedAt], map: "idx_incoming_messages_chat_received")
   @@map("incoming_messages")
+}
+
+// A photo or file somebody sent to the bot. Only Telegram's reference is kept; the content is fetched when staff open it.
+model TelegramFile {
+  id                String   @id @default(uuid()) @db.Uuid
+  incomingMessageId String   @unique @map("incoming_message_id") @db.Uuid
+  messageId         String?  @unique @map("message_id") @db.Uuid // the same message in the agents' inbox
+  fileId            String   @map("file_id") @db.VarChar(255) // never returned by an endpoint
+  kind              String   @db.VarChar(20) // photo, video, video_note, voice, audio, document
+  fileName          String   @map("file_name") @db.VarChar(255)
+  sizeBytes         Int?     @map("size_bytes")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  incoming IncomingMessage @relation(fields: [incomingMessageId], references: [id], onDelete: Cascade)
+  message  Message?        @relation(fields: [messageId], references: [id], onDelete: SetNull)
+
+  @@map("telegram_files")
 }
 
 // ─── Airports Lookup ───
@@ -278,9 +296,9 @@ model Inquiry {
   updatedAt        DateTime      @updatedAt @map("updated_at") @db.Timestamptz
 
   // Relations
-  customer      Customer        @relation(fields: [customerId], references: [id])
-  agent         User?           @relation("AssignedAgent", fields: [assignedTo], references: [id])
-  creator       User?           @relation("InquiryCreator", fields: [createdBy], references: [id])
+  customer      Customer           @relation(fields: [customerId], references: [id])
+  agent         User?              @relation("AssignedAgent", fields: [assignedTo], references: [id])
+  creator       User?              @relation("InquiryCreator", fields: [createdBy], references: [id])
   options       InquiryOption[]
   internalNotes InquiryNote[]
   sale          Sale?
@@ -1132,9 +1150,10 @@ model Message {
   readAt                 DateTime?              @map("read_at") @db.Timestamptz
   createdAt              DateTime               @default(now()) @map("created_at") @db.Timestamptz
 
-  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  customer     Customer?    @relation(fields: [senderCustomerId], references: [id], onDelete: SetNull)
-  user         User?        @relation(fields: [senderUserId], references: [id], onDelete: SetNull)
+  conversation Conversation  @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  customer     Customer?     @relation(fields: [senderCustomerId], references: [id], onDelete: SetNull)
+  user         User?         @relation(fields: [senderUserId], references: [id], onDelete: SetNull)
+  file         TelegramFile?
 
   @@index([conversationId, createdAt(sort: Asc)], map: "idx_messages_conversation_created")
   @@index([clientTempId], map: "idx_messages_client_temp_id")

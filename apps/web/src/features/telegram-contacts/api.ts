@@ -1,5 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { apiFetch } from '@/lib/api';
+import type { TelegramFileItem } from '../shared/TelegramFile';
 
 /** Somebody who wrote to the Telegram bot and is not linked to a customer yet (CR-002). */
 export interface TelegramContact {
@@ -14,7 +15,7 @@ export interface TelegramContact {
   /** A customer who already has this phone number. */
   customer: { id: string; fullName: string } | null;
   /** Newest first. */
-  messages: Array<{ id: string; text: string; receivedAt: string }>;
+  messages: Array<{ id: string; text: string; receivedAt: string; file?: TelegramFileItem | null }>;
 }
 
 export const contactName = (c: Pick<TelegramContact, 'firstName' | 'lastName' | 'username'>) =>

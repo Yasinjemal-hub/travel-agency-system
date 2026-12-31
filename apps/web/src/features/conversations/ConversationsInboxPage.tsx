@@ -22,6 +22,7 @@ import { can, type Role } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 import { CASE_STATUS, type CaseStatus } from '@/lib/workflow';
 import { Field, StaffCombobox, useStaff } from '../shared/records';
+import { TelegramFile, type TelegramFileItem } from '../shared/TelegramFile';
 
 const TOPICS: Record<string, { label: string; color: string }> = {
   GENERAL_INQUIRY: { label: 'General inquiry', color: 'blue' },
@@ -71,6 +72,7 @@ interface MessageItem {
   createdAt: string;
   clientTempId?: string;
   user?: { id: string; name: string; role: string };
+  file?: TelegramFileItem | null;
 }
 
 interface ConversationDetail extends ConversationItem {
@@ -532,6 +534,7 @@ export default function ConversationsInboxPage() {
                             </span>
                           )}
                           <div className={bubbleClass(agent, first, last)}>{m.body}</div>
+                          {m.file && <TelegramFile file={m.file} />}
                           {last && (
                             <span className="mt-1 flex items-center gap-1.5 px-1 text-[0.7rem] text-slate-400">
                               <time dateTime={m.createdAt} title={formatDateTime(m.createdAt)}>

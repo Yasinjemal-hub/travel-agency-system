@@ -90,10 +90,12 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
     const passwordHash = await bcrypt.hash(PASSWORD, 4);
     const { AppModule } = await import('./app.module');
     const { HttpExceptionFilter } = await import('./common/filters/http-exception.filter');
+    const { BigIntInterceptor } = await import('./common/interceptors/bigint.interceptor');
     app = (await Test.createTestingModule({ imports: [AppModule] }).compile()).createNestApplication();
     app.setGlobalPrefix('api/v1');
     app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true, transformOptions: { enableImplicitConversion: true } }));
     app.useGlobalFilters(new HttpExceptionFilter());
+    app.useGlobalInterceptors(new BigIntInterceptor()); // as main.ts does
     await app.listen(0);
     base = (await app.getUrl()).replace('[::1]', 'localhost');
     for (const who of Object.keys(roles) as Who[]) {
@@ -901,10 +903,40 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
       expect(ticked.at(-1)[0].map((b: any) => b.text)).toEqual(['Morning', 'Afternoon', '✅ Evening']);
       expect(last().text).toBe(REPLIES.callBooked('evening'));
 
+      // files: an album is stored photo by photo and answered once; staff open each from its message
+      const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+      const HTML = Buffer.from('<script>alert(1)</script>');
+      (provider as any).api.downloadFile = async (fileId: string) => {
+        if (fileId === 'gone') throw new ProviderError('PERMANENT', 'x', { code: '400' });
+        return fileId === 'page' ? HTML : JPG;
+      };
       const n = replies.length;
-      await arrive(write(chat, { photo: [{}], caption: 'my passport', media_group_id: 'g' }), write(chat, { photo: [{}], media_group_id: 'g' }), write(chat, { photo: [{}], media_group_id: 'g' }), write(chat, { sticker: {} }));
-      expect(replies.slice(n).map((r) => r.text)).toEqual([REPLIES.fileNotReceived]);
-      expect((await stored(chat)).slice(3)).toEqual([expect.stringMatching(/sent a photo\] my passport$/)]);
+      const photo = (file_id: string, caption?: string) => write(chat, { photo: [{ file_id: 'thumb' }, { file_id, file_size: 7 }], caption, media_group_id: 'g' });
+      await arrive(photo('p1', 'my passport'), photo('p2'), write(chat, { sticker: { file_id: 's' } }));
+      expect(replies.slice(n).map((r) => r.text)).toEqual([REPLIES.fileReceived]);
+      await arrive(write(chat, { document: { file_id: 'page', file_name: 'ticket.pdf', mime_type: 'application/pdf' } }), write(chat, { document: { file_id: 'gone', file_name: 'old.pdf' } }), write(chat, { video: { file_id: 'v', file_size: 30_000_000 } }));
+      expect(last().text).toBe(REPLIES.fileTooBig);
+      expect((await stored(chat)).slice(3)).toEqual(['[Photo] my passport', '[Photo]', '[File: ticket.pdf]', '[File: old.pdf]', '[Video, too large to receive]']);
+
+      const conv = await prisma.conversation.findFirstOrThrow({ where: { customerId: c.id } });
+      const opened = await call('GET', `/conversations/${conv.id}`, 'manager');
+      const files = opened.body.messages.filter((m: any) => m.file).map((m: any) => m.file);
+      expect(files.map((f: any) => [f.kind, f.fileName])).toEqual([['photo', 'photo.jpg'], ['photo', 'photo.jpg'], ['document', 'ticket.pdf'], ['document', 'old.pdf']]);
+      expect(Object.keys(files[0]).sort()).toEqual(['fileName', 'id', 'kind', 'sizeBytes']); // never Telegram's own id
+      const get = (id: string, who?: Who) => fetch(`${base}/api/v1/telegram-files/${id}`, { headers: who ? { Authorization: `Bearer ${tokens[who]}` } : {} });
+      const shown = await get(files[0].id, 'manager');
+      expect([shown.status, shown.headers.get('content-type'), shown.headers.get('x-content-type-options'), Buffer.from(await shown.arrayBuffer()).equals(JPG)]).toEqual([200, 'image/jpeg', 'nosniff', true]);
+      const disguised = await get(files[2].id, 'manager'); // a web page named .pdf is only ever a download
+      expect([disguised.headers.get('content-type'), disguised.headers.get('content-disposition')]).toEqual(['application/octet-stream', expect.stringMatching(/^attachment/)]);
+      expect((await get(files[3].id, 'manager')).status).toBe(404);
+      expect((await get(files[0].id)).status).toBe(401);
+      // as private as the chat: once it belongs to somebody else, an agent cannot open its files
+      expect((await get(files[0].id, 'agent')).status).toBe(200);
+      await prisma.conversation.update({ where: { id: conv.id }, data: { assignedTo: ids.manager } });
+      expect((await get(files[0].id, 'agent')).status).toBe(404);
+      const history = (await call('GET', `/customers/${c.id}/timeline`, 'agent')).body.items.filter((x: any) => x.type === 'TELEGRAM_INCOMING');
+      expect(history.length).toBeGreaterThan(0);
+      expect(history.every((x: any) => !x.data.file)).toBe(true);
 
       // not a customer yet: staff see the request with the contact; a call needs a number first
       await arrive(write(stranger, { text: MENU.agent }), write(stranger, { text: MENU.call }));
@@ -917,10 +949,16 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
       await arrive(tap(stranger, 'call:afternoon'));
       expect((await stored(stranger)).at(-1)).toBe('Please call me back in the afternoon on +251911000111.');
 
+      await arrive(write(stranger, { photo: [{ file_id: 'p3' }] }));
+      const contact = (await call('GET', '/telegram-chats/contacts?pageSize=100', 'agent')).body.data.find((x: any) => x.phone === '+251911000111');
+      expect(contact.messages[0]).toMatchObject({ text: '[Photo]', file: { kind: 'photo' } });
+      expect((await get(contact.messages[0].file.id, 'agent')).status).toBe(200);
+      expect((await get(contact.messages[0].file.id, 'finance')).status).toBe(404); // finance does not see new contacts
+
       // a staff member's own chat is not a customer
       await prisma.staffTelegramLink.create({ data: { userId: ids.agent, chatId: BigInt(staff), telegramUserId: BigInt(staff) } as any });
       const quiet = replies.length;
-      await arrive(write(staff, { text: MENU.agent }), write(staff, { photo: [{}] }), write(staff, { text: '/help' }));
+      await arrive(write(staff, { text: MENU.agent }), write(staff, { photo: [{ file_id: 'x' }] }), write(staff, { text: '/help' }));
       expect(replies.slice(quiet).map((r) => r.keyboard)).toEqual([undefined, undefined]);
       expect(await stored(staff)).toEqual([]);
       expect(await prisma.inboundWebhookEvent.count({ where: { externalId: { in: updates }, status: { not: 'PROCESSED' } } })).toBe(0);

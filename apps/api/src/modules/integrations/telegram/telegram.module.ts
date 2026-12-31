@@ -8,6 +8,7 @@ import { InboundWebhookService } from './inbound-webhook.service';
 import { TelegramConnectionService } from './telegram-connection.service';
 import { TelegramUpdateHandler } from './telegram-update.handler';
 import { TelegramWebhookController, TelegramWebhookGuard } from './telegram-webhook.controller';
+import { TelegramFilesController, TelegramFilesService } from './telegram-files.controller';
 import { TelegramProvider } from './telegram.provider';
 
 /**
@@ -22,8 +23,8 @@ import { TelegramProvider } from './telegram.provider';
     RegistrationCoreModule,
     forwardRef(() => ConversationsModule),
   ],
-  controllers: [TelegramWebhookController],
-  providers: [TelegramProvider, TelegramUpdateHandler, InboundWebhookService, TelegramConnectionService, TelegramWebhookGuard],
+  controllers: [TelegramWebhookController, TelegramFilesController],
+  providers: [TelegramProvider, TelegramUpdateHandler, InboundWebhookService, TelegramConnectionService, TelegramWebhookGuard, TelegramFilesService],
   exports: [TelegramProvider],
 })
 export class TelegramModule {}

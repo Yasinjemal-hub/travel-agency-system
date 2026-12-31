@@ -5,6 +5,7 @@ export type FetchLike = (url: string, init: { method: string; headers?: Record<s
   ok: boolean;
   headers: { get(name: string): string | null };
   text(): Promise<string>;
+  arrayBuffer?(): Promise<ArrayBuffer>;
 }>;
 
 /**

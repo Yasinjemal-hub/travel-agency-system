@@ -1,3 +1,4 @@
+import { FILE_FIELDS } from '../integrations/telegram/contact-buttons';
 import {
   Injectable,
   ConflictException,
@@ -785,7 +786,7 @@ export class CustomersService {
         where: { customerId: id, ...(older && { receivedAt: older }) },
         orderBy: { receivedAt: 'desc' },
         take: limit,
-        select: { id: true, text: true, receivedAt: true },
+        select: { id: true, text: true, receivedAt: true, file: { select: { ...FILE_FIELDS, messageId: true } } },
       }),
       canSeeAudit
         ? this.prisma.auditLog.findMany({
@@ -802,7 +803,12 @@ export class CustomersService {
       ...sales.map((s) => ({ type: 'SALE', data: s, timestamp: s.createdAt })),
       ...supportCases.map((c) => ({ type: 'SUPPORT_CASE', data: c, timestamp: c.createdAt })),
       ...notifications.map((n) => ({ type: 'NOTIFICATION', data: n, timestamp: n.createdAt })),
-      ...incoming.map((m) => ({ type: 'TELEGRAM_INCOMING', data: m, timestamp: m.receivedAt })),
+      ...incoming.map(({ file, ...m }) => ({
+        type: 'TELEGRAM_INCOMING',
+        // A file that is in a chat is opened there, by the people who may see that chat; the others have no other place.
+        data: { ...m, ...(file && !file.messageId ? { file: { id: file.id, kind: file.kind, fileName: file.fileName, sizeBytes: file.sizeBytes } } : {}) },
+        timestamp: m.receivedAt,
+      })),
       ...audits.map((a) => ({
         type: 'AUDIT',
         // Summary only: who/what/when and which fields changed. Never the before/after values.

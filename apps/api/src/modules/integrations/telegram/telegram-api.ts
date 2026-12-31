@@ -84,6 +84,20 @@ export class TelegramApi {
     return this.call<unknown>('editMessageReplyMarkup', { chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: inlineKeyboard } });
   }
 
+  /** The content of a file somebody sent to the bot (Telegram hands out up to 20 MB). Its address contains the token, so it never leaves this class. */
+  async downloadFile(fileId: string, timeoutMs = 45_000): Promise<Buffer> {
+    const { file_path: path } = await this.call<{ file_path?: string }>('getFile', { file_id: fileId });
+    if (!path) throw new ProviderError('PERMANENT', 'telegram getFile gave no path', { code: 'NO_FILE' });
+    // The signal covers the body too, not only the wait for the first byte.
+    const res = await fetchWithTimeout(this.fetchImpl, `${this.cfg.apiBase}/file/bot${this.cfg.token}/${path}`, { method: 'GET', signal: AbortSignal.timeout(timeoutMs) }, timeoutMs);
+    if (!res.ok) throw classifyTelegramError('file download', res.status, null);
+    try {
+      return Buffer.from(await res.arrayBuffer!());
+    } catch {
+      throw new ProviderError('TRANSIENT', 'telegram file download was interrupted', { code: 'NETWORK' });
+    }
+  }
+
   getMe() {
     return this.call<{ id: number; username?: string }>('getMe', {}, 8_000);
   }

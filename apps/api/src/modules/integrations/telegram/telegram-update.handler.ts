@@ -9,7 +9,7 @@ import { IntegrationsConfig } from '../common/integrations.config';
 import { STAFF_PAYLOAD_PREFIX, StaffTelegramLinkService } from '../common/staff-telegram-link.service';
 import { askText, CHOICE_PREFIX, choiceText, noneText, parseOptionButton, parseRequestButton, stillOffered } from '../../inquiries/option-buttons';
 import { isClosedStatus } from '../../inquiries/inquiry-status-machine';
-import { AGENT_REQUEST, CALL_KEYBOARD, CALL_PREFIX, callRequest, FILE_PREFIX, fileNote, MENU, MENU_KEYBOARD, parseCallButton, phoneEnding, sentFile } from './contact-buttons';
+import { AGENT_REQUEST, CALL_KEYBOARD, CALL_PREFIX, callRequest, fileText, MENU, MENU_KEYBOARD, parseCallButton, phoneEnding, SentFile, sentFile, tooBig } from './contact-buttons';
 import { TelegramProvider } from './telegram.provider';
 import { AGENCY_NAME } from './telegram-templates';
 import { TelegramRegistrationService } from '../../customer-portal/telegram-registration.service';
@@ -54,7 +54,9 @@ export const REPLIES = {
   callWhen: (ending: string) => `When should we call you? We will use your number ending in ${ending}. If you prefer another number, write it here.`,
   callBooked: (time: string) => `Thank you! We have asked our travel team to call you in the ${time}. To change the time, tap another one.`,
   callNeedsPhone: 'We do not have your phone number yet. Please tap "Share my phone number" below, and an agent will contact you.',
-  fileNotReceived: 'Sorry, we cannot receive photos, files or voice messages here, so our agents cannot see what you sent. We have told them that you tried, and an agent will explain how to send it. You can also write to us here.',
+  fileReceived: 'Thank you, we received your file. Our travel team can see it and will reply to you here.',
+  fileTooBig: 'Sorry, this file is too large: we can receive files up to 20 MB here. Please send a smaller one, or a photo of it. We have told our travel team that you tried.',
+  fileNotStored: 'Sorry, we have received many messages from you today and could not keep this file. Please try again tomorrow, or wait for an agent to contact you.',
   askAgency: `Welcome to ${AGENCY_NAME}. To link this chat, please contact the agency for a new link.`,
 } as const;
 
@@ -100,7 +102,7 @@ const mapVerifyError = (e: any): string => {
  *  - any text from a linked customer -> stored as an incoming message for the agents
  *  - /start, text or a shared phone number from anyone else -> kept as a Telegram contact for staff (CR-002)
  *  - a tapped button (price options, talk to an agent, call me back) -> stored as the person's message, for the agents to act on
- *  - a photo or file -> cannot be received; the sender and the agents are both told
+ *  - a photo, file or voice message -> stored as the person's message; staff open it from there
  *  - the user blocked / removed the bot -> that chat is marked unreachable (no more sends)
  */
 @Injectable()
@@ -223,12 +225,12 @@ export class TelegramUpdateHandler {
    * with this `prefix` since `since` already says it. Two quick taps are two updates that may be handled at the same time:
    * under the lock the second one sees the first.
    */
-  private async recordOnce(chatId: bigint, customerId: string | null, text: string, prefix: string, since: Date, same = (last: string) => last === text): Promise<boolean> {
+  private async recordOnce(chatId: bigint, customerId: string | null, text: string, prefix: string, since: Date): Promise<boolean> {
     const isNew = await this.prisma.$transaction(async (tx) => {
       if (customerId) await tx.$queryRaw`SELECT id FROM telegram_chats WHERE chat_id = ${chatId} FOR UPDATE`;
       else await tx.$queryRaw`SELECT id FROM telegram_contacts WHERE chat_id = ${chatId} FOR UPDATE`;
       const last = await tx.incomingMessage.findFirst({ where: { chatId, customerId, receivedAt: { gte: since }, text: { startsWith: prefix } }, orderBy: { receivedAt: 'desc' }, select: { text: true } });
-      if (last && same(last.text)) return false;
+      if (last?.text === text) return false;
       if (customerId) await tx.incomingMessage.create({ data: { chatId, customerId, text: text.slice(0, 4000), receivedAt: new Date() } });
       else await this.contacts!.addMessage(chatId, text);
       return true;
@@ -284,14 +286,30 @@ export class TelegramUpdateHandler {
     return void (await this.reply(chatId, REPLIES.callBooked(time), MENU_KEYBOARD));
   }
 
-  /** A photo or file: the bot cannot take it, so both sides are told. The words sent with it are kept. An album is one update per photo, answered once. */
-  private async onFile(m: Record<string, any>, chatId: bigint, kind: string) {
+  /**
+   * A photo, file or voice message. Only Telegram's reference is stored; staff open the file from the message. An album is one
+   * update per photo: each is stored, and the person is thanked once.
+   */
+  private async onFile(m: Record<string, any>, chatId: bigint, file: SentFile) {
     const who = await this.requester(m.from, chatId);
     if (!who) return; // a staff member's own chat
-    const caption = typeof m.caption === 'string' ? m.caption.trim() : '';
-    const note = fileNote(kind, caption);
-    const isNew = await this.recordOnce(chatId, who.customerId, note, FILE_PREFIX, new Date(Date.now() - ALBUM_MS), (last) => !caption || last === note);
-    if (isNew) await this.reply(chatId, REPLIES.fileNotReceived, this.keyboardFor(who));
+    const { customerId } = who;
+    const text = fileText(file, typeof m.caption === 'string' ? m.caption.trim() : '').slice(0, 4000);
+    const ref = tooBig(file) ? undefined : file;
+    const thanked = !!ref && !!(await this.prisma.telegramFile.findFirst({ where: { incoming: { chatId, receivedAt: { gt: new Date(Date.now() - ALBUM_MS) } } }, select: { id: true } }));
+
+    let stored = true;
+    if (customerId) {
+      const row = await this.prisma.incomingMessage.create({ data: { chatId, customerId, text, ...(ref ? { file: { create: ref } } : {}) }, select: { file: { select: { id: true } } } });
+      try {
+        await this.conversations?.handleInboundTelegram(customerId, text, m.message_id, row.file?.id);
+      } catch (err: any) {
+        this.log.error(`Unified conversation error for a file: ${err.message}`);
+      }
+    } else stored = (await this.contacts!.addMessage(chatId, text, ref)).stored;
+    structuredLog(this.log, 'log', 'incoming file', { chat: shortHash(chatId), customerId, kind: file.kind, stored: stored && !!ref });
+
+    if (!thanked) await this.reply(chatId, !ref ? REPLIES.fileTooBig : stored ? REPLIES.fileReceived : REPLIES.fileNotStored, this.keyboardFor(who));
   }
 
   /** Marks the chosen button. The others stay, so the customer can still change their mind. */

@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { formatDateTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { TelegramFile } from '../../shared/TelegramFile';
 import { useTimeline } from '../api';
 import { describeTimelineItem, type TimelineView } from '../timeline';
 import ModuleEmpty, { QueryError } from './ModuleEmpty';
@@ -45,6 +46,7 @@ export default function TimelineTab({ customerId }: { customerId: string }) {
                 )}
               </p>
               {v.detail && <p className="text-sm text-muted-foreground">{v.detail}</p>}
+              {item.type === 'TELEGRAM_INCOMING' && item.data.file && <TelegramFile file={item.data.file} />}
               <p className="text-xs text-muted-foreground">{formatDateTime(item.timestamp)}</p>
             </li>
           );
