@@ -24,7 +24,7 @@ import { YasinLogo } from '@/components/brand/YasinLogo';
 import { cn } from '@/lib/utils';
 import { HeaderSearch } from './HeaderSearch';
 import { NotificationsBell } from './NotificationsBell';
-import { visibleNav } from './nav';
+import { isActiveItem, visibleNav } from './nav';
 
 const initials = (name = '') =>
   (name.trim().split(/\s+/).map((p) => p[0]).slice(0, 2).join('') || 'A').toUpperCase();
@@ -41,6 +41,13 @@ export default function AppShell() {
   // other roles only what they may open.
   const navGroups = visibleNav(user?.role);
 
+  // A folded section (Reports) opens on click, and by itself when one of its pages is shown.
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const current = navGroups.find((g) => g.foldIcon && g.items.some((i) => isActiveItem(i.to, pathname)))?.label;
+  useEffect(() => {
+    if (current) setOpen((o) => ({ ...o, [current]: true }));
+  }, [current]);
+
   const navContent = (onNavigate?: () => void) => (
     <div className="flex h-full flex-col py-6 px-4 bg-[#0A2540]">
       {/* Brand */}
@@ -52,16 +59,30 @@ export default function AppShell() {
 
       {/* Navigation, grouped by section */}
       <nav aria-label="Main" className="mt-4 flex-1 space-y-3.5 overflow-y-auto pr-1">
-        {navGroups.map((group) => (
+        {navGroups.map(({ foldIcon: FoldIcon, ...group }) => (
           <div key={group.label}>
-            <p className="mb-1 px-3.5 text-[11px] font-semibold text-slate-500">{group.label}</p>
-            <ul className="space-y-0.5">
+            {FoldIcon ? (
+              <button
+                type="button"
+                aria-expanded={!!open[group.label]}
+                onClick={() => setOpen((o) => ({ ...o, [group.label]: !o[group.label] }))}
+                className={cn(
+                  'group flex w-full items-center gap-3 rounded-xl px-3.5 py-[7px] text-sm font-semibold transition-colors hover:bg-white/10 hover:text-white',
+                  // closed while one of its pages is shown: the row says where you are
+                  current === group.label && !open[group.label] ? 'bg-white/10 text-white' : 'text-slate-300',
+                )}
+              >
+                <FoldIcon className="size-[18px] shrink-0 text-slate-400 transition-colors group-hover:text-white" aria-hidden />
+                <span className="truncate">{group.label}</span>
+                <ChevronDown className={cn('ml-auto size-4 shrink-0 text-slate-400 transition-transform', open[group.label] && 'rotate-180')} aria-hidden />
+              </button>
+            ) : (
+              <p className="mb-1 px-3.5 text-[11px] font-semibold text-slate-500">{group.label}</p>
+            )}
+            <ul hidden={!!FoldIcon && !open[group.label]} className={cn('space-y-0.5', FoldIcon && 'mt-0.5 ml-3 border-l border-white/10 pl-2')}>
               {group.items.map((item) => {
                 const Icon = item.icon;
-                const isActive =
-                  pathname === item.to ||
-                  (item.to === '/analytics' && (pathname === '/' || pathname === '/analytics/overview')) ||
-                  (item.to !== '/analytics' && pathname.startsWith(item.to + '/'));
+                const isActive = isActiveItem(item.to, pathname);
 
                 return (
                   <li key={item.to}>

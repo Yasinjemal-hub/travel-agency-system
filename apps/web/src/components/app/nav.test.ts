@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { visibleNav } from './nav';
+import { isActiveItem, visibleNav } from './nav';
 
 const WORK = ['/customers', '/inquiries', '/sales', '/support', '/inbox'];
 
@@ -13,6 +13,17 @@ describe('visibleNav', () => {
 
   it('does not return groups that have nothing to show', () => {
     for (const g of visibleNav('ADMIN')) expect(g.items.length).toBeGreaterThan(0);
+  });
+
+  it('only Reports folds into one row, for every role', () => {
+    for (const role of ['ADMIN', 'MANAGER', 'SALES_AGENT', 'SUPPORT_AGENT', 'FINANCE_OFFICER'] as const) {
+      expect([role, visibleNav(role).filter((g) => g.foldIcon).map((g) => g.label)]).toEqual([role, ['Reports']]);
+    }
+  });
+
+  it('knows which item the page belongs to', () => {
+    expect(['/', '/analytics', '/analytics/overview', '/analytics/financial'].map((p) => isActiveItem('/analytics', p))).toEqual([true, true, true, false]);
+    expect(['/reports/sales', '/reports/sales/x', '/reports/sales-by-airline'].map((p) => isActiveItem('/reports/sales', p))).toEqual([true, true, false]);
   });
 
   it('shows nothing without a signed-in role', () => {

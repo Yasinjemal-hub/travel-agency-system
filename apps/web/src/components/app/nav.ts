@@ -33,6 +33,8 @@ export interface NavItem {
 export interface NavGroup {
   label: string;
   items: NavItem[];
+  /** Set for a long section: it is one row with this icon, and its items show when it is clicked. */
+  foldIcon?: NavItem['icon'];
 }
 
 export const NAV_GROUPS: NavGroup[] = [
@@ -72,6 +74,7 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     label: 'Reports',
+    foldIcon: FileBarChart,
     items: [
       { to: '/reports/customers', label: 'Customer Reports', icon: Users, area: 'CUSTOMERS' },
       { to: '/reports/inquiries', label: 'Inquiry Reports', icon: Plane, area: 'INQUIRIES' },
@@ -119,6 +122,12 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
 ];
+
+/** Whether a menu item is the page being shown, or the parent of it. */
+export function isActiveItem(to: string, pathname: string): boolean {
+  if (to === '/analytics') return ['/analytics', '/', '/analytics/overview'].includes(pathname);
+  return pathname === to || pathname.startsWith(`${to}/`);
+}
 
 /** The menu for a role: only items it may access, and no empty groups. */
 export function visibleNav(role: Role | undefined): NavGroup[] {
