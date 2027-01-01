@@ -52,6 +52,8 @@ async function seed() {
     const u = await api('POST', '/users', admin, { name: `${TAG} fresh`, email, temporaryPassword: 'Temp#Pass123', role: 'SALES_AGENT' });
     users.fresh = { id: u.body.id, email };
   }
+  // Where customers pay: shown in the payment details of a sale.
+  await api('PATCH', '/settings', admin, { bankAccounts: [{ bankName: 'Walk Bank', accountName: 'Walk Travel', accountNumber: '1000123456789', currency: 'ETB' }] });
   const cust = await api('POST', '/customers', admin, { fullName: `${TAG} Hanna Tesfaye`, phone: '+2519' + String(Math.floor(Math.random() * 1e8)).padStart(8, '0'), nationality: 'ET' });
   // An unassigned inquiry, for the "pick it up yourself" view of a sales agent.
   const travelDate = new Date(Date.now() + 60 * 864e5).toISOString().slice(0, 10);
@@ -351,6 +353,13 @@ async function main() {
   await fillIn(modalItem(`Service fee (ETB)`), 500);
   await pickDate(modalItem('Payment due'), day(5));
   await page.getByRole('button', { name: 'Create sale' }).click();
+  await page.waitForURL(/\/sales\/[0-9a-f-]{36}\?pay=1$/, { timeout: 15000 });
+  const payText = page.getByRole('dialog', { name: /^Payment details for/ }).locator('pre');
+  await payText.waitFor({ timeout: 30000 });
+  const asked = (await payText.textContent()) ?? '';
+  ok('conversion shows the payment details to send', asked.includes('Amount to pay: 53,000.00 ETB') && asked.includes('Account number: 1000123456789'));
+  await shot('03b-payment-details');
+  await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).first().click();
   await page.waitForURL(/\/sales\/[0-9a-f-]{36}$/, { timeout: 15000 });
   const saleUrl = page.url();
   ok('conversion opens the new sale', await page.locator('main h1').filter({ hasText: /SAL-/ }).first().waitFor({ timeout: 30000 }).then(() => true, () => false));
