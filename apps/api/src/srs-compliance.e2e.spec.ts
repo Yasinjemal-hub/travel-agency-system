@@ -756,9 +756,9 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
     const replies: string[] = [];
     const notes: Array<string | undefined> = [];
     const keyboards: any[] = [];
-    let refuseHtml = true; // the plain-text resend of a refused template must keep its buttons
+    let refuseHtmlTo = ''; // the plain-text resend of a refused template must keep its buttons
     registry.register({ channel: 'TELEGRAM', name: 'fake', isEnabled: () => true, health: async () => ({ ok: true }), send: async (m: any) => {
-      if (m.format === 'html' && refuseHtml) { refuseHtml = false; throw new ProviderError('PERMANENT', 'x', { code: 'PARSE_ENTITIES' }); }
+      if (m.format === 'html' && m.address === refuseHtmlTo) { refuseHtmlTo = ''; throw new ProviderError('PERMANENT', 'x', { code: 'PARSE_ENTITIES' }); }
       sent.push(m);
       return { providerMessageId: '77' };
     } });
@@ -766,6 +766,7 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
     try {
       const c = await newCustomer('Taps');
       const chat = await link(c.id);
+      refuseHtmlTo = String(chat.chatId); // messages other tests left waiting are sent too
       const other = await link((await newCustomer('Other')).id);
       const inq = (await call('POST', '/inquiries', 'agent', { customerId: c.id, assignedTo: ids.agent, tripType: 'ONE_WAY', origin: 'ADD', destination: 'DXB', travelDate: plus(30), adults: 2, channel: 'phone' })).body;
       const dto = (airline: string, fareAdult: number) => ({ airline, flightNumbers: 'ET 600', departAt: `${plus(30)}T08:00:00.000Z`, arriveAt: `${plus(30)}T12:00:00.000Z`, stops: 0, travelClass: 'Economy', fareAdult, currency: 'ETB' });
@@ -886,7 +887,7 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
     try {
       const c = await newCustomer('Menu');
       const chat = Number((await link(c.id)).chatId);
-      const phone = (await prisma.customer.findUniqueOrThrow({ where: { id: c.id } })).phone;
+      const known = (await prisma.customer.findUniqueOrThrow({ where: { id: c.id } })).phone;
       const stored = async (id: number) => (await prisma.incomingMessage.findMany({ where: { chatId: BigInt(id) }, orderBy: { receivedAt: 'asc' } })).map((m) => m.text);
       const last = () => replies.at(-1)!;
 
@@ -896,10 +897,10 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
       expect((await prisma.message.findMany({ where: { senderCustomerId: c.id } })).map((m) => m.body)).toEqual([AGENT_REQUEST]); // the agents' inbox
 
       await arrive(write(chat, { text: MENU.call }));
-      expect(last()).toMatchObject({ text: REPLIES.callWhen(phone.slice(-4)), keyboard: CALL_KEYBOARD });
+      expect(last()).toMatchObject({ text: REPLIES.callWhen(known.slice(-4)), keyboard: CALL_KEYBOARD });
       expect(await stored(chat)).toHaveLength(1); // nothing is asked for until a time is chosen
       await arrive(tap(chat, 'call:morning'), tap(chat, 'call:morning'), tap(chat, 'call:evening'));
-      expect((await stored(chat)).slice(1)).toEqual([`Please call me back in the morning on ${phone}.`, `Please call me back in the evening on ${phone}.`]);
+      expect((await stored(chat)).slice(1)).toEqual([`Please call me back in the morning on ${known}.`, `Please call me back in the evening on ${known}.`]);
       expect(ticked.at(-1)[0].map((b: any) => b.text)).toEqual(['Morning', 'Afternoon', '✅ Evening']);
       expect(last().text).toBe(REPLIES.callBooked('evening'));
 
@@ -959,16 +960,23 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
       expect(last().text).toBe(REPLIES.callNeedsPhone);
       await arrive(tap(stranger, 'call:morning'));
       expect(await stored(stranger)).toEqual([AGENT_REQUEST]);
-      await arrive(write(stranger, { contact: { phone_number: '251911000111', user_id: stranger } }));
-      expect(last()).toMatchObject({ text: REPLIES.phoneSaved, keyboard: MENU_KEYBOARD });
-      await arrive(tap(stranger, 'call:afternoon'));
-      expect((await stored(stranger)).at(-1)).toBe('Please call me back in the afternoon on +251911000111.');
-
       await arrive(write(stranger, { photo: [{ file_id: 'p3' }] }));
-      const contact = (await call('GET', '/telegram-chats/contacts?pageSize=100', 'agent')).body.data.find((x: any) => x.phone === '+251911000111');
+      const listed = async () => (await call('GET', '/telegram-chats/contacts?pageSize=100', 'agent')).body.data.find((x: any) => x.messages[0]?.text === '[Photo]' && x.messages[1]?.text === AGENT_REQUEST);
+      const contact = await listed();
       expect(contact.messages[0]).toMatchObject({ text: '[Photo]', file: { kind: 'photo' } });
       expect((await get(contact.messages[0].file.id, 'agent')).status).toBe(200);
       expect((await get(contact.messages[0].file.id, 'finance')).status).toBe(404); // finance does not see new contacts
+
+      // CR-003: with the number they are a customer, linked, and everything they wrote is in the agents' inbox
+      const number = phone().slice(1);
+      await arrive(write(stranger, { contact: { phone_number: number, user_id: stranger } }));
+      expect(last()).toMatchObject({ text: REPLIES.contactLinked, keyboard: MENU_KEYBOARD });
+      expect(await listed()).toBeUndefined();
+      const joined = await prisma.customer.findUniqueOrThrow({ where: { phone: `+${number}` } });
+      const shown2 = await prisma.message.findMany({ where: { senderCustomerId: joined.id }, orderBy: { createdAt: 'asc' }, include: { file: true } });
+      expect(shown2.map((x) => [x.body, x.file?.fileId])).toEqual([[AGENT_REQUEST, undefined], ['[Photo]', 'p3']]);
+      await arrive(tap(stranger, 'call:afternoon'));
+      expect((await stored(stranger)).at(-1)).toBe(`Please call me back in the afternoon on +${number}.`);
 
       // a staff member's own chat is not a customer
       await prisma.staffTelegramLink.create({ data: { userId: ids.agent, chatId: BigInt(staff), telegramUserId: BigInt(staff) } as any });
@@ -1001,10 +1009,11 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
       const { TelegramUpdateHandler } = await import('./modules/integrations/telegram/telegram-update.handler');
       await app.get(TelegramUpdateHandler).handle({ message: { message_id: ++messageId, date: Math.floor(Date.now() / 1000), from: { id: chat, is_bot: false, first_name: 'T' }, chat: { id: chat, type: 'private' }, text, ...over } });
     };
-    const tap = async (chat: number, data: string, date = Math.floor(Date.now() / 1000) - 1) => {
+    const tap = async (chat: number, data: string, date = Math.floor(Date.now() / 1000) - 1, text?: string) => {
       const { TelegramUpdateHandler } = await import('./modules/integrations/telegram/telegram-update.handler');
-      await app.get(TelegramUpdateHandler).handle({ callback_query: { id: 'q', data, from: { id: chat, is_bot: false, first_name: 'T' }, message: { message_id: ++messageId, date, chat: { id: chat, type: 'private' }, reply_markup: { inline_keyboard: [[{ text: 'x', callback_data: data }]] } } } });
+      await app.get(TelegramUpdateHandler).handle({ callback_query: { id: 'q', data, from: { id: chat, is_bot: false, first_name: 'T' }, message: { message_id: ++messageId, date, text, chat: { id: chat, type: 'private' }, reply_markup: { inline_keyboard: [[{ text: 'x', callback_data: data }]] } } } });
     };
+    const tapText = (chat: number, data: string, text: string) => tap(chat, data, undefined, text);
     const last = () => replies.at(-1)!;
     const inbox = async (customerId: string) => (await prisma.message.findMany({ where: { senderCustomerId: customerId }, orderBy: { createdAt: 'asc' } })).map((m) => m.body);
     const history = async (chat: number) => (await prisma.incomingMessage.findMany({ where: { chatId: BigInt(chat) }, orderBy: { receivedAt: 'asc' } })).map((m) => m.text);
@@ -1179,77 +1188,228 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
       expect(last().text).toBe(R.tripsNeedLink);
     });
 
-    it('new flight request: three answers become one message; it can be cancelled, left, and never swallows other messages', async () => {
-      const a = await person('Flies');
-      const open = () => prisma.telegramRequest.findUnique({ where: { chatId: BigInt(a.chat) } });
-      const buttons = () => last().keyboard.inline_keyboard.flat() as Array<{ text: string; callback_data: string }>;
-      const inquiries = await prisma.inquiry.count();
+    it('TG-02: somebody who shares no number: staff see them, and the link an agent creates arrives in their chat', async () => {
+      const chat = 6_400_000_000 + Math.floor(Math.random() * 1e8);
+      strangers.push(chat);
+      const number = phone();
+      await say(chat, '/start');
+      const { id: contactId } = await prisma.telegramContact.findUniqueOrThrow({ where: { chatId: BigInt(chat) } });
+      const listed = async () => (await call('GET', '/telegram-chats/contacts?pageSize=100', 'agent')).body.data.some((x: any) => x.id === contactId);
+      expect(await listed()).toBe(true);
 
-      await say(a.chat, MENU.request);
-      expect(replies.at(-2)).toMatchObject({ text: R.requestStart, keyboard: MENU_KEYBOARD });
-      expect(last().text).toContain('Question 1 of 3');
-      const route = { message_id: ++messageId };
-      await say(a.chat, 'Addis  Ababa\nto Dubai', route);
-      await say(a.chat, 'Addis  Ababa\nto Dubai', route); // the same update handled again
-      expect((await open())!.answers).toEqual(['Addis Ababa to Dubai']);
-      await say(a.chat, undefined, { photo: [{ file_id: 'p' }] }); // a photo goes to staff and the request goes on
-      expect(await inbox(a.id)).toEqual(['[Photo]']);
-      await say(a.chat, '12 March, return 20 March');
-      expect(last().text).toContain('Question 3 of 3');
-      const two = buttons().find((b) => b.text === '2')!.callback_data;
-      const cancelOld = buttons().at(-1)!.callback_data;
-      const n = replies.length;
-      await Promise.all([tap(a.chat, two), tap(a.chat, two)]);
-      const whole = 'Route: Addis Ababa to Dubai\nDates: 12 March, return 20 March\nPassengers: 2';
-      expect(replies.slice(n)).toEqual([expect.objectContaining({ text: R.requestSent(whole, true), keyboard: MENU_KEYBOARD })]);
-      expect(notes.at(-1)).toBe(R.requestEnded);
-      expect((await inbox(a.id)).slice(1)).toEqual([`New flight request\n${whole}`]);
-      expect(await open()).toBeNull();
+      const c = (await call('POST', '/customers', 'agent', { fullName: `${TAG} Started`, phone: number })).body;
+      const res = await call('POST', `/customers/${c.id}/telegram-link-code`, 'agent', { contactId });
+      expect([res.status, res.body.telegram]).toEqual([201, { status: 'sent', name: 'T' }]);
+      const message = sent.find((m) => m.address === String(chat));
+      expect(message.body).toContain(res.body.deepLink);
+      expect((await call('POST', `/customers/${c.id}/telegram-link-code`, 'agent', { contactId: 'x' })).status).toBe(400);
 
-      // an equal second request at once is a second request
-      for (const t of [MENU.request, 'Addis Ababa to Dubai', '12 March, return 20 March', '2']) await say(a.chat, t);
-      expect((await inbox(a.id)).slice(2)).toEqual([`New flight request\n${whole}`]);
-      await say(a.chat, 'And a window seat please'); // an ordinary message again
-      expect((await inbox(a.id)).at(-1)).toBe('And a window seat please');
+      await say(chat, `/start ${/start=(\w+)/.exec(message.body)![1]}`);
+      expect(last().text).toBe(R.customerLinked);
+      expect((await prisma.telegramChat.findUniqueOrThrow({ where: { chatId: BigInt(chat) } })).customerId).toBe(c.id);
+      expect(await listed()).toBe(false);
+    });
 
-      // cancelled: nothing is sent, and an old button does not touch the new request
-      await say(a.chat, MENU.request);
-      await say(a.chat, 'ADD to JED');
-      await tap(a.chat, cancelOld);
-      expect(notes.at(-1)).toBe(R.requestEnded);
-      expect((await open())!.answers).toEqual(['ADD to JED']);
-      const before = (await inbox(a.id)).length;
-      await tap(a.chat, buttons().at(-1)!.callback_data);
-      expect(last().text).toBe(R.requestCancelled);
-      expect([await open(), (await inbox(a.id)).length]).toEqual([null, before]);
+    it('CR-003: Start and one tap on "Share my phone number" link the account, to the known customer or a new one', async () => {
+      const [known, fresh] = [6_500_000_000, 6_600_000_000].map((n) => n + Math.floor(Math.random() * 1e8));
+      strangers.push(known, fresh);
+      const c = await newCustomer('Known');
+      const numbers = [(await prisma.customer.findUniqueOrThrow({ where: { id: c.id } })).phone, phone()];
+      for (const [i, chat] of [known, fresh].entries()) {
+        await say(chat, '/start');
+        expect(last().keyboard.keyboard[0][0].request_contact).toBe(true);
+        await say(chat, undefined, { contact: { phone_number: numbers[i].slice(1), user_id: chat } });
+        expect(last()).toMatchObject({ text: R.contactLinked, keyboard: MENU_KEYBOARD });
+      }
+      const owner = async (chat: number) => (await prisma.telegramChat.findUniqueOrThrow({ where: { chatId: BigInt(chat) } })).customerId;
+      expect(await owner(known)).toBe(c.id);
+      expect(await owner(fresh)).toBe((await prisma.customer.findUniqueOrThrow({ where: { phone: numbers[1] } })).id);
+      await say(known, '/start');
+      expect(last().text).toBe(R.stillLinked);
+    });
 
-      // left for something else: what was answered reaches staff
-      await say(a.chat, MENU.request);
-      await say(a.chat, 'ADD to NBO');
-      await say(a.chat, MENU.agent);
-      expect((await inbox(a.id)).slice(before)).toEqual(['New flight request (not finished)\nRoute: ADD to NBO', 'I would like to talk to an agent.']);
+    describe('new flight request', () => {
+      const open = (chat: number) => prisma.telegramRequest.findUnique({ where: { chatId: BigInt(chat) } });
+      const answers = async (chat: number) => (await open(chat))?.answers;
+      type Button = { text: string; callback_data: string };
+      const all = (keyboard = last().keyboard) => keyboard.inline_keyboard.flat() as Button[];
+      const button = (text: string | RegExp, from?: Button[]) => (from ?? all()).find((b) => (typeof text === 'string' ? b.text === text : text.test(b.text)))!.callback_data;
+      const inMonths = (n: number) => `${plus(n * 31).slice(0, 8)}15`; // the 15th, n months or so ahead
+      const shown = (day: string) => day.split('-').reverse().join('/');
+      const dayButton = async (chat: number, day: string) => {
+        const wanted = day.replace(/-/g, '');
+        let now = all();
+        for (let i = 0; i < 14 && !now.some((b) => b.callback_data.endsWith(wanted)); i++) {
+          await tap(chat, button('▸', now));
+          now = ticked.at(-1).flat();
+        }
+        return now.find((b) => b.callback_data.endsWith(wanted))!.callback_data;
+      };
 
-      // forgotten: the next message is not an answer
-      await say(a.chat, MENU.request);
-      await say(a.chat, 'ADD to IST');
-      await prisma.$executeRaw`UPDATE telegram_requests SET updated_at = now() - interval '2 hours' WHERE chat_id = ${BigInt(a.chat)}`;
-      await say(a.chat, 'Hello?');
-      expect((await inbox(a.id)).slice(before + 2)).toEqual(['New flight request (not finished)\nRoute: ADD to IST', 'Hello?']);
-      expect(await open()).toBeNull();
-      expect(await prisma.inquiry.count()).toBe(inquiries); // staff make the inquiry
+      beforeAll(async () => {
+        await prisma.airport.createMany({
+          data: [['ADD', 'Addis Ababa', 'Ethiopia'], ['DXB', 'Dubai', 'United Arab Emirates'], ['DUB', 'Dublin', 'Ireland'], ['LLI', 'Lalibela', 'Ethiopia'], ['NBO', 'Nairobi', 'Kenya']].map(([iataCode, city, country]) => ({ iataCode, city, country, name: `${city} Airport` })),
+          skipDuplicates: true,
+        });
+      });
 
-      // somebody without a profile can ask too; a staff member's own chat cannot
-      const stranger = 6_200_000_000 + Math.floor(Math.random() * 1e8);
-      strangers.push(stranger);
-      for (const t of [MENU.request, 'ADD to LHR', 'June', '1 adult']) await say(stranger, t);
-      expect(await history(stranger)).toEqual(['New flight request\nRoute: ADD to LHR\nDates: June\nPassengers: 1 adult']);
-      expect(last().text).toBe(R.requestSent('Route: ADD to LHR\nDates: June\nPassengers: 1 adult', false));
-      const staff = stranger + 1;
-      await prisma.staffTelegramLink.create({ data: { userId: ids.support, chatId: BigInt(staff), telegramUserId: BigInt(staff) } as any });
-      await say(staff, MENU.request);
-      expect(last().text).toBe(R.notLinked);
-      expect(await prisma.telegramRequest.count({ where: { chatId: BigInt(staff) } })).toBe(0);
-      await prisma.staffTelegramLink.deleteMany({ where: { chatId: BigInt(staff) } });
+      it('is answered with buttons only, and reaches the agents as one message', async () => {
+        const a = await person('Taps');
+        const inquiries = await prisma.inquiry.count();
+        const [go, back] = [inMonths(2), inMonths(3)];
+        await say(a.chat, MENU.request);
+        expect(replies.at(-2)).toMatchObject({ text: R.requestStart, keyboard: MENU_KEYBOARD });
+        expect(last().text).toContain('fly from');
+        await say(a.chat, 'ADD');
+        expect(last().text).toContain('fly to');
+        await say(a.chat, 'dub'); // several match: the choice is made with a button
+        expect(all().map((b) => b.text)).toEqual(expect.arrayContaining(['Dubai (DXB)', 'Dublin (DUB)']));
+        const dubai = button('Dubai (DXB)');
+        await tap(a.chat, dubai);
+        await tap(a.chat, dubai); // the same button again
+        expect(notes.at(-1)).toBe(R.questionAnswered);
+        expect(await answers(a.chat)).toEqual(['From: Addis Ababa (ADD)', 'To: Dubai (DXB)']);
+        await tap(a.chat, button('Return'));
+        await tap(a.chat, await dayButton(a.chat, go));
+        expect(last().text).toContain('fly back');
+        expect(all().some((b) => b.callback_data.endsWith(`${go.slice(0, 8).replace(/-/g, '')}14`))).toBe(false); // not before the departure
+        await tap(a.chat, await dayButton(a.chat, back));
+        const two = button('2');
+        const n = replies.length;
+        await Promise.all([tap(a.chat, two), tap(a.chat, two)]);
+        const whole = `From: Addis Ababa (ADD)\nTo: Dubai (DXB)\nTrip: Return\nDeparture: ${shown(go)}\nReturn: ${shown(back)}\nPassengers: 2`;
+        expect(replies.slice(n)).toEqual([expect.objectContaining({ text: R.requestSent(whole, true), keyboard: MENU_KEYBOARD })]);
+        expect(notes.at(-1)).toBe(R.requestEnded);
+        expect(await inbox(a.id)).toEqual([`New flight request\n${whole}`]);
+        expect(await open(a.chat)).toBeNull();
+        expect(await prisma.inquiry.count()).toBe(inquiries); // staff make the inquiry
+        await say(a.chat, 'And a window seat please'); // an ordinary message again
+        expect((await inbox(a.id)).at(-1)).toBe('And a window seat please');
+      });
+
+      it('offers every active destination, the most requested first, without the departure city', async () => {
+        const a = await person('Pages');
+        const most = (await prisma.inquiry.groupBy({ by: ['destination'], _count: { _all: true }, orderBy: { _count: { destination: 'desc' } }, take: 1 }))[0]?._count._all ?? 0;
+        await prisma.inquiry.createMany({
+          data: Array.from({ length: most + 1 }, () => ({ reference: `P${randomUUID().slice(0, 12)}`, customerId: a.id, tripType: 'ONE_WAY' as const, origin: 'ADD', destination: 'LLI', travelDate: new Date(), channel: 'phone' })),
+        });
+        await prisma.airport.update({ where: { iataCode: 'NBO' }, data: { isActive: false } });
+        try {
+          await say(a.chat, MENU.request);
+          await say(a.chat, 'addis ababa');
+          let now = all();
+          expect(now[0].text).toBe('Lalibela (LLI)');
+          const codes: string[] = [];
+          for (;;) {
+            codes.push(...now.flatMap((b) => /:to:([A-Z]{3})$/.exec(b.callback_data)?.[1] ?? []));
+            const more = now.find((b) => b.text === 'More ▸');
+            if (!more) break;
+            const before = replies.length;
+            await tap(a.chat, more.callback_data);
+            expect(replies).toHaveLength(before); // the same message changes
+            now = ticked.at(-1).flat();
+          }
+          const active = await prisma.airport.findMany({ where: { isActive: true, iataCode: { not: 'ADD' } }, select: { iataCode: true } });
+          expect([...codes].sort()).toEqual(active.map((x) => x.iataCode).sort());
+
+          // switched off after its button was sent
+          const { id } = (await open(a.chat))!;
+          await tap(a.chat, `req:${id}:to:NBO`);
+          expect(replies.at(-2)!.text).toBe(R.placeGone);
+          expect(await answers(a.chat)).toEqual(['From: Addis Ababa (ADD)']);
+        } finally {
+          await prisma.airport.update({ where: { iataCode: 'NBO' }, data: { isActive: true } });
+          await prisma.inquiry.deleteMany({ where: { customerId: a.id } });
+        }
+      });
+
+      it('can be written too; what makes no sense is asked again', async () => {
+        const a = await person('Writes');
+        await say(a.chat, MENU.request);
+        const typed = { message_id: ++messageId };
+        await say(a.chat, 'My  village\nnear Zzyzx', typed); // not on the list
+        await say(a.chat, 'My  village\nnear Zzyzx', typed); // the same update handled again
+        expect(await answers(a.chat)).toEqual(['From: My village near Zzyzx']);
+        await say(a.chat, undefined, { photo: [{ file_id: 'p' }] }); // a photo goes to staff and the request goes on
+        expect(await inbox(a.id)).toEqual(['[Photo]']);
+        await say(a.chat, 'Dub');
+        await tapText(a.chat, button(/^Keep/), last().text); // a place that only looks like one on the list
+        await say(a.chat, 'maybe');
+        expect((await answers(a.chat))!.length).toBe(2);
+        await say(a.chat, 'round trip');
+        await say(a.chat, '01/01/2020');
+        expect(replies.at(-2)!.text).toBe(R.dayTooEarly);
+        await say(a.chat, shown(inMonths(3)));
+        await say(a.chat, shown(inMonths(2)));
+        expect(replies.at(-2)!.text).toBe(R.dayTooEarly);
+        await say(a.chat, 'a week later');
+        await say(a.chat, '2 adults and 1 child');
+        expect((await inbox(a.id)).at(-1)).toBe(`New flight request\nFrom: My village near Zzyzx\nTo: Dub\nTrip: Return\nDeparture: ${shown(inMonths(3))}\nReturn: a week later\nPassengers: 2 adults and 1 child`);
+      });
+
+      it('refuses the departure city as destination and a day that has passed', async () => {
+        const a = await person('Refused');
+        await say(a.chat, MENU.request);
+        await say(a.chat, 'ADD');
+        await say(a.chat, 'Addis Ababa');
+        expect(replies.at(-2)!.text).toBe(R.samePlace);
+        await say(a.chat, 'DXB');
+        await tap(a.chat, button('One way'));
+        const { id } = (await open(a.chat))!;
+        await tap(a.chat, `req:${id}:depart:${plus(-1).replace(/-/g, '')}`); // a calendar left open overnight
+        expect(replies.at(-2)!.text).toBe(R.dayTooEarly);
+        expect((await answers(a.chat))!.length).toBe(3);
+      });
+
+      it('can be cancelled, left or forgotten, and never swallows other messages', async () => {
+        const a = await person('Flies');
+        await say(a.chat, MENU.request);
+        const cancelOld = button('Cancel this request');
+        await say(a.chat, MENU.request); // starts over
+        await say(a.chat, 'ADD');
+        await tap(a.chat, cancelOld);
+        expect(notes.at(-1)).toBe(R.requestEnded);
+        expect(await answers(a.chat)).toEqual(['From: Addis Ababa (ADD)']);
+        await tap(a.chat, button('Cancel this request'));
+        expect(last().text).toBe(R.requestCancelled);
+        expect([await open(a.chat), await inbox(a.id)]).toEqual([null, []]);
+
+        const part = 'New flight request (not finished)\nFrom: Addis Ababa (ADD)';
+        await say(a.chat, MENU.request);
+        await say(a.chat, 'ADD');
+        await say(a.chat, MENU.agent);
+        expect(await inbox(a.id)).toEqual([part, 'I would like to talk to an agent.']);
+
+        await say(a.chat, MENU.request);
+        await say(a.chat, 'ADD');
+        await prisma.$executeRaw`UPDATE telegram_requests SET updated_at = now() - interval '2 hours' WHERE chat_id = ${BigInt(a.chat)}`;
+        await say(a.chat, 'Hello?');
+        expect((await inbox(a.id)).slice(2)).toEqual([part, 'Hello?']);
+        expect(await open(a.chat)).toBeNull();
+      });
+
+      it('one begun before the buttons existed reaches the agents with its own labels', async () => {
+        const a = await person('Before');
+        await prisma.telegramRequest.create({ data: { id: randomUUID(), chatId: BigInt(a.chat), answers: ['ADD to DXB'], lastMessageId: 1n } });
+        await say(a.chat, '12 March');
+        expect(await inbox(a.id)).toEqual(['New flight request (not finished)\nRoute: ADD to DXB', '12 March']);
+        expect(await open(a.chat)).toBeNull();
+      });
+
+      it("somebody without a profile can ask too; a staff member's own chat cannot", async () => {
+        const stranger = 6_200_000_000 + Math.floor(Math.random() * 1e8);
+        strangers.push(stranger);
+        for (const t of [MENU.request, 'ADD', 'DXB', 'one way', 'June', '1 adult']) await say(stranger, t);
+        const whole = 'From: Addis Ababa (ADD)\nTo: Dubai (DXB)\nTrip: One way\nDeparture: June\nPassengers: 1 adult';
+        expect(await history(stranger)).toEqual([`New flight request\n${whole}`]);
+        expect(last().text).toBe(R.requestSent(whole, false));
+        const staff = stranger + 1;
+        await prisma.staffTelegramLink.create({ data: { userId: ids.support, chatId: BigInt(staff), telegramUserId: BigInt(staff) } as any });
+        await say(staff, MENU.request);
+        expect(last().text).toBe(R.notLinked);
+        expect(await prisma.telegramRequest.count({ where: { chatId: BigInt(staff) } })).toBe(0);
+        await prisma.staffTelegramLink.deleteMany({ where: { chatId: BigInt(staff) } });
+      });
     });
 
     it('a flight request somebody walks away from reaches staff by itself, once', async () => {
@@ -1263,12 +1423,12 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
       const stranger = 6_300_000_000 + Math.floor(Math.random() * 1e8);
       strangers.push(stranger);
       for (const chat of [left.chat, empty.chat, busy.chat, stranger]) await say(chat, MENU.request);
-      for (const chat of [left.chat, busy.chat, stranger]) await say(chat, 'ADD to CAI');
+      for (const chat of [left.chat, busy.chat, stranger]) await say(chat, 'Zzyzx');
       for (const chat of [left.chat, empty.chat, stranger]) await age(chat);
       const n = replies.length;
       await Promise.all([sweep(), sweep()]);
       await sweep();
-      const text = 'New flight request (not finished)\nRoute: ADD to CAI';
+      const text = 'New flight request (not finished)\nFrom: Zzyzx';
       expect([await inbox(left.id), await inbox(empty.id), await inbox(busy.id), await history(stranger)]).toEqual([[text], [], [], [text]]);
       expect(await Promise.all([left.chat, empty.chat, busy.chat, stranger].map(open))).toEqual([0, 0, 1, 0]);
       expect((await prisma.telegramContact.findUniqueOrThrow({ where: { chatId: BigInt(stranger) } })).firstName).toBe('T');

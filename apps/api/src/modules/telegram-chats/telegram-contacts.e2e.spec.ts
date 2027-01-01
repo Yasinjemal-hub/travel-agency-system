@@ -74,6 +74,62 @@ d('Telegram contacts (real PostgreSQL, CR-002)', () => {
     expect(await prisma.incomingMessage.count({ where: { customerId, text: 'I want to fly to Dubai' } })).toBe(1);
   });
 
+  describe('linking by the phone number the person shared (CR-003)', () => {
+    const numbers = [5, 6, 7, 8, 9].map((n) => `+2517${String(base + n).slice(-8)}`);
+    const made = (phone: string, over: Record<string, unknown> = {}) => prisma.customer.create({ data: { fullName: 'Known Person', phone, ...over } });
+    const verified = (customerId: string) => prisma.telegramChat.findMany({ where: { customerId, isVerified: true } });
+    afterAll(async () => {
+      const mine = { customer: { phone: { in: numbers } } };
+      await prisma.incomingMessage.deleteMany({ where: { OR: [mine, { chatId: { in: [5, 6, 7, 8, 9, 10].map(id) } }] } });
+      await prisma.telegramChat.deleteMany({ where: mine });
+      await prisma.telegramContact.deleteMany({ where: { chatId: { in: [5, 6, 7, 8, 9, 10].map(id) } } });
+      await prisma.customer.deleteMany({ where: { phone: { in: numbers } } });
+    });
+
+    it('a new number becomes a customer, once, and takes the messages along', async () => {
+      await contacts.save(person(5));
+      await contacts.addMessage(id(5), 'To Dubai please');
+      const results = await Promise.all([1, 2, 3].map(() => chats.linkByPhone(person(5), numbers[0])));
+      const done = results.filter((r) => r !== null);
+      expect(done).toHaveLength(1);
+      expect(done[0]).toMatchObject({ created: true, messages: [{ text: 'To Dubai please', fileId: null }] });
+      const customer = await prisma.customer.findUniqueOrThrow({ where: { phone: numbers[0] } });
+      expect(customer).toMatchObject({ id: done[0]!.customerId, fullName: `Selam T${base + 5}`, registeredVia: 'TELEGRAM', isActive: true });
+      expect(await verified(customer.id)).toMatchObject([{ chatId: id(5), telegramUserId: id(5), status: 'active', isActive: true }]);
+      expect(await prisma.domainEvent.count({ where: { aggregateId: customer.id, type: 'customer.created' } })).toBe(1);
+      expect(await find(5)).toEqual([]);
+    });
+
+    it('a number on a profile links that profile, and ends a personal link still waiting', async () => {
+      const known = await made(numbers[1]);
+      const { token } = await chats.link(known.id, { id: null });
+      expect(await chats.linkByPhone(person(6), numbers[1])).toMatchObject({ created: false, customerId: known.id });
+      expect(await verified(known.id)).toHaveLength(1);
+      await expect(chats.verify({ token, telegramUserId: String(id(10)), chatId: String(id(10)) } as any, { id: null })).rejects.toThrow();
+      // the same number from another Telegram account changes nothing
+      expect(await chats.linkByPhone(person(7), numbers[1])).toBeNull();
+      expect((await verified(known.id)).map((x) => x.chatId)).toEqual([id(6)]);
+    });
+
+    it('an inactive customer, and one that staff unlinked, are left to an agent', async () => {
+      const closed = await made(numbers[2], { isActive: false });
+      expect(await chats.linkByPhone(person(7), numbers[2])).toBeNull();
+      expect(await verified(closed.id)).toEqual([]);
+
+      const removed = await made(numbers[3]);
+      await chats.linkByPhone(person(8), numbers[3]);
+      await chats.unlink((await verified(removed.id))[0].id, { id: null });
+      expect(await chats.linkByPhone(person(8), numbers[3])).toBeNull();
+      expect(await verified(removed.id)).toEqual([]);
+
+      // only a waiting link was cancelled: nobody was ever unlinked
+      const waiting = await made(numbers[4]);
+      const pending = await chats.link(waiting.id, { id: null });
+      await chats.unlink(pending.id, { id: null });
+      expect(await chats.linkByPhone(person(9), numbers[4])).toMatchObject({ customerId: waiting.id });
+    });
+  });
+
   it('a staff member\'s linked chat is not saved', async () => {
     const user = await prisma.user.create({ data: { name: 'Staff', email: `tgc${base}@test.local`, passwordHash: 'x', role: UserRole.SALES_AGENT } });
     await prisma.staffTelegramLink.create({ data: { userId: user.id, chatId: id(4), telegramUserId: id(4), linkedAt: new Date() } });

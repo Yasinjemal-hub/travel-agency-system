@@ -39,8 +39,8 @@ export function adoptContactMessages(tx: Prisma.TransactionClient, chatId: bigin
 }
 
 /**
- * CR-002: people who reach the bot without a customer profile, so that staff can see and call them. A contact is NOT a link:
- * it never becomes a customer's chat by itself, not even when the phone number matches (TG-02).
+ * CR-002: people who reach the bot and are not linked to a customer, so that staff can see and call them. Once they share their
+ * own number they are linked by TelegramChatsService.linkByPhone (CR-003); who stays here needs an agent.
  */
 @Injectable()
 export class TelegramContactsService {

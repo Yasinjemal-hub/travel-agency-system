@@ -5,6 +5,7 @@ import {
   ForbiddenException,
   NotFoundException,
   BadRequestException,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { recordEvent } from '../events/record-event';
@@ -25,9 +26,11 @@ import {
 } from './dto/customer.dto';
 import { hasPermission } from '../../common/constants/permissions.matrix';
 import { PaginationQueryDto } from '../../common/dto/pagination-query.dto';
-import { Prisma, UserRole } from '@prisma/client';
+import { NotificationChannel, Prisma, UserRole } from '@prisma/client';
 import { randomBytes, randomUUID } from 'crypto';
 import { hashToken } from '../telegram-chats/telegram-chat-rules';
+import { ProviderRegistry } from '../integrations/common/provider-registry';
+import { formatDate } from '../integrations/telegram/telegram-templates';
 import { PassportCryptoService, maskPassport } from '../../common/crypto/passport-crypto.service';
 import { loginEmailColumns, rethrowEmailTaken } from './customer-login-email';
 import { CUSTOMER_PASSPORT_SCOPE, customerPassportColumns } from './customer-passport';
@@ -92,11 +95,19 @@ export const vipMinSales = () => {
   return Number.isInteger(n) && n >= 1 ? n : 3;
 };
 
+/** What became of sending a new Telegram link to the customer. `name` is the Telegram name of the person it went to. */
+export interface LinkDelivery {
+  /** no_contact: nobody who wrote to the bot matches this customer. unavailable: nothing can be sent at all. */
+  status: 'sent' | 'failed' | 'no_contact' | 'unavailable';
+  name: string | null;
+}
+
 @Injectable()
 export class CustomersService {
   constructor(
     private prisma: PrismaService,
     private crypto: PassportCryptoService,
+    @Optional() private providers?: ProviderRegistry,
   ) {}
 
   // ───────────── passport protection ─────────────
@@ -929,9 +940,10 @@ export class CustomersService {
   }
 
   /**
-   * CUS-05 & TG-02: Generate deep-link one-time code (valid 7 days)
+   * CUS-05 & TG-02: Generate deep-link one-time code (valid 7 days), and send it to the customer when they already wrote to
+   * the bot: `contactId` is the Telegram contact the agent came from, otherwise the one who shared this customer's number.
    */
-  async generateTelegramLinkCode(id: string, audit?: AuditContext) {
+  async generateTelegramLinkCode(id: string, audit?: AuditContext, contactId?: string) {
     const customer = await this.findOne(id);
     const linkCode = randomBytes(16).toString('hex'); // 128 random bits; valid as a Telegram /start payload
     const linkCodeExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
@@ -959,7 +971,35 @@ export class CustomersService {
       linkCode,
       deepLink,
       expiresAt: linkCodeExpiresAt,
+      telegram: await this.sendTelegramLink(customer, deepLink, linkCodeExpiresAt, audit, contactId),
     };
+  }
+
+  /**
+   * The chat is not linked by this: the customer still opens the link and presses Start. Sent directly and not through the
+   * message queue, which would store the link. A failure is reported, never thrown: the agent can still copy the link.
+   */
+  private async sendTelegramLink(customer: { id: string; phone: string; isActive: boolean }, deepLink: string, expiresAt: Date, audit?: AuditContext, contactId?: string): Promise<LinkDelivery> {
+    const telegram = this.providers?.enabled(NotificationChannel.TELEGRAM);
+    if (!telegram || !customer.isActive) return { status: 'unavailable', name: null };
+    let name: string | null = null;
+    try {
+      const contact = await this.prisma.telegramContact.findFirst({ where: contactId ? { id: contactId } : { phone: customer.phone }, orderBy: { lastSeenAt: 'desc' } });
+      const taken = contact && (await this.prisma.telegramChat.findFirst({ where: { telegramUserId: contact.telegramUserId, isVerified: true }, select: { id: true } }));
+      if (!contact || taken) return { status: 'no_contact', name };
+      name = [contact.firstName, contact.lastName].filter(Boolean).join(' ') || (contact.username && `@${contact.username}`) || null;
+      await telegram.send({
+        deliveryId: randomUUID(),
+        channel: NotificationChannel.TELEGRAM,
+        address: contact.chatId.toString(),
+        format: 'text',
+        body: `Your customer profile is ready. To connect this chat and get your trip updates here, open this link and press Start:\n\n${deepLink}\n\nThe link is only for you, works once, and is valid until ${formatDate(expiresAt)}.`,
+      });
+    } catch {
+      return { status: 'failed', name }; // e.g. the person blocked the bot; the error may hold the message, so it is not logged
+    }
+    await this.prisma.$transaction((tx) => this.audit(tx, audit, 'LINK_CODE_SENT', customer.id, null, { to: name }));
+    return { status: 'sent', name };
   }
 
   /**

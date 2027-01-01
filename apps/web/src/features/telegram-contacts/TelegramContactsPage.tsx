@@ -12,7 +12,7 @@ import { formatDateTime } from '@/lib/format';
 import { canCustomers } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 import { TelegramFile } from '../shared/TelegramFile';
-import { contactName, contactPrefill, useTelegramContacts, type TelegramContact } from './api';
+import { contactName, contactPrefill, telegramTabPath, useTelegramContacts, type TelegramContact } from './api';
 
 const DEFAULT_PAGE_SIZE = 25;
 
@@ -66,17 +66,17 @@ function Messages({ c }: { c: TelegramContact }) {
 const NextStep = ({ c }: { c: TelegramContact }) =>
   c.customer ? (
     <Button asChild size="sm" variant="outline">
-      <Link to={`/customers/${c.customer.id}`}>Open {c.customer.fullName}</Link>
+      <Link to={telegramTabPath(c.customer.id, c.id)}>Open {c.customer.fullName}</Link>
     </Button>
   ) : (
     <Button asChild size="sm">
-      <Link to="/customers/new" state={{ prefill: contactPrefill(c) }}>
+      <Link to="/customers/new" state={{ prefill: contactPrefill(c), contactId: c.id }}>
         <UserPlus className="size-4" aria-hidden /> Create customer
       </Link>
     </Button>
   );
 
-/** CR-002: people who found the bot themselves. They leave this list once a personal link connects them to a customer. */
+/** CR-002: people who found the bot themselves. They leave this list once their phone number (CR-003) or a personal link connects them to a customer. */
 export default function TelegramContactsPage() {
   const { user } = useAuth();
   if (!canCustomers(user?.role, 'CREATE')) return <Forbidden message="Your role cannot open Telegram contacts." />;
@@ -108,7 +108,7 @@ function ContactList() {
     <>
       <PageHeader
         title="Telegram contacts"
-        subtitle="People who wrote to the bot and are not customers yet. Create the customer, then send them the personal Telegram link from their profile."
+        subtitle="People who wrote to the bot and are not linked yet. They are linked automatically when they share their phone number. For anybody who stays here, create or open the customer and click Create Telegram link: the bot sends it to them."
         crumbs={[{ label: 'Home', to: '/' }, { label: 'Telegram contacts' }]}
         actions={
           <Button variant="outline" size="icon" aria-label="Refresh Telegram contacts" onClick={() => refetch()}>

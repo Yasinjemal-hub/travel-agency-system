@@ -2,13 +2,22 @@ import { BadRequestException, ConflictException, GoneException, Injectable, NotF
 import { Prisma, TelegramChat, UserRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ChangeTelegramChatStatusDto, UpdateTelegramProfileDto, VerifyTelegramDto } from './dto/telegram-chat.dto';
-import { adoptContactMessages } from './telegram-contacts.service';
+import { EVENT } from '../events/event-types';
+import { recordEvent } from '../events/record-event';
+import { adoptContactMessages, SHOWN_MESSAGES, TelegramSender } from './telegram-contacts.service';
 import { generateLinkToken, hashToken, maskId, TTL_MINUTES } from './telegram-chat-rules';
 
 export interface ChatActor {
   id: string | null; // null for the bot
   role?: UserRole;
   ipAddress?: string | null;
+}
+
+export interface LinkedByPhone {
+  customerId: string;
+  created: boolean;
+  /** What the person wrote before, oldest first. */
+  messages: Array<{ text: string; fileId: string | null }>;
 }
 
 const err = (E: new (b: object) => Error, code: string, message: string) => new E({ code, message });
@@ -104,6 +113,66 @@ export class TelegramChatsService {
       }),
     );
     return this.view(result, UserRole.SUPPORT_AGENT); // the bot never needs the raw identifiers back
+  }
+
+  /**
+   * CR-003: links the chat of somebody who shared their own number (Telegram vouches for it). The customer with that number is
+   * linked; without one, a customer is created from the Telegram name. Null, and nothing changed, when an agent has to look at
+   * it: the customer is inactive, has another Telegram account, or was unlinked by staff (Start must not undo that).
+   */
+  async linkByPhone(s: TelegramSender, phone: string): Promise<LinkedByPhone | null> {
+    return this.prisma
+      .$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'tg-phone:' + phone}))`;
+        const known = await tx.customer.findUnique({ where: { phone }, select: { id: true, isActive: true } });
+        if (known) {
+          if (!known.isActive) return null;
+          await this.lockCustomer(tx, known.id);
+          if (await tx.telegramChat.findFirst({ where: { customerId: known.id, isVerified: true }, select: { id: true } })) return null;
+          if (await this.unlinkedByStaff(tx, known.id)) return null;
+        }
+        if (await tx.telegramChat.findFirst({ where: { OR: [{ telegramUserId: s.telegramUserId }, { chatId: s.chatId }] }, select: { id: true } })) return null;
+
+        const names = { username: s.username?.slice(0, 255) || null, firstName: s.firstName?.slice(0, 255) || null, lastName: s.lastName?.slice(0, 255) || null };
+        const now = new Date();
+        const customerId = known?.id ?? (await this.createFromTelegram(tx, [names.firstName, names.lastName].filter(Boolean).join(' '), phone, now));
+        await tx.telegramChat.deleteMany({ where: { customerId, isVerified: false, chatId: null } }); // a personal link still waiting is not needed any more
+        const chat = await tx.telegramChat.create({
+          data: { customerId, chatId: s.chatId, telegramUserId: s.telegramUserId, ...names, isVerified: true, isActive: true, status: 'active', linkedAt: now },
+        });
+        // Until now staff saw these with the contact, which leaves that list: the caller passes them on to the inbox.
+        const latest = await tx.incomingMessage.findMany({
+          where: { chatId: s.chatId, customerId: null },
+          orderBy: { receivedAt: 'desc' },
+          take: SHOWN_MESSAGES,
+          select: { text: true, file: { select: { id: true } } },
+        });
+        await adoptContactMessages(tx, s.chatId, customerId);
+        await this.audit(tx, { id: null }, 'TELEGRAM_AUTO_LINKED', chat.id, null, { customerId, telegramUserId: maskId(s.telegramUserId), customerCreated: !known });
+        return { customerId, created: !known, messages: latest.reverse().map((m) => ({ text: m.text, fileId: m.file?.id ?? null })) };
+      })
+      .catch((e) => {
+        // Somebody else (an agent, or the same person's second tap) was first: the contact stays, and the next Start tries again.
+        if (e?.code === 'P2002') return null;
+        throw e;
+      });
+  }
+
+  /** Like an agent-created customer: staff are told. The name is what the person calls themselves on Telegram; agents correct it. */
+  private async createFromTelegram(tx: Prisma.TransactionClient, name: string, phone: string, now: Date) {
+    const { id } = await tx.customer.create({ data: { fullName: name.slice(0, 255) || 'Telegram customer', phone, registeredVia: 'TELEGRAM', registeredAt: now }, select: { id: true } });
+    await recordEvent(tx, { type: EVENT.CUSTOMER_CREATED, aggregateType: 'customers', aggregateId: id, actorId: null, payload: { customerId: id, createdBy: null }, dedupeKey: `customer.created:${id}` });
+    return id;
+  }
+
+  /** Whether staff ever removed a working link of this customer. Cancelling a link nobody had used does not count. */
+  private async unlinkedByStaff(tx: Prisma.TransactionClient, customerId: string): Promise<boolean> {
+    // Written by unlink() below (about the chat) and by the customer profile (about the customer).
+    const removed = await tx.auditLog.findMany({ where: { action: 'TELEGRAM_UNLINKED', OR: [{ entityId: customerId }, { before: { contains: customerId } }] }, select: { before: true } });
+    return removed.some(({ before }) => {
+      const was = JSON.parse(before ?? '{}');
+      return was.isVerified === true || !!was.telegramChats?.some((c: { chatId: string | null }) => c.chatId);
+    });
   }
 
   /** Bot-driven: Telegram names change; the verified account (by Telegram user id) keeps its profile current. */

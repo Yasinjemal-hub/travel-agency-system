@@ -27,6 +27,9 @@ export const contactPrefill = (c: Pick<TelegramContact, 'firstName' | 'lastName'
   phone: c.phone ?? '',
 });
 
+/** The customer's Telegram tab, where the link is created; `contact` is the person it is then sent to. */
+export const telegramTabPath = (customerId: string, contactId: string) => `/customers/${customerId}?tab=telegram&contact=${contactId}`;
+
 export const useTelegramContacts = (p: { page: number; pageSize: number; q?: string }) =>
   useQuery({
     queryKey: ['telegram-contacts', p],

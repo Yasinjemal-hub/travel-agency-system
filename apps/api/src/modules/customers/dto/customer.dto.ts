@@ -241,6 +241,13 @@ export class UpdateCustomerStatusDto {
   isActive!: boolean;
 }
 
+export class TelegramLinkCodeDto {
+  @ApiPropertyOptional({ description: 'The Telegram contact to send the link to. Default: the one who shared the phone number of this customer' })
+  @IsOptional()
+  @IsUUID()
+  contactId?: string;
+}
+
 export class MergeCustomersDto {
   @ApiProperty({ description: 'Customer ID to keep (target)' })
   @IsUUID()

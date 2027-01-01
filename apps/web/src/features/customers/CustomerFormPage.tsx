@@ -3,6 +3,7 @@ import { useForm, type Resolver } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { AlertCircle } from 'lucide-react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { telegramTabPath } from '@/features/telegram-contacts/api';
 import { toast } from 'sonner';
 import { useAuth } from '@/auth/AuthProvider';
 import { DatePicker } from '@/components/app/DatePickers';
@@ -33,8 +34,8 @@ export default function CustomerFormPage() {
   const isEdit = !!id;
   const { user } = useAuth();
   const navigate = useNavigate();
-  /** Known name and phone, e.g. from a Telegram contact. */
-  const prefill = (useLocation().state as { prefill?: Pick<CustomerFormValues, 'fullName' | 'phone'> } | null)?.prefill;
+  /** Known name and phone, e.g. from a Telegram contact (`contactId`), who is sent a link next. */
+  const { prefill, contactId } = (useLocation().state as { prefill?: Pick<CustomerFormValues, 'fullName' | 'phone'>; contactId?: string } | null) ?? {};
   const customer = useCustomer(id);
   const create = useCreateCustomer();
   const update = useUpdateCustomer(id ?? '');
@@ -77,7 +78,7 @@ export default function CustomerFormPage() {
     try {
       const saved = isEdit ? await update.mutateAsync(toUpdatePayload(values)) : await create.mutateAsync(toCreatePayload(values));
       toast.success(isEdit ? 'Customer profile updated' : 'Customer profile created');
-      navigate(`/customers/${saved.id}`);
+      navigate(!isEdit && contactId ? telegramTabPath(saved.id, contactId) : `/customers/${saved.id}`);
     } catch (err) {
       const dup = getDuplicatePhone(err);
       if (dup) {

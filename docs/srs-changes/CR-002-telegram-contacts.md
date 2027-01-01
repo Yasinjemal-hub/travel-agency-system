@@ -2,7 +2,7 @@
 
 - **Status:** approved (requested by the project owner on 27 Dec 2026)
 - **Changes:** TG-02 ("a bare /start answers: contact the agency"). TG-03 now also covers people without a profile
-- **Unchanged:** a chat is connected to a customer only by a staff-issued personal link (or self-registration, when switched on), never by phone number
+- **Unchanged:** a chat is connected to a customer only by a staff-issued personal link (or self-registration, when switched on), never by phone number (**replaced by [CR-003](CR-003-automatic-telegram-linking.md)**)
 
 ## Why
 People who found the bot themselves got "contact the agency", and what they wrote was not saved. Staff never saw them.

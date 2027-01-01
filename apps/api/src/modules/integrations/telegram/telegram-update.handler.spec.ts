@@ -4,14 +4,15 @@ import { TelegramWebhookGuard } from './telegram-webhook.controller';
 const TOKEN43 = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNO12'; // 43 chars: a customer token
 const STAFF_TOKEN = `staff_${TOKEN43}`;
 
-function setup(over: { chat?: any; verify?: jest.Mock; staffVerify?: jest.Mock; onStart?: jest.Mock; conversations?: any; contacts?: any; selfRegistration?: boolean; agency?: { agencyName?: string; agencyPhone?: string } } = {}) {
+function setup(over: { chat?: any; verify?: jest.Mock; staffVerify?: jest.Mock; onStart?: jest.Mock; linkByPhone?: jest.Mock; knownPhone?: string; conversations?: any; contacts?: any; selfRegistration?: boolean; agency?: { agencyName?: string; agencyPhone?: string } } = {}) {
   const sent: Array<[string, string]> = [];
   const prisma: any = {
     telegramChat: { findUnique: jest.fn().mockResolvedValue(over.chat ?? null), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     incomingMessage: { create: jest.fn().mockResolvedValue({}) },
     telegramRequest: { findUnique: jest.fn().mockResolvedValue(null) },
+    telegramContact: { findUnique: jest.fn().mockResolvedValue(over.knownPhone ? { phone: over.knownPhone } : null) },
   };
-  const chats: any = { verify: over.verify ?? jest.fn().mockResolvedValue({}) };
+  const chats: any = { verify: over.verify ?? jest.fn().mockResolvedValue({}), linkByPhone: over.linkByPhone ?? jest.fn().mockResolvedValue(null) };
   const staffLinks: any = { verify: over.staffVerify ?? jest.fn().mockResolvedValue({ userId: 'u1' }), forgetChat: jest.fn().mockResolvedValue({ count: 1 }) };
   const telegram: any = { api: { sendMessage: jest.fn(async (chat: string, text: string) => sent.push([chat, text])) } };
   const registration: any = { onStart: over.onStart ?? jest.fn().mockResolvedValue({ kind: 'link', url: 'https://x.test/register/telegram/T', expiresAt: new Date(Date.now() + 30 * 60_000) }) };
@@ -392,6 +393,32 @@ describe('people who are not linked yet (CR-002)', () => {
       expect(other.setPhone).not.toHaveBeenCalled();
       expect(sent).toEqual([['555', REPLIES.phoneNotYours]]);
     }
+  });
+
+  it('a shared number links the chat, and what was written before reaches the agents', async () => {
+    const linkByPhone = jest.fn().mockResolvedValue({ customerId: 'cust-1', created: true, messages: [{ text: 'To Dubai', fileId: null }, { text: '[Photo]', fileId: 'f1' }] });
+    const conversations = { handleInboundTelegram: jest.fn().mockResolvedValue({ isNew: false }) };
+    const { handler, sent } = setup({ contacts: contacts(), linkByPhone, conversations });
+    await handler.handle(card());
+    expect(linkByPhone).toHaveBeenCalledWith({ telegramUserId: 777n, chatId: 555n, username: 'abebe', firstName: 'Abebe', lastName: undefined }, '+251911223344');
+    expect(conversations.handleInboundTelegram.mock.calls).toEqual([['cust-1', 'To Dubai', undefined, undefined], ['cust-1', '[Photo]', undefined, 'f1']]);
+    expect(sent).toEqual([['555', REPLIES.contactLinked]]);
+  });
+
+  it('a number that is not the sender\'s own links nothing', async () => {
+    const { handler, chats } = setup({ contacts: contacts() });
+    await handler.handle(card({ user_id: 888 }));
+    expect(chats.linkByPhone).not.toHaveBeenCalled();
+  });
+
+  it('/start links at once when the number is known already; a failure leaves the person a contact', async () => {
+    process.env.CUSTOMER_PORTAL_ENABLED = 'false';
+    const ok = setup({ contacts: contacts(), knownPhone: '+251911223344', linkByPhone: jest.fn().mockResolvedValue({ customerId: 'cust-1', created: false, messages: [] }) });
+    await ok.handler.handle(msg('/start'));
+    expect(ok.sent).toEqual([['555', REPLIES.contactLinked]]);
+    const failed = setup({ contacts: contacts(), knownPhone: '+251911223344', linkByPhone: jest.fn().mockRejectedValue(new Error('db down')) });
+    await failed.handler.handle(msg('/start'));
+    expect(failed.sent).toEqual([['555', REPLIES.contactWelcome]]);
   });
 
   it('a staff member\'s own chat is not a contact', async () => {

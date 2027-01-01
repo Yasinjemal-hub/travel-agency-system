@@ -21,6 +21,7 @@ import {
   UpdateCustomerStatusDto,
   AssignCustomerAgentDto,
   SendCustomerEmailDto,
+  TelegramLinkCodeDto,
 } from './dto/customer.dto';
 import { CustomerEmailService } from './customer-email.service';
 import { RateLimit } from '../../common/rate-limit/rate-limit.guard';
@@ -169,9 +170,9 @@ export class CustomersController {
   @Post(':id/telegram-link-code')
   @SkipAutoAudit()
   @RequirePermission('CUSTOMERS', 'UPDATE')
-  @ApiOperation({ summary: 'Generate Telegram 7-day deep-link code (CUS-05, TG-02)' })
-  generateTelegramLinkCode(@Param('id', ParseUUIDPipe) id: string, @AuditCtx() audit: AuditContext) {
-    return this.customersService.generateTelegramLinkCode(id, audit);
+  @ApiOperation({ summary: 'Generate Telegram 7-day deep-link code and send it to the customer if they wrote to the bot (CUS-05, TG-02)' })
+  generateTelegramLinkCode(@Param('id', ParseUUIDPipe) id: string, @Body() dto: TelegramLinkCodeDto, @AuditCtx() audit: AuditContext) {
+    return this.customersService.generateTelegramLinkCode(id, audit, dto?.contactId);
   }
 
   @Delete(':id/telegram-link')

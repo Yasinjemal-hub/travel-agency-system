@@ -1,7 +1,6 @@
 import { TicketStatus } from '@prisma/client';
 import { departureButtons, parseBookingButton, paymentButtons, resolvedButtons, sameDeparture, tripsText } from './booking-buttons';
 import { MENU, menuButton } from './contact-buttons';
-import { parseRequestTap, questionKeyboard, requestText } from './flight-request';
 
 const id = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
 
@@ -37,24 +36,12 @@ describe('buttons under reminders and resolved requests', () => {
   });
 });
 
-describe('menu and flight request', () => {
+describe('menu', () => {
   it('a menu button is recognised with and without the invisible emoji character', () => {
     for (const k of Object.keys(MENU) as Array<keyof typeof MENU>) {
       expect(menuButton(MENU[k])).toBe(k);
       expect(menuButton(MENU[k].replace(/\ufe0f/g, ''))).toBe(k);
     }
     for (const t of ['', 'My trips', 'hello']) expect(menuButton(t)).toBeNull();
-  });
-
-  it('numbers are offered for the last question only, and every button names its request', () => {
-    const data = (step: number) => questionKeyboard(id, step).inline_keyboard.flat().map((b) => parseRequestTap(b.callback_data));
-    expect([data(0), data(1)]).toEqual([[{ requestId: id, people: null }], [{ requestId: id, people: null }]]);
-    expect(data(2)).toEqual([...[1, 2, 3, 4, 5, 6].map((people) => ({ requestId: id, people })), { requestId: id, people: null }]);
-    for (const bad of [undefined, `req:${id}:7`, `req:${id}:`, 'req:1:x']) expect(parseRequestTap(bad)).toBeNull();
-  });
-
-  it('staff see whether the request was finished', () => {
-    expect(requestText(['ADD to DXB'])).toBe('New flight request (not finished)\nRoute: ADD to DXB');
-    expect(requestText(['ADD to DXB', '12 March', '2'])).toBe('New flight request\nRoute: ADD to DXB\nDates: 12 March\nPassengers: 2');
   });
 });

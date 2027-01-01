@@ -70,4 +70,57 @@ describe('CustomersService Telegram link codes', () => {
     expect(await service.unlinkTelegram('cust-1', audit)).toMatchObject({ removed: 0 });
     expect(tx.auditLog.create).not.toHaveBeenCalled();
   });
+
+  describe('the new link goes to the person who wrote to the bot', () => {
+    const contact = { id: 'contact-1', chatId: 555n, telegramUserId: 777n, firstName: 'Selam', lastName: null, username: 'selam' };
+    const sending = (over: { contact?: any; linked?: any; send?: jest.Mock; enabled?: boolean; isActive?: boolean } = {}) => {
+      const { prisma, tx } = setup();
+      prisma.telegramContact = { findFirst: jest.fn().mockResolvedValue(over.contact === undefined ? contact : over.contact) };
+      prisma.telegramChat = { findFirst: jest.fn().mockResolvedValue(over.linked ?? null) };
+      prisma.auditLog = tx.auditLog;
+      const send = over.send ?? jest.fn().mockResolvedValue({ providerMessageId: '1' });
+      const service = new CustomersService(prisma, testCrypto(), { enabled: () => (over.enabled === false ? undefined : { send }) } as any);
+      jest.spyOn(service, 'findOne').mockImplementation(async (id: string) => ({ id, phone: '+251911223344', isActive: over.isActive ?? true }) as any);
+      return { service, prisma, tx, send };
+    };
+
+    it('is found by the number they shared, and is sent the link', async () => {
+      const { service, prisma, tx, send } = sending();
+      const res = await service.generateTelegramLinkCode('cust-1', audit);
+      expect(prisma.telegramContact.findFirst.mock.calls[0][0].where).toEqual({ phone: '+251911223344' });
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0][0]).toMatchObject({ channel: 'TELEGRAM', address: '555', format: 'text', body: expect.stringContaining(res.deepLink) });
+      expect(res.telegram).toEqual({ status: 'sent', name: 'Selam' });
+      const rows = tx.auditLog.create.mock.calls.map((x: any) => x[0].data);
+      expect(rows.map((r: any) => r.action)).toEqual(['LINK_CODE_ISSUED', 'LINK_CODE_SENT']);
+      expect(rows[1]).toMatchObject({ userId: 'user-1', entityId: 'cust-1' });
+      expect(JSON.stringify(rows)).not.toContain(res.linkCode);
+    });
+
+    it('is the contact the agent came from, when there is one', async () => {
+      const { service, prisma } = sending();
+      await service.generateTelegramLinkCode('cust-1', audit, 'contact-1');
+      expect(prisma.telegramContact.findFirst.mock.calls[0][0].where).toEqual({ id: 'contact-1' });
+    });
+
+    it.each([
+      ['nobody with this number wrote to the bot', { contact: null }, 'no_contact'],
+      ['that chat belongs to a customer already', { linked: { id: 'x' } }, 'no_contact'],
+      ['Telegram is switched off', { enabled: false }, 'unavailable'],
+      ['the customer is inactive', { isActive: false }, 'unavailable'],
+    ])('nothing is sent, and the link is still returned: %s', async (_n, over, status) => {
+      const { service, send } = sending(over);
+      const res = await service.generateTelegramLinkCode('cust-1', audit);
+      expect(send).not.toHaveBeenCalled();
+      expect([res.telegram.status, res.deepLink.includes(res.linkCode)]).toEqual([status, true]);
+    });
+
+    it('a person who blocked the bot: the agent is told and still has the link', async () => {
+      const { service, tx } = sending({ send: jest.fn().mockRejectedValue(new Error('blocked')) });
+      const res = await service.generateTelegramLinkCode('cust-1', audit);
+      expect(res.telegram).toEqual({ status: 'failed', name: 'Selam' });
+      expect(res.deepLink).toContain(res.linkCode);
+      expect(tx.auditLog.create).toHaveBeenCalledTimes(1);
+    });
+  });
 });

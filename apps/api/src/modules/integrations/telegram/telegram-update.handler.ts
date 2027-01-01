@@ -13,7 +13,34 @@ import { askText, CHOICE_PREFIX, choiceText, noneText, parseOptionButton, parseR
 import { isClosedStatus } from '../../inquiries/inquiry-status-machine';
 import { AGENT_REQUEST, CALL_KEYBOARD, CALL_PREFIX, callRequest, fileText, MENU_KEYBOARD, menuButton, parseCallButton, phoneEnding, SentFile, sentFile, tooBig } from './contact-buttons';
 import { ACTIVE_TRIPS, BookingTap, MAX_TRIPS, parseBookingButton, sameDeparture, TOLD, TOLD_PREFIX, tripsText } from './booking-buttons';
-import { answersText, MAX_ANSWER, parseRequestTap, questionKeyboard, QUESTIONS, questionText, REQUEST_MS, requestText } from './flight-request';
+import { eatToday } from '../../../common/utils/eat-date';
+import {
+  answersText,
+  calendarKeyboard,
+  earliestDay,
+  fromCode,
+  isOldRequest,
+  labelled,
+  nextStep,
+  parseRequestTap,
+  peopleKeyboard,
+  placeChoiceText,
+  placeKeyboard,
+  placeName,
+  PLACES_PER_PAGE,
+  questionText,
+  REQUEST_MS,
+  requestText,
+  shownDay,
+  tripKeyboard,
+  typedDay,
+  typedTrip,
+  writtenPlace,
+  type DayStep,
+  type PlaceStep,
+  type RequestTap,
+} from './flight-request';
+import { activePlace, findPlaces, listPlaces } from './request-places';
 import { ledgerBalance } from '../../payments/sale-balance';
 import { CLOSED_SALE_STATUSES } from '../../sales/sale-status-machine';
 import { FINISHED_STATUSES } from '../../support/support-status-machine';
@@ -44,8 +71,9 @@ export const REPLIES = {
   stopped: 'You will no longer receive announcements and offers here. Messages about your own trips will still arrive. Send /start at any time to turn announcements back on.',
   resumed: 'Welcome back! Announcements are switched on again for this chat.',
   /** CR-002: the answer to somebody who is not linked to a customer yet. */
-  contactWelcome: `Welcome to ${AGENCY_NAME}! Tell us here where and when you want to fly. Our travel agents can see your Telegram name and what you write.\n\nPlease also tap "Share my phone number" below, so that an agent can contact you.\n\nIf an agent gave you a personal link, open it to connect this chat.`,
+  contactWelcome: `Welcome to ${AGENCY_NAME}! Tell us here where and when you want to fly. Our travel agents can see your Telegram name and what you write.\n\nPlease also tap "Share my phone number" below to connect this chat and get your trip updates here.`,
   contactReceived: 'Thank you, our travel agents can see your message. Please tap "Share my phone number" below if you have not done so yet, so that an agent can contact you.',
+  contactLinked: 'Thank you! This chat is now connected. We will send your trip updates here, and you can write to our travel agents at any time.',
   phoneSaved: 'Thank you! An agent will contact you on this number.',
   phoneNotYours: 'Please use the "Share my phone number" button to send your own number.',
   /** INQ-05: the answers to a tapped price option. A choice is a message to the agent, never a booking. */
@@ -81,10 +109,14 @@ export const REPLIES = {
   noTrips: 'You have no upcoming trips with us. To plan one, tap "New flight request".',
   tripsNeedLink: 'We can show your trips here once this chat is linked to your customer profile. Please ask an agent here for your personal link.',
   /** "New flight request". */
-  requestStart: 'Let us find you a flight. We will ask you three short questions, then send your answers to our travel team.',
+  requestStart: 'Let us find you a flight. We will ask you a few short questions, then send your answers to our travel team. You can tap a button or write your answer.',
   requestSent: (answers: string, inChat: boolean) => `Thank you! We have sent your request to our travel team:\n\n${answers}\n\nThis is not a booking yet. An agent will ${inChat ? 'reply to you here' : 'contact you'}. If you want to add something, just write it.`,
   requestCancelled: 'Your request is cancelled. Nothing was sent.',
   requestEnded: 'This request has already ended. For a new one, tap "New flight request".',
+  questionAnswered: 'You have already answered this question.',
+  placeGone: 'Sorry, we do not offer this city at the moment. Please choose another one.',
+  samePlace: 'This is the city you fly from. Please choose where you want to fly to.',
+  dayTooEarly: 'This day is too early. Please choose a later one.',
   requestNotStored: 'Sorry, we have received many messages from you today and could not send this request. Please try again tomorrow, or wait for an agent to contact you.',
   askAgency: `Welcome to ${AGENCY_NAME}. To link this chat, please contact the agency for a new link.`,
 } as const;
@@ -130,9 +162,10 @@ const mapVerifyError = (e: any): string => {
  * Interprets one Telegram update (from the webhook or from long polling; identical for both).
  *  - /start <token>         link a customer (existing verification) or a staff member (`staff_` tokens)
  *  - any text from a linked customer -> stored as an incoming message for the agents
- *  - /start, text or a shared phone number from anyone else -> kept as a Telegram contact for staff (CR-002)
+ *  - /start or text from anyone else -> kept as a Telegram contact for staff (CR-002)
+ *  - their own shared phone number -> links the chat to the customer with that number, or to a new customer (CR-003)
  *  - a tapped button (price options, talk to an agent, call me back) -> stored as the person's message, for the agents to act on
- *  - "New flight request" -> three questions; the answers reach the agents as one message
+ *  - "New flight request" -> a few questions answered with buttons or in words; the answers reach the agents as one message
  *  - a photo, file or voice message -> stored as the person's message; staff open it from there
  *  - the user blocked / removed the bot -> that chat is marked unreachable (no more sends)
  */
@@ -200,8 +233,9 @@ export class TelegramUpdateHandler {
     if (menu === 'request') return this.onNewRequest(m, chatId);
 
     const open = await this.prisma.telegramRequest.findUnique({ where: { chatId } });
-    if (open?.lastMessageId === BigInt(m.message_id)) return this.askNext(chatId, open); // the same message once more
-    if (open && !expired(open)) return this.onAnswer(chatId, open, text, m.message_id);
+    const usable = open && !isOldRequest(open.answers); // one begun before the questions changed is sent on as it is
+    if (usable && open.lastMessageId === BigInt(m.message_id)) return this.askNext(chatId, open); // the same message once more
+    if (usable && !expired(open)) return this.onWritten(chatId, open, text, m.message_id);
     if (open) await this.leaveRequest(chatId);
 
     const chat = await this.prisma.telegramChat.findUnique({ where: { chatId } });
@@ -306,11 +340,11 @@ export class TelegramUpdateHandler {
     return isNew;
   }
 
-  private async toInbox(customerId: string, text: string) {
+  private async toInbox(customerId: string, text: string, fileId?: string) {
     try {
-      await this.conversations?.handleInboundTelegram(customerId, text);
+      await this.conversations?.handleInboundTelegram(customerId, text, undefined, fileId);
     } catch (err: any) {
-      this.log.error(`Unified conversation error for a tapped button: ${err.message}`);
+      this.log.error(`Unified conversation error for a stored message: ${err.message}`);
     }
   }
 
@@ -385,23 +419,99 @@ export class TelegramUpdateHandler {
     return this.askNext(chatId, open);
   }
 
-  private askNext = (chatId: bigint, open: Pick<TelegramRequest, 'id' | 'answers'>) => this.reply(chatId, questionText(open.answers.length), questionKeyboard(open.id, open.answers.length));
+  /** The next question with its buttons. */
+  private async askNext(chatId: bigint, open: Pick<TelegramRequest, 'id' | 'answers'>) {
+    const step = nextStep(open.answers)!;
+    const keyboard =
+      step === 'from' || step === 'to'
+        ? await this.placePage(open, step, 0)
+        : step === 'trip'
+          ? tripKeyboard(open.id)
+          : step === 'people'
+            ? peopleKeyboard(open.id)
+            : this.calendar(open, step);
+    return this.reply(chatId, questionText(open.answers), keyboard);
+  }
 
-  private async onRequestTap(q: Record<string, any>, chatId: bigint, tap: NonNullable<ReturnType<typeof parseRequestTap>>): Promise<string | undefined> {
+  /** The departure city is not offered as the destination. */
+  private placePage = async (open: Pick<TelegramRequest, 'id' | 'answers'>, step: PlaceStep, page: number) =>
+    placeKeyboard(open.id, step, await listPlaces(this.prisma, step, fromCode(open.answers)), page);
+
+  private calendar(open: Pick<TelegramRequest, 'id' | 'answers'>, step: DayStep, month?: string) {
+    const earliest = earliestDay(step, open.answers, eatToday());
+    return calendarKeyboard(open.id, step, month ?? earliest.slice(0, 7), earliest);
+  }
+
+  /** What was tapped cannot be used: why, and the same question again. */
+  private async askAgain(chatId: bigint, open: TelegramRequest, why: string) {
+    await this.reply(chatId, why);
+    return this.askNext(chatId, open);
+  }
+
+  private async onRequestTap(q: Record<string, any>, chatId: bigint, tap: RequestTap): Promise<string | undefined> {
     const open = await this.prisma.telegramRequest.findUnique({ where: { chatId } });
     if (open?.id !== tap.requestId) return REPLIES.requestEnded; // also the second of two quick taps
-    if (tap.people === null) {
+    if (tap.kind === 'cancel') {
       await this.prisma.telegramRequest.deleteMany({ where: { id: open.id } });
       return void (await this.reply(chatId, REPLIES.requestCancelled, MENU_KEYBOARD));
     }
-    if (open.answers.length !== QUESTIONS.length - 1) return REPLIES.requestEnded;
+    if (isOldRequest(open.answers)) {
+      await this.leaveRequest(chatId);
+      return REPLIES.requestEnded;
+    }
+    if (tap.kind === 'nothing') return;
+    if (tap.step !== nextStep(open.answers)) return REPLIES.questionAnswered;
+
+    // Another page or month: the buttons of the same message change, nothing is answered yet.
+    if (tap.kind === 'page' || tap.kind === 'month') {
+      const { inline_keyboard } = tap.kind === 'page' ? await this.placePage(open, tap.step, tap.page) : this.calendar(open, tap.step, tap.month);
+      await this.telegram.api?.editButtons(chatId.toString(), q.message.message_id, inline_keyboard).catch(() => undefined); // tapping again tries again
+      return;
+    }
+
+    let answer: string;
+    if (tap.kind === 'place') {
+      const place = await activePlace(this.prisma, tap.code); // it may have been switched off since the button was sent
+      if (!place) return void (await this.askAgain(chatId, open, REPLIES.placeGone));
+      answer = placeName(place);
+    } else if (tap.kind === 'keep') {
+      const written = writtenPlace(q.message.text);
+      if (!written) return void (await this.askNext(chatId, open));
+      answer = written;
+    } else if (tap.kind === 'day') {
+      if (tap.day < earliestDay(tap.step, open.answers, eatToday())) return void (await this.askAgain(chatId, open, REPLIES.dayTooEarly));
+      answer = shownDay(tap.day);
+    } else answer = tap.kind === 'trip' ? tap.trip : String(tap.people);
     await this.tick(q, chatId);
-    return void (await this.onAnswer(chatId, open, String(tap.people), q.message.message_id));
+    return void (await this.onAnswer(chatId, open, answer, q.message.message_id));
+  }
+
+  /** An answer in words. Agents read it, so nearly everything is accepted; only what is clearly wrong or unclear is asked again. */
+  private async onWritten(chatId: bigint, open: TelegramRequest, text: string, messageId: number) {
+    const step = nextStep(open.answers)!;
+    let answer = text;
+    if (step === 'from' || step === 'to') {
+      const from = fromCode(open.answers);
+      const { exact, matches } = await findPlaces(this.prisma, text);
+      if (exact && exact.iataCode === from) return this.askAgain(chatId, open, REPLIES.samePlace);
+      const others = matches.filter((p) => p.iataCode !== from);
+      if (exact) answer = placeName(exact);
+      else if (others.length) return this.reply(chatId, placeChoiceText(text), placeKeyboard(open.id, step, others.slice(0, PLACES_PER_PAGE), 0, true));
+    } else if (step === 'trip') {
+      const trip = typedTrip(text);
+      if (!trip) return this.askNext(chatId, open);
+      answer = trip;
+    } else if (step === 'depart' || step === 'back') {
+      const day = typedDay(text);
+      if (day && day < earliestDay(step, open.answers, eatToday())) return this.askAgain(chatId, open, REPLIES.dayTooEarly);
+      if (day) answer = shownDay(day);
+    }
+    return this.onAnswer(chatId, open, answer, messageId);
   }
 
   private async onAnswer(chatId: bigint, open: TelegramRequest, answer: string, messageId: number) {
-    const answers = [...open.answers, answer.replace(/\s+/g, ' ').trim().slice(0, MAX_ANSWER)];
-    if (answers.length < QUESTIONS.length) {
+    const answers = [...open.answers, labelled(nextStep(open.answers)!, answer)];
+    if (nextStep(answers)) {
       return this.askNext(chatId, await this.prisma.telegramRequest.update({ where: { id: open.id }, data: { answers, lastMessageId: BigInt(messageId) } }));
     }
     const sent = await this.sendRequest(chatId, open.id, answers);
@@ -538,7 +648,23 @@ export class TelegramUpdateHandler {
     if (!phone) return this.reply(chatId, REPLIES.phoneNotYours, SHARE_PHONE_KEYBOARD);
     await this.contacts!.setPhone(BigInt(m.from.id), phone);
     structuredLog(this.log, 'log', 'telegram contact shared a phone number', { chat: shortHash(chatId) });
+    if (await this.linkByPhone(m, chatId, phone)) return;
     return this.reply(chatId, REPLIES.phoneSaved, MENU_KEYBOARD);
+  }
+
+  /** CR-003: connects the chat to the customer with this number, or to a new one. False when that is left to an agent. */
+  private async linkByPhone(m: Record<string, any>, chatId: bigint, phone: string): Promise<boolean> {
+    try {
+      const linked = await this.chats.linkByPhone({ telegramUserId: BigInt(m.from.id), chatId, username: m.from.username, firstName: m.from.first_name, lastName: m.from.last_name }, phone);
+      if (!linked) return false;
+      structuredLog(this.log, 'log', 'telegram chat linked by phone number', { chat: shortHash(chatId), customerId: linked.customerId, created: linked.created });
+      for (const { text, fileId } of linked.messages) await this.toInbox(linked.customerId, text, fileId ?? undefined);
+    } catch (e) {
+      structuredLog(this.log, 'error', 'telegram chat not linked by phone number', { chat: shortHash(chatId), message: (e as Error).message });
+      return false; // still a contact: staff see them, and the next Start tries again
+    }
+    await this.reply(chatId, REPLIES.contactLinked, MENU_KEYBOARD);
+    return true;
   }
 
   private async onStart(m: Record<string, any>, chatId: bigint, payload?: string) {
@@ -574,10 +700,15 @@ export class TelegramUpdateHandler {
       return this.reply(chatId, REPLIES.resumed, MENU_KEYBOARD);
     }
     const saved = !existing?.isVerified && (await this.saveContact(m, chatId));
-    const askAgency = async () => (saved ? this.reply(chatId, await this.named(REPLIES.contactWelcome), SHARE_PHONE_KEYBOARD) : this.reply(chatId, await this.named(REPLIES.askAgency)));
+    const askAgency = async () => {
+      if (!saved) return this.reply(chatId, await this.named(REPLIES.askAgency));
+      const contact = await this.prisma.telegramContact.findUnique({ where: { telegramUserId: BigInt(m.from.id) }, select: { phone: true } });
+      if (contact?.phone && (await this.linkByPhone(m, chatId, contact.phone))) return;
+      return this.reply(chatId, await this.named(REPLIES.contactWelcome), SHARE_PHONE_KEYBOARD);
+    };
     // Customers never log in (SRS section 2): with the portal closed there is nothing to register for and no link to send.
     if (!customerPortalEnabled()) return existing?.isVerified ? this.reply(chatId, REPLIES.stillLinked, MENU_KEYBOARD) : askAgency();
-    // TG-02: an unknown chat is only ever linked through a staff-issued link, unless self-registration is switched on.
+    // Without self-registration an unknown chat is linked by the number the person shares (CR-003) or by a staff-issued link (TG-02).
     if (!existing?.isVerified && !(await this.settings?.get())?.telegramSelfRegistrationEnabled) return askAgency();
     try {
       const out = await this.registration.onStart({
