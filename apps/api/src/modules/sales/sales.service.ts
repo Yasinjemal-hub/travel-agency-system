@@ -24,8 +24,7 @@ import { SettingsService } from '../settings/settings.service';
 import { syncDepartureReminders } from '../scheduler/departure-schedule';
 import { ledgerBalance } from '../payments/sale-balance';
 import { paymentButtons } from '../integrations/telegram/booking-buttons';
-import { AGENCY_NAME, formatDate, formatMoney } from '../integrations/telegram/telegram-templates';
-import { paymentDetailsText } from './payment-details';
+import { payable, PAYABLE_SELECT } from './payment-details';
 import { randomUUID } from 'crypto';
 import { validateInquiryTransition } from '../inquiries/inquiry-status-machine';
 import {
@@ -971,35 +970,23 @@ export class SalesService {
   async paymentDetails(id: string, actor: SalesActor, db: Tx | PrismaService = this.prisma) {
     const sale = await db.sale.findUnique({
       where: { id },
-      select: { id: true, reference: true, salesAgentId: true, ticketStatus: true, amountDue: true, currency: true, paymentDueDate: true, customer: { select: { id: true, fullName: true } } },
+      select: { ...PAYABLE_SELECT, salesAgentId: true, ticketStatus: true },
     });
     if (!sale) throw new NotFoundException(`Sale with ID ${id} not found`);
     this.assertCanAccess(sale, actor);
     if (CLOSED_SALE_STATUSES.includes(sale.ticketStatus)) throw bad('SALE_CLOSED', 'This sale is closed; there is nothing to pay');
-    const { available, pending } = await ledgerBalance(db, sale);
-    if (available.lte(0)) {
-      throw pending.gt(0) ? bad('PAYMENT_AWAITING', 'The recorded payments cover the whole amount and wait for confirmation by finance') : bad('NOTHING_TO_PAY', 'This sale is fully paid');
-    }
-    const cfg = await this.agencySettings();
-    const accounts = (cfg?.bankAccounts ?? []).filter((a) => a.currency === sale.currency);
-    if (!accounts.length) throw bad('NO_BANK_ACCOUNT', `No bank account in ${sale.currency} is set up. Ask an administrator to add one in Settings`);
-
     const chat = await db.telegramChat.findFirst({
       where: { customerId: sale.customer.id, chatId: { not: null }, isVerified: true },
       orderBy: [{ isActive: 'desc' }, { linkedAt: 'desc' }],
       select: { chatId: true, isActive: true, status: true },
     });
     const canSendViaTelegram = !!chat && chat.isActive && chat.status === 'active';
+    const due = await payable(db, sale, await this.agencySettings(), canSendViaTelegram);
+    if (due.state === 'awaiting') throw bad('PAYMENT_AWAITING', 'The recorded payments cover the whole amount and wait for confirmation by finance');
+    if (due.state === 'paid') throw bad('NOTHING_TO_PAY', 'This sale is fully paid');
+    if (due.state !== 'owed') throw bad('NO_BANK_ACCOUNT', `No bank account in ${sale.currency} is set up. Ask an administrator to add one in Settings`);
     return {
-      text: paymentDetailsText({
-        customerName: sale.customer.fullName,
-        saleReference: sale.reference,
-        amount: formatMoney(available.toFixed(2), sale.currency),
-        due: sale.paymentDueDate && sale.paymentDueDate.toISOString().slice(0, 10) >= eatToday() ? formatDate(sale.paymentDueDate) : null,
-        accounts,
-        agencyName: cfg?.agencyName?.trim() || AGENCY_NAME,
-        inTelegram: canSendViaTelegram,
-      }),
+      text: due.text,
       canSendViaTelegram,
       message: canSendViaTelegram
         ? 'Customer is linked to Telegram. Ready to send.'

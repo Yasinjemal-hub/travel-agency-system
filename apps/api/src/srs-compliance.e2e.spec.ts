@@ -1270,6 +1270,63 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
         expect((await call('POST', path, 'agent')).body.error.code).toBe('PAYMENT_AWAITING');
       });
 
+      it('PAYD-07: reminders on Telegram and by e-mail say where to pay, before the signature, with or without a template', async () => {
+        const { customerMessagesFor } = await import('./modules/events/customer-messages.rules');
+        const { customerEmailsFor } = await import('./modules/events/customer-emails.rules');
+        const a = await person('Reminded to pay');
+        const s = await newSale(a.id);
+        const event: any = (n: number) => ({ id: '', type: 'payment.overdue', dedupeKey: `bank${s.id}${n}`, aggregateType: 'sales', aggregateId: s.id, actorId: null, payload: { saleId: s.id, saleReference: s.reference, customerId: a.id, outstanding: '1000.00', currency: 'ETB', dueDate: '2026-12-01', sequence: n } });
+        const messages = app.get(CustomerMessagesService);
+        const row = (channel: 'TELEGRAM' | 'EMAIL') => prisma.notification.findFirstOrThrow({ where: { relatedId: s.id, channel }, orderBy: { createdAt: 'desc' } });
+        await messages.enqueue(prisma as any, { ...customerMessagesFor(event(1))[0], templateData: undefined });
+        const plain = await row('TELEGRAM');
+        expect(plain.body).toContain(`Account name: Yasin Travel <Main>\nAccount number: 1000123456789\n\nWrite ${s.reference} as the payment reason.\n\n`);
+        expect(plain.body.trimEnd().split('\n').at(-1)).toBe((await call('GET', '/settings', 'admin')).body.agencyName);
+        expect(plain.body).not.toContain('USD-777-888');
+        const own = await prisma.messageTemplate.create({ data: { type: 'PAYMENT_REMINDER', name: `${TAG} pay`, body: '<b>Pay {amount}</b>', parseMode: 'HTML', updatedAt: new Date(Date.now() + 60_000) } });
+        try {
+          await messages.enqueue(prisma as any, customerMessagesFor(event(2))[0]);
+        } finally {
+          await prisma.notification.updateMany({ where: { templateId: own.id }, data: { templateId: null } });
+          await prisma.messageTemplate.delete({ where: { id: own.id } });
+        }
+        const html = await row('TELEGRAM');
+        expect(html.body).toMatch(/^<b>Pay .*<\/b>\n\nPay into this account:/);
+        expect(html.body).toContain('Yasin Travel &lt;Main&gt;');
+        expect((await deliver(a.chat)).map((m) => m.body)).toEqual(expect.arrayContaining([plain.body, html.body]));
+        await messages.enqueueEmail(prisma as any, customerEmailsFor(event(3))[0]);
+        expect((await row('EMAIL')).body).toContain('account number 1000123456789');
+      });
+
+      it('PAYD-08: "How to pay" shows a linked customer each booking still owed, and nobody else an amount', async () => {
+        const a = await person('Asks how');
+        const ask = async (chat: number) => {
+          const n = replies.length;
+          await say(chat, MENU.pay);
+          return replies.slice(n).map((r) => r.text);
+        };
+        expect(await ask(a.chat)).toEqual([R.nothingToPay]);
+        const later = await newSale(a.id, { paymentDueDate: new Date(plus(9)) });
+        const sooner = await newSale(a.id, { paymentDueDate: new Date(plus(2)) });
+        await newSale(a.id, { ticketStatus: 'CANCELLED', cancelledAt: new Date() });
+        await newSale((await newCustomer('Someone else')).id);
+        const texts = await ask(a.chat);
+        expect(texts.map((t) => /booking (\S+)/.exec(t)![1])).toEqual([sooner.reference, later.reference]);
+        expect(texts[0]).toBe((await call('GET', `/sales/${sooner.id}/payment-details`, 'agent')).body.text); // the same words the agent sends
+        await tap(a.chat, last().keyboard.inline_keyboard[0][0].callback_data);
+        expect((await inbox(a.id)).at(-1)).toBe(`[${later.reference}] Payment: I have paid. Please check and confirm it.`);
+
+        await call('POST', `/sales/${sooner.id}/payments`, 'agent', { amount: 1000, method: 'CASH' });
+        await prisma.sale.update({ where: { id: later.id }, data: { ticketStatus: 'CANCELLED', cancelledAt: new Date() } });
+        expect(await ask(a.chat)).toEqual([R.paymentAwaiting]);
+        await newSale(a.id, { currency: 'EUR' });
+        expect(await ask(a.chat)).toEqual([R.payAskAgent]);
+
+        const stranger = 6_800_000_000 + Math.floor(Math.random() * 1e8);
+        strangers.push(stranger);
+        expect(await ask(stranger)).toEqual([R.payNeedsLink]);
+      });
+
       it('no chat: the text is copied; no account in the currency, or a closed sale: nothing to send', async () => {
         const c = await newCustomer('No chat');
         const s = await newSale(c.id);

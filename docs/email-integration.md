@@ -147,8 +147,8 @@ The message tells the customer that their enquiry is still being worked on. Set 
 * Recipient addresses are validated twice (queueing and provider); anything containing CR/LF, commas, angle brackets or spaces is refused.
   Subjects and the sender name are single-lined. Nothing user-controlled reaches a header.
 * Templates escape every value, remove e-mail addresses, phone numbers and passport-like numbers from displayed text, and only
-  accept display fields (references, amounts, dates). Passwords, passport numbers, card or bank details and internal notes have no
-  field to travel in. The recipient address is never stored on the queue row: the worker reads the customer's current address.
+  accept display fields (references, amounts, dates). Passwords, passport numbers, a customer's card or bank details and internal notes have no
+  field to travel in. Payment reminders show the agency's own bank accounts (CR-004). The recipient address is never stored on the queue row: the worker reads the customer's current address.
 * **Preferences:** a customer can switch e-mail off in the portal (My Profile). It is checked when the message is queued and again when
   it is sent. Customers without an address, inactive customers and opted-out customers get a visible `SKIPPED` row, never a send.
 * Production TLS: on a plain port the connection must upgrade to TLS before credentials or mail are sent.

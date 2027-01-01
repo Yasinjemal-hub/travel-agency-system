@@ -16,3 +16,5 @@ After an inquiry became a sale, the customer was not told where to pay. Agents t
 | PAYD-04 | The sales agent of the sale, managers and administrators can send it. Agents choose no account and type no number |
 | PAYD-05 | It goes to the customer's linked Telegram chat with the buttons "I have paid" and "I need help paying". Without a linked chat the agent copies the text |
 | PAYD-06 | Nothing is sent for a closed sale, a paid sale, or one whose recorded payments cover the amount. A second click within 5 minutes sends nothing new |
+| PAYD-07 | Payment reminders on Telegram and by e-mail also show the accounts in the currency of the sale and the payment reason. Without such an account the reminder goes out as before |
+| PAYD-08 | The bot menu has "How to pay". A linked customer gets the payment details of each booking still owed (at most 5, the first due first). Nobody else sees an amount |

@@ -10,6 +10,9 @@ import { CustomerMessageDraft } from '../../events/customer-messages.rules';
 import { CustomerEmailDraft } from '../../events/customer-emails.rules';
 import { renderEmail } from '../../integrations/email/email-templates';
 import { portalPageUrl } from '../../customer-portal/portal-config';
+import { AGENCY_NAME, escapeHtml } from '../../integrations/telegram/telegram-templates';
+import { TELEGRAM_MAX_TEXT } from '../../integrations/telegram/telegram.provider';
+import { accountsFor, reminderAccountsText } from '../../sales/payment-details';
 
 /** Same shape check the SMTP provider applies; an address that fails it is never queued. */
 export const EMAIL_ADDRESS = /^[^\s@<>(),;:\\"]+@[^\s@<>(),;:\\"]+\.[A-Za-z]{2,}$/;
@@ -56,7 +59,7 @@ export class CustomerMessagesService {
     const cfg = this.settings ? await this.settings.get() : null;
     const off = disabledBySettings(draft.type, cfg);
     const skip = off ? 'DISABLED_IN_SETTINGS' : chat ? null : 'NO_LINKED_CHAT';
-    const text = await renderCustomerMessage(tx, draft, cfg, this.log);
+    const text = await this.withAccounts(tx, draft, cfg, await renderCustomerMessage(tx, draft, cfg, this.log));
 
     const { count } = await tx.notification.createMany({
       data: [
@@ -83,6 +86,28 @@ export class CustomerMessagesService {
     void eventId;
     if (count === 0) return 'DUPLICATE';
     return skip ? 'SKIPPED' : 'QUEUED';
+  }
+
+  /** CR-004, PAYD-07: the sale of a payment reminder and the accounts it can be paid into. */
+  private async reminderAccounts(tx: Prisma.TransactionClient | PrismaService, draft: { type: NotificationType; relatedId: string }, cfg: AgencySettings | null) {
+    if (draft.type !== NotificationType.PAYMENT_REMINDER || !cfg?.bankAccounts.length) return null;
+    const sale = await tx.sale.findUnique({ where: { id: draft.relatedId }, select: { reference: true, currency: true } });
+    const accounts = sale ? accountsFor(cfg, sale.currency) : [];
+    return accounts.length ? { reference: sale!.reference, accounts } : null;
+  }
+
+  /** Put before the signature when the text ends with it; an edited template without one gets them at the end. */
+  private async withAccounts<T extends { body: string; parseMode: string }>(tx: Prisma.TransactionClient | PrismaService, draft: CustomerMessageDraft, cfg: AgencySettings | null, text: T): Promise<T> {
+    const pay = await this.reminderAccounts(tx, draft, cfg);
+    if (!pay) return text;
+    const html = text.parseMode === 'HTML';
+    const safe = (s: string) => (html ? escapeHtml(s) : s);
+    const block = safe(reminderAccountsText(pay.accounts, pay.reference));
+    const signature = `\n${safe(cfg?.agencyName?.trim() || AGENCY_NAME)}`;
+    const signed = text.body.endsWith(signature);
+    const main = (signed ? text.body.slice(0, -signature.length) : text.body).trimEnd();
+    const body = `${main}\n\n${block}${signed ? `\n${signature}` : ''}`;
+    return body.length > TELEGRAM_MAX_TEXT ? text : { ...text, body }; // too long for one message: the reminder itself matters more
   }
 
   /**
@@ -112,7 +137,8 @@ export class CustomerMessagesService {
       : null;
 
     const portalUrl = portalPageUrl(draft.link ?? 'login');
-    const data = { ...draft.data, name: c.fullName, portalUrl, ...(cfg ? { agencyName: cfg.agencyName } : {}) };
+    const pay = await this.reminderAccounts(tx, draft, cfg);
+    const data = { ...draft.data, ...(pay ? { accounts: pay.accounts.map((a) => ({ ...a })) } : {}), name: c.fullName, portalUrl, ...(cfg ? { agencyName: cfg.agencyName } : {}) };
     let rendered: { subject: string; text: string };
     try {
       rendered = renderEmail(draft.template, data as never);

@@ -52,6 +52,11 @@ describe('e-mail templates', () => {
     const reminder = renderEmail('payment_reminder', SAMPLES.payment_reminder as never);
     expect(reminder.subject).toBe('Payment reminder for booking SAL-2026-00044');
     expect(reminder.text).toContain('Outstanding: 10,000.50 ETB');
+    expect(reminder.text).not.toContain('Pay into');
+    const accounts = [{ bankName: 'CBE', accountName: 'Yasin <Travel>', accountNumber: '1000123456789' }];
+    const withAccount = renderEmail('payment_reminder', { ...SAMPLES.payment_reminder, accounts } as never);
+    expect(withAccount.text).toContain('Pay into: CBE, Yasin <Travel>, account number 1000123456789'); // not hidden as a phone number
+    expect(withAccount.html).toContain('Yasin &lt;Travel&gt;');
   });
 
   it('customer templates carry the e-mail preference note; the administrative alert does not', () => {

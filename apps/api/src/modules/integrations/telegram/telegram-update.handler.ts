@@ -12,7 +12,8 @@ import { STAFF_PAYLOAD_PREFIX, StaffTelegramLinkService } from '../common/staff-
 import { askText, CHOICE_PREFIX, choiceText, noneText, parseOptionButton, parseRequestButton, stillOffered } from '../../inquiries/option-buttons';
 import { isClosedStatus } from '../../inquiries/inquiry-status-machine';
 import { AGENT_REQUEST, CALL_KEYBOARD, CALL_PREFIX, callRequest, fileText, MENU_KEYBOARD, menuButton, parseCallButton, phoneEnding, SentFile, sentFile, tooBig } from './contact-buttons';
-import { ACTIVE_TRIPS, BookingTap, MAX_TRIPS, parseBookingButton, sameDeparture, TOLD, TOLD_PREFIX, tripsText } from './booking-buttons';
+import { paymentButtons, ACTIVE_TRIPS, BookingTap, MAX_TRIPS, parseBookingButton, sameDeparture, TOLD, TOLD_PREFIX, tripsText } from './booking-buttons';
+import { payable, PAYABLE_SELECT, type Payable } from '../../sales/payment-details';
 import { eatToday } from '../../../common/utils/eat-date';
 import {
   answersText,
@@ -107,6 +108,12 @@ export const REPLIES = {
   caseOpen: 'We are already working on this request. If you want to add something, just write it here.',
   /** "My trips". */
   noTrips: 'You have no upcoming trips with us. To plan one, tap "New flight request".',
+  /** "How to pay". */
+  payNeedsLink: 'We can show what to pay here once this chat is linked to your customer profile. Please ask an agent here for your personal link.',
+  nothingToPay: 'You have nothing to pay at the moment.',
+  paymentAwaiting: 'Thank you. We have recorded your payment and are checking it. You will get a message here when it is confirmed.',
+  payAskAgent: 'You have a payment to make, but we cannot show the bank account here. Please tap "Talk to an agent" and we will send it to you.',
+  morePayments: 'You have more bookings to pay. Ask an agent here for the full list.',
   tripsNeedLink: 'We can show your trips here once this chat is linked to your customer profile. Please ask an agent here for your personal link.',
   /** "New flight request". */
   requestStart: 'Let us find you a flight. We will ask you a few short questions, then send your answers to our travel team. You can tap a button or write your answer.',
@@ -230,6 +237,7 @@ export class TelegramUpdateHandler {
     if (menu === 'agent') return this.onAskAgent(m, chatId);
     if (menu === 'call') return this.onAskCall(m, chatId);
     if (menu === 'trips') return this.onTrips(m, chatId);
+    if (menu === 'pay') return this.onHowToPay(m, chatId);
     if (menu === 'request') return this.onNewRequest(m, chatId);
 
     const open = await this.prisma.telegramRequest.findUnique({ where: { chatId } });
@@ -406,6 +414,30 @@ export class TelegramUpdateHandler {
     const url = portalPageUrl('trips');
     const text = sales.length ? tripsText(sales.slice(0, MAX_TRIPS), sales.length > MAX_TRIPS) : REPLIES.noTrips;
     return this.reply(chatId, `${text}${url ? `\n\nAll your bookings: ${url}` : ''}`, MENU_KEYBOARD);
+  }
+
+  /** "How to pay" (PAYD-08): one message per booking that is still owed, the first due first. Only in a linked chat that is in use. */
+  private async onHowToPay(m: Record<string, any>, chatId: bigint) {
+    const who = await this.requester(m.from, chatId);
+    if (!who) return this.reply(chatId, REPLIES.notLinked);
+    const chat = await this.prisma.telegramChat.findUnique({ where: { chatId }, select: { isActive: true } });
+    if (!who.customerId || !chat?.isActive) return this.reply(chatId, REPLIES.payNeedsLink, this.keyboardFor(who));
+    const sales = await this.prisma.sale.findMany({
+      where: { customerId: who.customerId, ticketStatus: { notIn: [...CLOSED_SALE_STATUSES] } },
+      orderBy: [{ paymentDueDate: { sort: 'asc', nulls: 'last' } }, { createdAt: 'asc' }],
+      select: PAYABLE_SELECT,
+    });
+    const cfg = this.settings ? await this.settings.get() : null;
+    const found: Array<{ id: string; due: Payable }> = [];
+    for (const sale of sales) found.push({ id: sale.id, due: await payable(this.prisma, sale, cfg, true) });
+    const owed = found.flatMap(({ id, due }) => (due.state === 'owed' ? [{ id, text: due.text }] : []));
+    for (const { id, text } of owed.slice(0, MAX_TRIPS)) {
+      await this.reply(chatId, text, { inline_keyboard: paymentButtons(id).map((b) => [{ text: b.text, callback_data: b.data }]) });
+    }
+    const has = (state: Payable['state']) => found.some((f) => f.due.state === state);
+    if (has('no_account')) return this.reply(chatId, REPLIES.payAskAgent, MENU_KEYBOARD);
+    if (owed.length > MAX_TRIPS) return this.reply(chatId, REPLIES.morePayments, MENU_KEYBOARD);
+    if (!owed.length) return this.reply(chatId, has('awaiting') ? REPLIES.paymentAwaiting : REPLIES.nothingToPay, MENU_KEYBOARD);
   }
 
   /** "New flight request": the first question. Tapped again halfway, it starts over. */

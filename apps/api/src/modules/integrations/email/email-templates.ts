@@ -6,8 +6,8 @@ import { AGENCY_NAME, escapeHtml, formatDate, formatMoney, PASSPORT_LIKE } from 
  *  - every dynamic value passes through `v()` (HTML) or `t()` (plain text), which remove e-mail addresses, phone numbers and
  *    passport-like numbers, limit the length, and (HTML only) escape markup, so a customer name or case subject cannot inject
  *    markup, links or extra headers;
- *  - a template only accepts the fields it shows: passwords, passport numbers, card or bank details and internal notes have
- *    no field to travel in;
+ *  - a template only accepts the fields it shows: passwords, passport numbers, a customer's card or bank details and internal
+ *    notes have no field to travel in. The agency's own bank accounts do, in the payment reminder (CR-004);
  *  - links are only ever http(s) URLs chosen by the server (never user text).
  *
  * Layout: one shared, table-based, inline-styled shell (works in Outlook, Gmail and Apple Mail), 600px wide, fluid below
@@ -52,7 +52,7 @@ export interface EmailData {
   inquiry_follow_up: Common & { reference: string; message?: string };
   sale_confirmation: Common & { reference: string; amount: string | number; currency: string };
   payment_confirmation: Common & { paymentReference: string; saleReference: string; amount: string | number; currency: string };
-  payment_reminder: Common & { saleReference: string; outstanding: string | number; currency: string; dueDate: string; isUpcoming?: boolean };
+  payment_reminder: Common & { saleReference: string; outstanding: string | number; currency: string; dueDate: string; isUpcoming?: boolean; accounts?: Array<{ bankName: string; accountName: string; accountNumber: string }> };
   support_confirmation: Common & { caseNumber: string; subject?: string };
   support_update: Common & { caseNumber: string; update: string };
   admin_alert: { title: string; message: string; linkUrl?: string; agencyName?: string };
@@ -241,6 +241,9 @@ const RENDERERS: { [K in EmailTemplateKey]: Renderer<K> } = {
         ['Outstanding', formatMoney(d.outstanding, d.currency)],
         ['Booking', v(d.saleReference, 30)],
         [d.isUpcoming ? 'Due date' : 'Was due', v(d.dueDate, 20)],
+        // Typed by an administrator, and escaped only: v() would take an account number for a phone number and hide it.
+        ...(d.accounts ?? []).map((a): [string, string] => ['Pay into', escapeHtml(`${a.bankName}, ${a.accountName}, account number ${a.accountNumber}`)]),
+        ...(d.accounts?.length ? ([['Payment reason', v(d.saleReference, 30)]] as Array<[string, string]>) : []),
       ],
       customer: true,
       portalUrl: d.portalUrl,
