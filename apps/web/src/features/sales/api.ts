@@ -238,6 +238,16 @@ function useSaleMutation<TBody, TResult = unknown>(fn: (body: TBody) => Promise<
 
 export const useCreateSale = () => useSaleMutation((body: CreateSalePayload) => apiFetch<SaleDetail>('/sales', { method: 'POST', body }));
 export const useUpdateSale = (id: string) => useSaleMutation((body: UpdateSalePayload) => apiFetch<SaleDetail>(`/sales/${id}`, { method: 'PATCH', body }));
+export interface PaymentDetails {
+  text: string;
+  canSendViaTelegram: boolean;
+  message: string;
+}
+/** CR-004. Always read again: the amount and the accounts may have changed since. */
+export const usePaymentDetails = (id: string) =>
+  useQuery({ queryKey: ['sales', id, 'payment-details'], queryFn: ({ signal }) => apiFetch<PaymentDetails>(`/sales/${id}/payment-details`, { signal }), staleTime: 0, gcTime: 0, retry: false });
+export const useSendPaymentDetails = (id: string) =>
+  useSaleMutation(() => apiFetch<{ alreadySent: boolean; message: string }>(`/sales/${id}/payment-details`, { method: 'POST' }));
 export const useSaleStatus = (id: string) =>
   useSaleMutation((body: { status: TicketStatus; version: number; reason?: string }) => apiFetch(`/sales/${id}/status`, { method: 'PATCH', body }));
 export const useRescheduleSale = (id: string) =>

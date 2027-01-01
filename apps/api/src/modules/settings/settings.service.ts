@@ -8,6 +8,14 @@ import { AGENCY_NAME } from '../integrations/telegram/telegram-templates';
  * database works before anyone opens the Settings screen. Reads are cached briefly (the scheduler asks often); every
  * write clears the cache, so a change applies to messages scheduled after it (TPL-04).
  */
+/** CR-004: an account of the agency that customers pay into. */
+export interface BankAccount {
+  bankName: string;
+  accountName: string;
+  accountNumber: string;
+  currency: string;
+}
+
 export interface AgencySettings {
   agencyName: string;
   agencyPhone: string;
@@ -15,6 +23,8 @@ export interface AgencySettings {
   defaultCurrency: string;
   /** Currencies staff may record (SAL-10). */
   currencies: string[];
+  /** CR-004: sent to customers as payment details. */
+  bankAccounts: BankAccount[];
   timezone: string;
   /** INQ-08: an inquiry with no response for longer than this is overdue (default 2 hours). */
   inquiryOverdueHours: number;
@@ -55,6 +65,7 @@ export const SETTING_DEFAULTS: AgencySettings = {
   agencyLogoUrl: '',
   defaultCurrency: process.env.DEFAULT_CURRENCY?.trim() || 'ETB',
   currencies: ['ETB', 'USD'],
+  bankAccounts: [],
   timezone: process.env.TIMEZONE?.trim() || 'Africa/Addis_Ababa',
   inquiryOverdueHours: 2,
   reminderIntervalsHours: [24],
@@ -79,6 +90,7 @@ export const SETTING_KEYS: Record<keyof AgencySettings, string> = {
   agencyLogoUrl: 'agency_logo_url',
   defaultCurrency: 'default_currency',
   currencies: 'currencies',
+  bankAccounts: 'bank_accounts',
   timezone: 'timezone',
   inquiryOverdueHours: 'inquiry_overdue_threshold_hours',
   reminderIntervalsHours: 'reminder_intervals_hours',
@@ -160,6 +172,11 @@ export class SettingsService {
       if (!currencies.includes(main)) {
         throw new BadRequestException({ code: 'DEFAULT_CURRENCY_NOT_ENABLED', message: `The default currency ${main} must be one of the currencies in use (${currencies.join(', ')})` });
       }
+    }
+    if (patch.bankAccounts) {
+      const currencies = patch.currencies ?? before.currencies;
+      const wrong = patch.bankAccounts.find((a) => !currencies.includes(a.currency));
+      if (wrong) throw new BadRequestException({ code: 'CURRENCY_NOT_ENABLED', message: `Bank account ${wrong.accountNumber}: ${wrong.currency} is not one of the currencies in use (${currencies.join(', ')})` });
     }
     const changed: Partial<AgencySettings> = {};
     for (const [field, val] of Object.entries(patch) as Array<[keyof AgencySettings, unknown]>) {

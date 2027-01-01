@@ -1228,6 +1228,121 @@ d('SRS compliance (real app, real JWT, real PostgreSQL)', () => {
       expect(last().text).toBe(R.stillLinked);
     });
 
+    describe('payment details (CR-004)', () => {
+      const BANKS = [
+        { bankName: 'Commercial Bank of Ethiopia', accountName: 'Yasin Travel <Main>', accountNumber: '1000123456789', currency: 'ETB' },
+        { bankName: 'Dollar Bank', accountName: 'Yasin Travel', accountNumber: 'USD-777-888', currency: 'USD' },
+      ];
+      const setBanks = (bankAccounts: unknown, who: Who = 'admin') => call('PATCH', '/settings', who, { bankAccounts });
+      beforeAll(async () => {
+        expect((await setBanks(BANKS)).status).toBe(200);
+      });
+      afterAll(() => setBanks([]));
+
+      it('only an administrator keeps the accounts; wrong ones are refused and changes are audited', async () => {
+        expect((await call('GET', '/settings', 'admin')).body.bankAccounts).toEqual(BANKS);
+        expect((await setBanks([], 'manager')).status).toBe(403);
+        for (const wrong of [{ accountNumber: 'abc' }, { bankName: ' ' }, { currency: 'EUR' }, { extra: 1 }]) expect([wrong, (await setBanks([{ ...BANKS[0], ...wrong }])).status]).toEqual([wrong, 400]);
+        const log = await prisma.auditLog.findFirstOrThrow({ where: { action: 'SETTINGS_UPDATED', userId: ids.admin }, orderBy: { createdAt: 'desc' } });
+        expect(JSON.parse(log.after!).bankAccounts).toEqual(BANKS);
+      });
+
+      it('goes only to the customer, for what is still owed, by the agent of the sale; a double click sends once', async () => {
+        const a = await person('Owes');
+        const s = await newSale(a.id);
+        const path = `/sales/${s.id}/payment-details`;
+        expect((await call('POST', path, 'agent2')).status).toBe(404);
+        for (const who of ['finance', 'support'] as Who[]) expect((await call('POST', path, who)).status).toBe(403);
+        const first = await call('POST', `/sales/${s.id}/payments`, 'agent', { amount: 400, method: 'CASH' });
+        expect(first.status).toBe(201);
+        const { text } = (await call('GET', path, 'agent')).body;
+        expect(text).toContain('Amount to pay: 600.00 ETB');
+        const both = await Promise.all([call('POST', path, 'agent'), call('POST', path, 'agent')]);
+        expect(both.map((r) => r.body.alreadySent).sort()).toEqual([false, true]);
+        const [message, ...more] = await deliver(a.chat);
+        expect(more).toEqual([]);
+        expect(message).toMatchObject({ body: text, format: 'text' });
+        expect(text).toContain('1000123456789');
+        expect(text).not.toContain('USD-777-888'); // another currency
+        expect((await call('POST', path, 'agent')).body.alreadySent).toBe(true);
+
+        expect((await call('POST', `/sales/${s.id}/payments`, 'agent', { amount: 600, method: 'CASH' })).status).toBe(201);
+        expect((await call('POST', path, 'agent')).body.error.code).toBe('PAYMENT_AWAITING');
+      });
+
+      it('no chat: the text is copied; no account in the currency, or a closed sale: nothing to send', async () => {
+        const c = await newCustomer('No chat');
+        const s = await newSale(c.id);
+        const path = (id: string) => `/sales/${id}/payment-details`;
+        const shown = (await call('GET', path(s.id), 'agent')).body;
+        expect(shown.canSendViaTelegram).toBe(false);
+        expect(shown.text).toContain('please send us the bank receipt');
+        expect((await call('POST', path(s.id), 'agent')).body.error.code).toBe('NO_TELEGRAM_CHAT');
+        await prisma.sale.update({ where: { id: s.id }, data: { currency: 'EUR' } });
+        expect((await call('GET', path(s.id), 'agent')).body.error.code).toBe('NO_BANK_ACCOUNT');
+        await prisma.sale.update({ where: { id: s.id }, data: { ticketStatus: 'CANCELLED', cancelledAt: new Date() } });
+        expect((await call('GET', path(s.id), 'agent')).body.error.code).toBe('SALE_CLOSED');
+      });
+
+      it('the whole way as a customer: Start, request, options, sale, payment details, receipt, tickets', async () => {
+        const ok = (r: { status: number; body: any }) => {
+          expect([r.status < 300, r.status < 300 ? null : r.body]).toEqual([true, null]);
+          return r.body;
+        };
+        const chat = 6_700_000_000 + Math.floor(Math.random() * 1e8);
+        strangers.push(chat);
+        const number = phone();
+        await say(chat, '/start');
+        await say(chat, undefined, { contact: { phone_number: number.slice(1), user_id: chat } });
+        expect(last().text).toBe(R.contactLinked);
+        const me = await prisma.customer.findUniqueOrThrow({ where: { phone: number } });
+        await prisma.customer.update({ where: { id: me.id }, data: { fullName: `${TAG} Traveller` } }); // the agent corrects the Telegram name
+        for (const t of [MENU.request, 'ADD', 'DXB', 'one way', 'next month', '1']) await say(chat, t);
+        expect((await inbox(me.id)).at(-1)).toContain('New flight request');
+
+        // the agent answers with two options and the customer chooses one
+        const inq = ok(await call('POST', '/inquiries', 'agent', { customerId: me.id, assignedTo: ids.agent, tripType: 'ONE_WAY', origin: 'ADD', destination: 'DXB', travelDate: plus(30), adults: 1, channel: 'telegram' }));
+        ok(await call('PATCH', `/inquiries/${inq.id}/status`, 'agent', { status: 'IN_PROGRESS' }));
+        const option = (airline: string, fareAdult: number) => ({ airline, flightNumbers: 'ET 600', departAt: `${plus(30)}T08:00:00.000Z`, arriveAt: `${plus(30)}T12:00:00.000Z`, stops: 0, travelClass: 'Economy', fareAdult, currency: 'ETB' });
+        ok(await call('POST', `/inquiries/${inq.id}/options`, 'agent', option('Emirates', 30000)));
+        const mine = ok(await call('POST', `/inquiries/${inq.id}/options`, 'agent', option('Ethiopian Airlines', 25000)));
+        ok(await call('POST', `/inquiries/${inq.id}/send-options`, 'agent'));
+        const offer = (await deliver(chat)).at(-1);
+        await tap(chat, offer.buttons.find((b: any) => b.text.includes('Ethiopian')).data);
+        expect((await inbox(me.id)).at(-1)).toContain('I choose option');
+
+        // converted: the customer learns what to pay, where, and by when
+        const { sale } = ok(await call('POST', `/inquiries/${inq.id}/convert`, 'agent', { optionId: mine.id, serviceFee: 500, paymentDueDate: plus(3) }));
+        ok(await call('POST', `/sales/${sale.id}/payment-details`, 'agent'));
+        const bill = (await deliver(chat)).at(-1);
+        for (const part of [`${TAG} Traveller`, sale.reference, '25,500.00 ETB', 'Please pay by', 'Commercial Bank of Ethiopia', 'Yasin Travel <Main>', '1000123456789']) expect(bill.body).toContain(part);
+        expect(bill.buttons.map((b: any) => b.text)).toEqual(['I have paid', 'I need help paying']);
+
+        // the customer pays, sends the receipt and says so: staff are told, finance decides
+        await say(chat, undefined, { photo: [{ file_id: 'receipt' }] });
+        await tap(chat, bill.buttons[0].data);
+        expect(last().text).toBe(R.paid);
+        expect((await inbox(me.id)).slice(-2)).toEqual(['[Photo]', `[${sale.reference}] Payment: I have paid. Please check and confirm it.`]);
+        expect(await prisma.payment.count({ where: { saleId: sale.id } })).toBe(0);
+        const { payment } = ok(await call('POST', `/sales/${sale.id}/payments`, 'agent', { amount: 25500, method: 'BANK_TRANSFER', channel: 'Commercial Bank of Ethiopia', transactionReference: `FT${randomUUID().slice(0, 8)}` }));
+        ok(await call('PATCH', `/payments/${payment.id}/status`, 'finance', { status: 'CONFIRMED' }));
+        expect((await deliver(chat)).at(-1).body).toContain('Payment received: 25500.00 ETB');
+        expect((await call('POST', `/sales/${sale.id}/payment-details`, 'agent')).body.error.code).toBe('NOTHING_TO_PAY');
+        await tap(chat, bill.buttons[0].data); // the old button
+        expect(last().text).toBe(R.paymentSettled);
+
+        // tickets
+        let now = ok(await call('GET', `/sales/${sale.id}`, 'agent'));
+        expect(now.ticketStatus).toBe('PAID');
+        ok(await call('PATCH', `/sales/${sale.id}`, 'agent', { version: now.version, pnr: 'ABC123' }));
+        now = ok(await call('GET', `/sales/${sale.id}`, 'agent'));
+        ok(await call('POST', `/sales/${sale.id}/issue-tickets`, 'agent', { version: now.version, tickets: now.passengers.map((x: any) => ({ passengerId: x.id, ticketNumber: `071${chat}` })) }));
+        expect((await deliver(chat)).at(-1).body).toContain('ABC123');
+        await say(chat, MENU.trips);
+        expect(last().text).toContain('Tickets issued');
+      });
+    });
+
     describe('new flight request', () => {
       const open = (chat: number) => prisma.telegramRequest.findUnique({ where: { chatId: BigInt(chat) } });
       const answers = async (chat: number) => (await open(chat))?.answers;

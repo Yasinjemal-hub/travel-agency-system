@@ -76,6 +76,7 @@ import {
 import { Reminders, RescheduleDialog } from './FlightChanges';
 import { reminderNote, type ReminderRow } from './reminderNote';
 import { missingFlightText } from './flights';
+import PaymentDetailsDialog from './PaymentDetailsDialog';
 
 const TABS = ['payments', 'flights', 'passengers', 'files', 'history'] as const;
 type Tab = (typeof TABS)[number];
@@ -277,6 +278,15 @@ function SaleActions({ sale, canUpdate }: { sale: SaleDetail; canUpdate: boolean
   const [reassigning, setReassigning] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [issuing, setIssuing] = useState(false);
+  // A sale just made from an inquiry opens with ?pay=1: sending the payment details is the next step.
+  const [sp, setSp] = useSearchParams();
+  const [paying, setPaying] = useState(sp.get('pay') === '1');
+  const closePaying = () => {
+    setPaying(false);
+    setSp((prev) => (prev.delete('pay'), prev), { replace: true });
+  };
+  const owed = Number(useSalePayments(sale.id).data?.balance.outstanding ?? 0);
+  const canAskPayment = canUpdate && !isSaleClosed(sale.ticketStatus) && owed > 0;
   const choices = canUpdate ? saleStatusChoices(sale.ticketStatus) : [];
 
   const change = async (to: TicketStatus, reason?: string) => {
@@ -299,6 +309,11 @@ function SaleActions({ sale, canUpdate }: { sale: SaleDetail; canUpdate: boolean
       {canUpdate && (
         <Button variant="outline" onClick={() => setEditing(true)}>
           <Pencil className="size-4" /> Edit
+        </Button>
+      )}
+      {canAskPayment && (
+        <Button variant="outline" onClick={() => setPaying(true)}>
+          <Wallet className="size-4" /> Send payment details
         </Button>
       )}
       {canUpdate && sale.ticketStatus === 'PAID' && (
@@ -338,6 +353,7 @@ function SaleActions({ sale, canUpdate }: { sale: SaleDetail; canUpdate: boolean
       )}
       {editing && <EditSaleDialog sale={sale} onClose={() => setEditing(false)} />}
       {reassigning && <ReassignDialog sale={sale} onClose={() => setReassigning(false)} />}
+      {paying && canAskPayment && <PaymentDetailsDialog sale={sale} onClose={closePaying} />}
       {issuing && <IssueTicketsDialog sale={sale} onClose={() => setIssuing(false)} />}
       {cancelling && (
         <ReasonDialog title={`Cancel ${sale.reference}?`} description="The customer’s booking is cancelled. The reason is kept in the history." confirmText="Cancel sale" pending={status.isPending} onCancel={() => setCancelling(false)} onConfirm={(r) => change('CANCELLED', r)} />

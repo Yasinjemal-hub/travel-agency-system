@@ -36,12 +36,20 @@ export const TEMPLATE_TYPE_LABELS: Record<string, string> = {
   SUPPORT_CONFIRMATION: 'Support request received',
 };
 
+export interface BankAccount {
+  bankName: string;
+  accountName: string;
+  accountNumber: string;
+  currency: string;
+}
+
 export interface AgencySettings {
   agencyName: string;
   agencyPhone: string;
   agencyLogoUrl: string;
   defaultCurrency: string;
   currencies: string[];
+  bankAccounts: BankAccount[];
   timezone: string;
   inquiryOverdueHours: number;
   reminderIntervalsHours: number[];

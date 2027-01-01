@@ -23,6 +23,9 @@ import { missingFlight, missingFlightMessage } from './trip-rules';
 import { SettingsService } from '../settings/settings.service';
 import { syncDepartureReminders } from '../scheduler/departure-schedule';
 import { ledgerBalance } from '../payments/sale-balance';
+import { paymentButtons } from '../integrations/telegram/booking-buttons';
+import { AGENCY_NAME, formatDate, formatMoney } from '../integrations/telegram/telegram-templates';
+import { paymentDetailsText } from './payment-details';
 import { randomUUID } from 'crypto';
 import { validateInquiryTransition } from '../inquiries/inquiry-status-machine';
 import {
@@ -57,6 +60,9 @@ export type ConversionInput = Omit<CreateSaleDto, 'inquiryId'> & { optionId: str
 type Tx = Prisma.TransactionClient;
 
 const HISTORY_LIMIT = 500;
+
+/** A second click on "Send payment details" this soon is not a second message; later the agent may send them again. */
+const RESEND_AFTER_MS = 5 * 60_000;
 
 /** Statuses after which the PNR is part of an issued ticket and cannot change here. */
 const PNR_LOCKED: readonly TicketStatus[] = [
@@ -959,6 +965,80 @@ export class SalesService {
       select: { id: true, status: true, scheduledFor: true, sentAt: true, createdAt: true, updatedAt: true, failureKind: true },
     });
     return { data };
+  }
+
+  /** CR-004: the message with the amount still to pay and the agency's accounts in the currency of the sale. */
+  async paymentDetails(id: string, actor: SalesActor, db: Tx | PrismaService = this.prisma) {
+    const sale = await db.sale.findUnique({
+      where: { id },
+      select: { id: true, reference: true, salesAgentId: true, ticketStatus: true, amountDue: true, currency: true, paymentDueDate: true, customer: { select: { id: true, fullName: true } } },
+    });
+    if (!sale) throw new NotFoundException(`Sale with ID ${id} not found`);
+    this.assertCanAccess(sale, actor);
+    if (CLOSED_SALE_STATUSES.includes(sale.ticketStatus)) throw bad('SALE_CLOSED', 'This sale is closed; there is nothing to pay');
+    const { available, pending } = await ledgerBalance(db, sale);
+    if (available.lte(0)) {
+      throw pending.gt(0) ? bad('PAYMENT_AWAITING', 'The recorded payments cover the whole amount and wait for confirmation by finance') : bad('NOTHING_TO_PAY', 'This sale is fully paid');
+    }
+    const cfg = await this.agencySettings();
+    const accounts = (cfg?.bankAccounts ?? []).filter((a) => a.currency === sale.currency);
+    if (!accounts.length) throw bad('NO_BANK_ACCOUNT', `No bank account in ${sale.currency} is set up. Ask an administrator to add one in Settings`);
+
+    const chat = await db.telegramChat.findFirst({
+      where: { customerId: sale.customer.id, chatId: { not: null }, isVerified: true },
+      orderBy: [{ isActive: 'desc' }, { linkedAt: 'desc' }],
+      select: { chatId: true, isActive: true, status: true },
+    });
+    const canSendViaTelegram = !!chat && chat.isActive && chat.status === 'active';
+    return {
+      text: paymentDetailsText({
+        customerName: sale.customer.fullName,
+        saleReference: sale.reference,
+        amount: formatMoney(available.toFixed(2), sale.currency),
+        due: sale.paymentDueDate && sale.paymentDueDate.toISOString().slice(0, 10) >= eatToday() ? formatDate(sale.paymentDueDate) : null,
+        accounts,
+        agencyName: cfg?.agencyName?.trim() || AGENCY_NAME,
+        inTelegram: canSendViaTelegram,
+      }),
+      canSendViaTelegram,
+      message: canSendViaTelegram
+        ? 'Customer is linked to Telegram. Ready to send.'
+        : chat
+          ? 'The customer has blocked the bot. Copy the text and send it another way.'
+          : 'The customer has no linked Telegram chat. Copy the text and send it another way.',
+    };
+  }
+
+  /** CR-004: queues the payment details for the customer's Telegram chat (TG-08). The text is made again here, never taken from the browser. */
+  async sendPaymentDetails(id: string, actor: SalesActor) {
+    return this.prisma.$transaction(async (tx) => {
+      const sale = await this.lockSale(tx, id); // a double click waits here and then finds the first message
+      const details = await this.paymentDetails(id, actor, tx);
+      if (!details.canSendViaTelegram) throw bad('NO_TELEGRAM_CHAT', details.message);
+      const twin = await tx.notification.findFirst({
+        where: {
+          type: 'SALE_CONFIRMATION', channel: 'TELEGRAM', relatedType: 'sales', relatedId: id, body: details.text,
+          OR: [{ status: { in: ['QUEUED', 'SENDING'] } }, { status: 'SENT', createdAt: { gt: new Date(Date.now() - RESEND_AFTER_MS) } }],
+        },
+        select: { id: true },
+      });
+      if (twin) return { alreadySent: true, message: 'Nothing new was sent: the customer was just sent these payment details' };
+      const { id: notificationId } = await tx.notification.create({
+        data: {
+          type: 'SALE_CONFIRMATION',
+          customerId: sale.customerId,
+          subject: `Payment details (${sale.reference})`,
+          body: details.text,
+          buttons: paymentButtons(id) as unknown as Prisma.InputJsonValue,
+          relatedType: 'sales',
+          relatedId: id,
+          createdBy: actor.id,
+        },
+        select: { id: true },
+      });
+      await this.audit(tx, actor, 'sales', 'PAYMENT_DETAILS_SENT', id, null, { notificationId, channel: 'telegram' });
+      return { alreadySent: false, message: 'Payment details are on their way to the customer on Telegram' };
+    });
   }
 
   /** SAL-10: only currencies the administrator enabled. */

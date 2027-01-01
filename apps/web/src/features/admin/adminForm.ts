@@ -23,6 +23,13 @@ export function settingsProblem(f: AgencySettings, hoursText: string, currencies
   const currencies = parseCurrencies(currenciesText);
   if (!currencies) return 'Currencies in use: up to 10 codes of 3 letters, such as ETB, USD.';
   if (!currencies.includes(f.defaultCurrency.trim())) return `Default currency: choose one of the currencies in use (${currencies.join(', ')}).`;
+  for (const [i, a] of (f.bankAccounts ?? []).entries()) {
+    const at = `Bank account ${i + 1}`;
+    if (!a.bankName.trim()) return `${at}: enter the bank name.`;
+    if (!a.accountName.trim()) return `${at}: enter the account name.`;
+    if (!/^(?=.*\d)[A-Za-z0-9][A-Za-z0-9 -]{3,38}[A-Za-z0-9]$/.test(a.accountNumber.trim())) return `${at}: enter the account number, 5 to 40 digits or letters.`;
+    if (!currencies.includes(a.currency)) return `${at}: choose one of the currencies in use (${currencies.join(', ')}).`;
+  }
   if (!parseHours(hoursText)) return 'Reminder hours: up to 5 numbers between 1 and 720, separated by commas.';
   const num = (label: string, v: number, min: number, max: number, whole = false) =>
     Number.isFinite(v) && v >= min && v <= max && (!whole || Number.isInteger(v)) ? null : `${label}: enter a ${whole ? 'whole ' : ''}number from ${min} to ${max}.`;

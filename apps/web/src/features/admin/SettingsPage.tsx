@@ -12,6 +12,7 @@ import { Switch } from '@/components/ui/switch';
 import Forbidden from '@/layout/Forbidden';
 import { PORTAL_ENABLED } from '@/lib/portal';
 import { errorText } from '@/lib/errors';
+import BankAccountsCard from './BankAccountsCard';
 import CategoriesCard from './CategoriesCard';
 import { parseCurrencies, parseHours, settingsProblem } from './adminForm';
 import { useSaveSettings, useSettings, type AgencySettings } from './api';
@@ -102,6 +103,8 @@ export default function SettingsPage() {
             </Field>
           </CardContent>
         </Card>
+
+        <BankAccountsCard accounts={form.bankAccounts} currency={form.defaultCurrency} onChange={(a) => set('bankAccounts', a)} />
 
         <Card>
           <CardHeader>

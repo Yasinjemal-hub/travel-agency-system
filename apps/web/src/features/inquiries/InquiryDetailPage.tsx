@@ -755,7 +755,7 @@ function ConvertDialog({ inq, option, onClose }: { inq: InquiryDetail; option: I
     try {
       const r = await convert.mutateAsync({ optionId: option.id, serviceFee: fee.trim() ? Number(fee) : undefined, paymentDueDate: due });
       toast.success(`Sale ${r.sale.reference} created`);
-      navigate(`/sales/${r.sale.id}`);
+      navigate(`/sales/${r.sale.id}?pay=1`); // next: send the customer the payment details
     } catch (e) {
       toast.error(errorText(e, 'Could not convert the inquiry.'));
     }

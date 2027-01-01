@@ -96,6 +96,21 @@ export class SalesController {
     return this.salesService.reschedule(id, dto, actorOf(user, audit));
   }
 
+  @Get(':id/payment-details')
+  @RequirePermission('SALES', 'UPDATE')
+  @ApiOperation({ summary: 'The message with the amount to pay and the bank accounts, as the customer will read it (CR-004)' })
+  paymentDetails(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: any) {
+    return this.salesService.paymentDetails(id, actorOf(user));
+  }
+
+  @Post(':id/payment-details')
+  @SkipAutoAudit()
+  @RequirePermission('SALES', 'UPDATE')
+  @ApiOperation({ summary: 'Send the payment details to the customer on Telegram (CR-004)' })
+  sendPaymentDetails(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: any, @AuditCtx() audit: AuditContext) {
+    return this.salesService.sendPaymentDetails(id, actorOf(user, audit));
+  }
+
   @Get(':id/reminders')
   @RequirePermission('SALES', 'READ')
   @ApiOperation({ summary: 'Departure reminders of a sale with their send time and status (SAL-07, SAL-08)' })

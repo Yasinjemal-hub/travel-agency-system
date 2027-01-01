@@ -34,6 +34,13 @@ class EscalationHoursDto {
   @IsNumber() @Min(0.25) @Max(24 * 30) URGENT!: number;
 }
 
+class BankAccountDto {
+  @trim() @IsString() @IsNotEmpty({ message: 'Enter the bank name' }) @MaxLength(80) bankName!: string;
+  @trim() @IsString() @IsNotEmpty({ message: 'Enter the account name' }) @MaxLength(120) accountName!: string;
+  @trim() @IsString() @Matches(/^(?=.*\d)[A-Za-z0-9][A-Za-z0-9 -]{3,38}[A-Za-z0-9]$/, { message: 'Enter the account number: 5 to 40 digits or letters' }) accountNumber!: string;
+  @Matches(/^[A-Z]{3}$/, { message: 'currency must be a 3-letter ISO code' }) currency!: string;
+}
+
 export class UpdateSettingsDto {
   @ApiPropertyOptional() @IsOptional() @trim() @IsString() @IsNotEmpty({ message: 'Enter the agency name' }) @MaxLength(120) agencyName?: string;
   @ApiPropertyOptional() @IsOptional() @trim() @IsString() @MaxLength(40) @Matches(/^(\+?[\d\s()/,-]*\d[\d\s()/,-]*)?$/, { message: 'Enter a phone number, e.g. +251 11 661 0000' }) agencyPhone?: string;
@@ -44,6 +51,9 @@ export class UpdateSettingsDto {
   @ApiPropertyOptional({ type: [String] })
   @IsOptional() @IsArray() @ArrayMinSize(1) @ArrayMaxSize(10) @Matches(/^[A-Z]{3}$/, { each: true, message: 'each currency must be a 3-letter ISO code' })
   currencies?: string[];
+  @ApiPropertyOptional({ type: [BankAccountDto], description: 'Accounts customers pay into (CR-004)' })
+  @IsOptional() @IsArray() @ArrayMaxSize(10) @ValidateNested({ each: true }) @Type(() => BankAccountDto)
+  bankAccounts?: BankAccountDto[];
   /** Dates, reminders and customer texts are all in Addis Ababa time; another value would be saved but never used. */
   @ApiPropertyOptional() @IsOptional() @IsIn(['Africa/Addis_Ababa'], { message: 'Only Africa/Addis_Ababa is supported' }) timezone?: string;
   @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0.25) @Max(24 * 14) inquiryOverdueHours?: number;

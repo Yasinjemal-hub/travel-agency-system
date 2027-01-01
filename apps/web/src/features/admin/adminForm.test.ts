@@ -25,6 +25,10 @@ describe('settings form', () => {
     expect(p({ inquiryOverdueHours: NaN })).toMatch(/Inquiry overdue/);
     expect(p({ supportAutoCloseDays: 1.5 })).toMatch(/whole number/);
     expect(p({}, 'soon')).toMatch(/Reminder hours/);
+    const bank = { bankName: 'CBE', accountName: 'Yasin Travel', accountNumber: '1000 1234 56789', currency: 'ETB' };
+    expect(p({ bankAccounts: [bank] })).toBeNull();
+    expect(p({ bankAccounts: [bank, { ...bank, accountNumber: 'abc' }] })).toMatch(/Bank account 2: enter the account number/);
+    expect(p({ bankAccounts: [{ ...bank, currency: 'EUR' }] })).toMatch(/Bank account 1: choose/);
   });
 });
 

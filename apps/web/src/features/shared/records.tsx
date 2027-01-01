@@ -138,6 +138,7 @@ const ACTION_LABEL: Record<string, string> = {
   UPDATE: 'Updated',
   DELETE: 'Deleted',
   STATUS_CHANGE: 'Status changed',
+  PAYMENT_DETAILS_SENT: 'Payment details sent',
   ASSIGN: 'Assigned',
 };
 
